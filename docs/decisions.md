@@ -6325,3 +6325,21 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   When the hub already has later numbers than the file, the runner continues after the hub's.
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
+
+## 2026-12-25 — Old work logs move into compressed archives beside the database (#793)
+
+- **Chosen** — The hub moves the work log of a ticket that ended at least 14 days ago, and long command output after 30 days, into gzip-compressed JSON lines under `archive` in its data folder.
+  A ticket's log is split into files of up to 5,000 rows or about 2 MB of text, named after their row range and content hash, and the log is read from them wherever it was read from the table.
+  The database drops tool calls and tool output and keeps every other kind of event, which includes the kinds the owner asked to keep.
+  Streamed text is merged only where its pieces follow one another, and the merged row names its first piece so an open page can replace what it holds.
+  The one-time `VACUUM` runs at the first hub start after a complete run, not in the deploy script.
+- **Why** — The database had grown to 828 MB, and each deployment copies it with the hub stopped.
+  On synthetic data with one fifth of the production row count, the database went from 163.9 MB to 68.7 MB with 20.5 MB of archives.
+  Small files keep each step short and let a page of the log be read without unpacking the whole ticket.
+  A name with the content hash makes a repeated run after a restored backup end at the same file.
+  Merging across tool output would have moved text in the output the brain reads.
+  The start of the hub covers the local edition as well, and SQLite leaves the database as it was if the compaction is interrupted.
+- **Other options** — One file per ticket is simpler to look at but makes a long log slow to write and to page through.
+  Zstandard compresses better, but its support in Node is still marked experimental.
+  Keeping only the head and tail of old command output, which the owner had agreed to, would have discarded text that the archive holds cheaply.
+  Compacting in the deploy script would have left the local edition out.

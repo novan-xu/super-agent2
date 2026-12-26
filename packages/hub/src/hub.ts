@@ -90,6 +90,7 @@ import { createSettings, type Settings } from "./settings.js";
 import { createInbox } from "./inbox.js";
 import { createTransferTools } from "./transfer-tools.js";
 import { createHealthNotices } from "./health-notices.js";
+import { createStorageUpkeep, reclaimSpace } from "./storage-upkeep.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import { createWorkRequestServer } from "./work-requests.js";
 import { createLocalProjectAdoptions, type LocalProjectAdoptions } from "./local-project-adoptions.js";
@@ -130,6 +131,7 @@ export interface HubOptions {
   readonly tickTickGateway?: TickTickGateway;
   readonly healthTicker?: Ticker;
   readonly topicTidyTicker?: Ticker;
+  readonly storageTicker?: Ticker;
   readonly verificationPollMilliseconds?: number;
   readonly serviceTokens?: AccessServiceTokens;
   readonly inboxServiceTokens?: AccessServiceTokens;
@@ -207,6 +209,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const features = configuredFeatures({ config, environment, appGateway: appGateway !== undefined, mailIntake: mailEnabled, inboxSources: options.inboxServiceTokens !== undefined, extraMcp });
   const { enabled } = features;
   const database = openDatabase({ dataDir: config.dataDir, clock, ...(config.ticketTimeZone === undefined ? {} : { ticketTimeZone: config.ticketTimeZone }) });
+  reclaimSpace(database, options.report ?? ((line) => process.stderr.write(`${line}\n`)));
   const accessVerifier = config.accessTeam === undefined ? undefined : (team => {
     const keys = createKeyCache({ source: options.keySource ?? fetchKeySource(team), clock });
     return (audience: string | undefined) => audience === undefined ? undefined : createAccessVerifier({ team, audience, keys, clock });
@@ -223,6 +226,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const peerReport = options.report ?? ((line: string) => { process.stderr.write(`${line}\n`); });
   const peerQueue = nas === undefined && peerStore === undefined ? undefined
     : createPeerQueue(database, () => flowPeers().map(({ id }) => id), {
+      clock,
       delivered: (target, payload) => peerFlows.delivered(target, payload),
       refused: (target, payload, reason) => {
         if (payload.kind === "flow-copy") return peerFlows.refused(target, payload, reason);
@@ -252,6 +256,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let server: HubServer;
   let chains: Chains;
   let schedules: Schedules;
+  let storage: ReturnType<typeof createStorageUpkeep> | undefined;
   let topicTidy: ReturnType<typeof createTopicTidy> | undefined;
   let mailIntake: ReturnType<typeof createMailIntake> | undefined;
   let mailTriage: MailTriage | undefined;
@@ -576,6 +581,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       targets,
       credentials,
       gate: options.gate ?? lock?.gate ?? allowEverything,
+      report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
     });
     const routingModels = config.routingModels;
     conversations = createConversationService({
@@ -1103,6 +1109,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     topicTidy = createTopicTidy({ database, clock, conversations, time: config.topicTidyTime, enabled: config.topicTidyEnabled,
       ticker: options.topicTidyTicker, report: options.report ?? ((line) => process.stderr.write(`${line}\n`)) });
+    const runningTurn = database.connection.prepare("SELECT 1 FROM turns WHERE state = 'running' LIMIT 1");
+    storage = createStorageUpkeep({
+      database, clock, ticker: options.storageTicker,
+      idle: () => !commands.hasRunning() && runningTurn.get() === undefined,
+      report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+    });
     const warn = () => {
       try {
         admin.warnExpiring();
@@ -1172,6 +1184,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         const pendingCommands = commands.close();
         const pendingSync = tickTickSync?.close();
         const pendingReminders = todoReminders?.close();
+        const pendingStorage = storage?.close();
         topicTidy?.close();
         mailIntake?.close();
         mailTriage?.close();
@@ -1204,6 +1217,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await chains.idle();
           waiting.close();
           await pendingReminders;
+          await pendingStorage;
           await push?.close();
           conversations.close();
           database.close();
@@ -1216,6 +1230,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     const pendingCommands = commands.close();
     const pendingSync = tickTickSync?.close();
     const pendingReminders = todoReminders?.close();
+    const pendingStorage = storage?.close();
     closePeer?.();
     topicTidy?.close();
     mailIntake?.close();
@@ -1238,6 +1253,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     chains.close();
     waiting.close();
     await pendingReminders;
+    await pendingStorage;
     await push?.close();
     conversations.close();
     database.close();

@@ -10,6 +10,7 @@ import type { RunnerLink } from "./runners.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
 import { fakeForge, fakeGitHubBase, fakeWoodpeckerServer } from "./testing/forge.js";
+import { createStorageUpkeep } from "./storage-upkeep.js";
 import { startTestHub } from "./testing/http.js";
 
 const sandbox = "novan-xu/super-agent-sandbox";
@@ -114,6 +115,35 @@ function event(runner: RunnerLink, ticket: number, seq: number, body: WorkEvent,
 }
 
 describe("a ticket's worker for the page and the brain", () => {
+  it("shows the page and the brain the same log before and after it is archived", async () => {
+    const { running, ticket, runner } = await start();
+    const script: WorkEvent[] = [
+      { kind: "phase", phase: "started", detail: "" },
+      { kind: "text", block: "a", delta: "Looking around" },
+      { kind: "tool.started", call: "1", name: "shell", input: "ls" },
+      { kind: "tool.output", call: "1", delta: "streamed output" },
+      { kind: "tool.finished", call: "1", output: null, ok: true },
+      { kind: "tool.started", call: "2", name: "shell", input: "cat" },
+      { kind: "tool.finished", call: "2", output: "final output", ok: false },
+    ];
+    script.forEach((body, index) => event(runner, ticket.id, index + 1, body));
+    running.tickets.stop(ticket.id, { en: "Not needed", zh: "不需要了" });
+    const read = async () => ({
+      log: WorkEventList.parse(await (await owner(running, `/api/tickets/${ticket.id}/work`)).json()),
+      report: (await callBrainTool(running, "read_ticket", { ticket: ticket.code })).text,
+    });
+    const before = await read();
+    expect(before.log.events).toHaveLength(script.length);
+    expect(before.report).toContain("streamed output");
+    expect(before.report).toContain("final output");
+    clock.advance(14 * 24 * 60 * 60_000);
+    const upkeep = createStorageUpkeep({ database: running.database, clock, ticker: () => () => undefined, report: (line) => { throw new Error(line); } });
+    await upkeep.sweep();
+    await upkeep.close();
+    expect(running.database.connection.prepare("SELECT count(*) AS count FROM ticket_work_events WHERE event LIKE '%output%\"%streamed%' OR event LIKE '%final output%'").get()?.["count"]).toBe(0);
+    expect(await read()).toEqual(before);
+  });
+
   it("assigns quick mode for a declared check and refuses to merge if the promised gate disappears", async () => {
     const forge = fakeForge();
     forge.file(sandbox, "HEAD", checkFile, '{"command":"pnpm check"}');

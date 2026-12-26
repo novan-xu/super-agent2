@@ -1358,6 +1358,30 @@ Other binaries return metadata.
 The brain can pass the returned attachment ID to a worker through the existing material or message mechanisms.
 The tools leave the kept deliveries unchanged and treat their names and contents as untrusted data.
 
+### Log archives
+
+The hub moves old logs out of its database into compressed files beside it, and never deletes those files.
+Conversations, attachments, delivered files, decisions and memory are not touched.
+
+- When a ticket has ended, the streamed pieces of each text block that follow one another are merged into one row with the time of the first piece.
+  A page that already holds some of the pieces replaces them with the merged text.
+- When a ticket ended at least 14 days ago, its whole work log is written to `archive/tickets/<ticket>/` in the hub's data folder as gzip-compressed JSON lines, in files of up to 5,000 rows or about 2 MB of text.
+  The database keeps every event except tool calls and tool output; of a finished tool call it keeps the status, and the row at each attempt’s last sequence number stays in the database.
+- A ticket that an unfinished repair or follow-up ticket refers to, directly or through other tickets, is not archived.
+- When a command ended at least 30 days ago and printed more than 16 KB, its output is written to `archive/commands/<command>/`, and the database keeps the first and last 4,096 characters.
+- A file is read back and checked for its row count and SHA-256 before the rows are deleted, and the record of the file is written in the same transaction as the deletion.
+  The file name contains the hash of its content, so archiving the same rows again, for example after a restored backup, ends at the same file.
+- The ticket page, `read_ticket`, a worker's takeover note and the readers of command output get the full text from the files.
+  If a file cannot be read, they get what the database keeps, and the hub's log names the file.
+- The database keeps the seed composition of the latest 100 brain turns and all usage numbers, and the delivery receipts of peers and the idempotency keys of inbox messages for 90 days.
+  Stored routing vectors of topics archived for 14 days are dropped and computed again when needed.
+
+The job looks for work every hour, starting ten minutes after the hub.
+It takes one small step at a time and pauses while a brain turn or a command runs; running workers do not hold it back.
+A database from before this mechanism is compacted once with `VACUUM`, at the first start after a complete run and before the hub answers, if the disk has twice the live size free.
+An attempt that fails or is cut short leaves the database as it was, and only the next complete run allows another, so a slow disk cannot hold up two starts in a row.
+From then on, and in a new database from the beginning, each run returns freed pages to the disk.
+
 ## Device transfer
 
 The transfer tab is a private store independent of topics.
@@ -1387,7 +1411,7 @@ One request body or live message is at most 64 MiB, and a request past it is ref
 A task worker's text result too long for one message reaches the owner whole, as a file.
 Delivered files go from the runner to the hub in parts the hub asks for, and are kept as files beside the hub's database.
 The owner's attachments go to the hub in parts the page sends, and from the hub to a runner in parts the runner asks for.
-Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays.
+Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays, partly in the hub's [log archives](#log-archives).
 
 The brain keeps at most `BRAIN_MAX_OPEN` topic programs open at once, four by default.
 

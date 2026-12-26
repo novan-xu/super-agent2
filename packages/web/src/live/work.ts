@@ -57,22 +57,22 @@ export function lastEventId(log: WorkLog): number {
   return log.events.at(-1)?.id ?? 0;
 }
 
-function hasEvent(events: readonly StoredWorkEvent[], id: number): boolean {
+function hasEvent(events: readonly StoredWorkEvent[], incoming: StoredWorkEvent): boolean {
+  const { id } = incoming;
   let low = 0;
   let high = events.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const found = events[middle]?.id ?? 0;
-    if (found === id) {
-      return true;
-    }
-    if (found < id) {
+    const found = events[middle];
+    if (found === undefined) return false;
+    if (found.id === id) return (found.from ?? found.id) <= (incoming.from ?? id);
+    if (found.id < id) {
       low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
-  return false;
+  return (events[low]?.from ?? Infinity) <= id;
 }
 
 function findFromEnd(items: readonly LogItem[], key: string): number {
@@ -215,7 +215,7 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   const fresh: StoredWorkEvent[] = [];
   const seen = new Set<number>();
   for (const event of incoming) {
-    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event.id)) {
+    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event)) {
       continue;
     }
     seen.add(event.id);
@@ -226,12 +226,20 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   }
   fresh.sort((a, b) => a.id - b.id);
   const last = lastEventId(log);
-  if ((fresh[0]?.id ?? 0) > last) {
+  if (fresh.every((event) => (event.from ?? event.id) > last)) {
     let attempts = log.attempts;
     for (const event of fresh) {
       attempts = fold(attempts, event);
     }
     return { ticket: log.ticket, events: [...log.events, ...fresh], attempts };
   }
-  return rebuild(log.ticket, [...log.events, ...fresh].sort((a, b) => a.id - b.id));
+  const combined = [...log.events, ...fresh].sort((a, b) => a.id - b.id);
+  const kept: StoredWorkEvent[] = [];
+  let before = Infinity;
+  for (const event of combined.reverse()) {
+    if (event.id >= before) continue;
+    kept.push(event);
+    before = event.from ?? event.id;
+  }
+  return rebuild(log.ticket, kept.reverse());
 }

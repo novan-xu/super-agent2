@@ -2178,6 +2178,39 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
     `,
   },
+  {
+    version: 129,
+    sql: `
+      ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
+      CREATE TABLE log_archives (
+        source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),
+        owner TEXT NOT NULL,
+        first_id INTEGER NOT NULL,
+        last_id INTEGER NOT NULL,
+        first_attempt INTEGER,
+        last_attempt INTEGER,
+        file TEXT NOT NULL,
+        rows INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        archived_at INTEGER NOT NULL,
+        PRIMARY KEY (source, owner, last_id)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE ticket_log_compactions (
+        ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id),
+        through_id INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE storage_upkeep (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        completed_at INTEGER NOT NULL
+      ) STRICT;
+      ALTER TABLE peer_receipts ADD COLUMN received_at INTEGER;
+      ALTER TABLE inbox_idempotency ADD COLUMN received_at INTEGER;
+    `,
+    backfill: (connection, _timeZone, now) => {
+      connection.prepare("UPDATE peer_receipts SET received_at = ?").run(now);
+      connection.prepare("UPDATE inbox_idempotency SET received_at = coalesce((SELECT created_at FROM conversation_entries e WHERE e.id = inbox_idempotency.entry), ?)").run(now);
+    },
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
