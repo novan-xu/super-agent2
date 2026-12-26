@@ -221,7 +221,7 @@ export function resolveArtifact(plan: FlowRunPlan, place: FlowPlace, node: strin
   if (found.kind === "trigger" && holdsFiles(output)) {
     const value = triggerPort(plan, found, port);
     if (value === undefined) return undefined;
-    if (!("path" in value)) return locate(place, node, output);
+    if (!("path" in value)) return found.trigger.type === "flow" ? undefined : locate(place, node, output);
   }
   if (found.kind === "input" || found.kind === "trigger") return inputSourcePath(plan, place, found, output);
   return locate(place, node, output);
@@ -289,6 +289,9 @@ function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): strin
       const problem = portProblem(path, port, `${node.id}.${port.name}`);
       if (problem !== undefined) return `The path ${value.path} that trigger ${node.id} gave is not usable: ${problem}`;
       continue;
+    }
+    if (node.kind === "trigger" && node.trigger.type === "flow" && holdsFiles(port) && value !== undefined) {
+      return `Trigger ${node.id} must give a project path for its ${port.kind} output ${port.name}.`;
     }
     if (node.kind === "trigger" && holdsFiles(port) && value === undefined) {
       const needed = flowPortNeededBy(plan.definition.graph, { node: node.id, port: port.name });

@@ -231,6 +231,19 @@ function workRequest(idempotencyKey: string, { source = "loom", token = loomToke
 }
 
 describe("scheduled work", () => {
+  it("reports a missed time only on the resume that completes the paused schedule", async () => {
+    const { link } = brain();
+    const topic = hub.conversations.create().id;
+    const schedule = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
+    hub.flowAction(schedule, "pause");
+    clock.advance(minute);
+    const asking = turn(link, topic, owner(topic, "Resume the schedule."));
+    expect((await asking.call("resume_schedule", { schedule })).text).toContain("Ask the owner for a new time");
+    expect((await asking.call("resume_schedule", { schedule })).text).not.toContain("while it was paused");
+    asking.finish();
+    expect(hub.schedules.history(schedule)?.runs).toEqual([]);
+  });
+
   it("lets an authorized scheduled turn queue a topic merge and refuses it after a pause", async () => {
     const topic = hub.conversations.create().id;
     const { link, inputs } = brain();

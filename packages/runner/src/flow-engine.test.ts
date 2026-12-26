@@ -290,6 +290,13 @@ describe("the flow engine", () => {
       expect(placeholder()).toBe(false);
     });
 
+    it.each([{ text: "Report" }, { json: {} }])("refuses a value without a project path for an upstream file: %j", async (value) => {
+      const next = started(JSON.stringify({ plans: value }));
+      const { step } = await advance(initialFlowState(next, place), next);
+      expect(step).toEqual({ kind: "failed", reason: "Trigger when must give a project path for its file output plans." });
+      expect(placeholder()).toBe(false);
+    });
+
     it("never stands in for a file the trigger did not give", async () => {
       for (const when of [undefined, "{}"]) {
         const next = started(when);

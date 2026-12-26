@@ -266,6 +266,10 @@ describe("flow completion triggers", () => {
     needsPlans.graph.nodes = needsPlans.graph.nodes.map((node) => node.kind === "agent" ? { ...node, inputs: [...node.inputs, { name: "plans", kind: "file" }] } : node);
     needsPlans.graph.edges.push({ from: { node: "when", port: "plans" }, to: { node: "work", port: "plans" } });
     expect(refused("local:rhino", needsPlans)).toThrow(/has no output plans to a project path/);
+    const draft = hub.flows.create("local:rhino", definition("Draft survey", manual));
+    const trigger = needsPlans.graph.nodes.find((node) => node.kind === "trigger")!;
+    trigger.trigger = { type: "flow", flow: draft.id, on: "success" };
+    expect(refused("local:rhino", needsPlans)).toThrow(/"Draft survey" has no output plans to a project path/);
 
     confirmed("Report", { type: "flow", flow: source, on: "success" });
     const taken = hub.flows.propose(source, brain("Survey"), "brain");

@@ -186,8 +186,8 @@ export function createFlowTriggers({ database, clock, runs, definition, latest =
       if (project === null || project === undefined || !isLocalProjectId(project)) {
         refuse(`Trigger ${node.id} cannot give ${needed} the ${port.kind} ${port.name}, because only a local project keeps the files of one flow for the next.`, "Passing files between flows needs a local project.");
       }
-      const kept = definition(source)?.graph.nodes.some((item) => item.id === port.name && item.kind === "output" && item.destination.type === "project-path");
-      if (kept === false) {
+      const kept = followed?.graph.nodes.some((item) => item.id === port.name && item.kind === "output" && item.destination.type === "project-path");
+      if (!kept) {
         refuse(`Trigger ${node.id} cannot give ${needed} the ${port.kind} ${port.name}, because the flow ${name} has no output ${port.name} to a project path.`, `The source flow has no project path output named ${port.name}.`);
       }
     }
