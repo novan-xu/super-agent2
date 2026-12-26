@@ -1,4 +1,4 @@
-import type { StoredWorkEvent, Ticket, TicketDetail, TicketMove, TicketRound, TicketSwitch, WorkStatus } from "@super-agent2/protocol";
+import type { StoredWorkEvent, WorkEventList, Ticket, TicketDetail, TicketMove, TicketRound, TicketSwitch, WorkStatus } from "@super-agent2/protocol";
 import { type AttemptLog, emptyLog, receiveWork, type WorkLog } from "./work.js";
 
 export interface DetailState {
@@ -10,10 +10,14 @@ export interface DetailState {
   readonly switches: readonly TicketSwitch[];
   readonly missing: boolean;
   readonly log: WorkLog;
+  readonly paged: boolean;
+  readonly before: number | null;
+  readonly paging: "idle" | "loading" | "failed";
 }
 
-export function openDetail(id: number): DetailState {
-  return { id, ticket: null, moves: [], attempts: [], rounds: [], switches: [], missing: false, log: emptyLog(id) };
+export function openDetail(id: number, ticket: Ticket | null = null): DetailState {
+  const attempts = ticket === null || ticket.work === null ? [] : [ticket.work];
+  return { id, ticket, moves: [], attempts, rounds: [], switches: [], missing: false, log: emptyLog(id), paged: false, before: null, paging: "idle" };
 }
 
 function newer(before: Ticket | null, ticket: Ticket): boolean {
@@ -68,6 +72,22 @@ export function receiveDetailWork(state: DetailState, events: readonly StoredWor
   return log === state.log ? state : { ...state, log };
 }
 
+export function receiveWorkPage(state: DetailState, page: WorkEventList): DetailState {
+  return { ...receiveDetailWork(state, page.events), paged: true, before: page.before ?? null, paging: "idle" };
+}
+
+export function hasOlderWork(state: DetailState): boolean {
+  return !state.paged || state.before !== null;
+}
+
+function olderWorkAttempt(state: DetailState, numbers: readonly number[]): number | null {
+  if (!hasOlderWork(state)) return null;
+  const before = state.before;
+  const oldest = before === null ? undefined : state.log.events.find((event) => event.id >= before);
+  if (oldest === undefined) return Math.max(...numbers);
+  return oldest.seq > 1 ? oldest.attempt : Math.max(...numbers.filter((number) => number < oldest.attempt), Math.min(...numbers));
+}
+
 export type TimelineEntry =
   | { readonly kind: "filed"; readonly key: string; readonly at: number }
   | { readonly kind: "move"; readonly key: string; readonly at: number; readonly move: TicketMove }
@@ -80,6 +100,7 @@ export type TimelineEntry =
       readonly status: WorkStatus | null;
       readonly log: AttemptLog | null;
       readonly latest: boolean;
+      readonly older: boolean;
       readonly round: TicketRound | null;
     };
 
@@ -101,12 +122,13 @@ export function timeline(state: DetailState): TimelineEntry[] {
   }
   const numbers = new Set<number>([...state.attempts.map((attempt) => attempt.attempt), ...state.log.attempts.map((attempt) => attempt.attempt)]);
   const latest = Math.max(0, ...numbers);
+  const older = numbers.size === 0 ? null : olderWorkAttempt(state, [...numbers]);
   for (const number of numbers) {
     const status = state.attempts.find((attempt) => attempt.attempt === number) ?? null;
     const log = state.log.attempts.find((attempt) => attempt.attempt === number) ?? null;
     const at = status?.createdAt ?? log?.first ?? ticket.updatedAt;
     const round = state.rounds.find((entry) => entry.attempt === number) ?? null;
-    entries.push({ kind: "attempt", key: `attempt-${number}`, at, number, status, log, latest: number === latest, round });
+    entries.push({ kind: "attempt", key: `attempt-${number}`, at, number, status, log, latest: number === latest, older: number === older, round });
   }
   return entries.sort((a, b) => {
     if (a.at !== b.at) {

@@ -162,12 +162,13 @@ function until<T>(check: () => T | undefined | false): Promise<T> {
   });
 }
 
-function detail(id: string): ConversationDetail {
-  const value = running().conversations.detail(id);
-  if (value === undefined) {
-    throw new Error(`No conversation ${id}`);
+function detail(id: string): Pick<ConversationDetail, "conversation" | "turns" | "entries"> {
+  const { conversations } = running();
+  const conversation = conversations.get(id);
+  if (conversation === undefined) {
+    throw new Error(`The conversation ${id} is not known`);
   }
-  return value;
+  return { conversation, turns: conversations.turns(id), entries: conversations.entries(id) };
 }
 
 function lastTurn(id: string) {

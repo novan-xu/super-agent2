@@ -5933,6 +5933,52 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — A ticket's work log loads newest first (#760)
+
+- **Chosen** — `GET /api/tickets/<n>/work?order=newest` returns the latest 200 events with a `before` cursor, and the ticket page reads older pages when the owner scrolls up or presses 加载更早的进度.
+  Pages are cut by event id across attempts, start at the beginning of a text block, and stop after reading 2,000 stored events.
+  The page keeps the raw events it has and folds an attempt again when an older page brings events for it, reusing every item that did not change.
+  Tool output is left out of these pages, and the page no longer keeps it, because the ticket page has shown only the name and input of the running tool.
+  Off-screen items use `content-visibility` with their measured height, set after they have been laid out once.
+  A ticket always opens at its latest progress, and the rule that opened a ticket with undecided decisions at the top is removed, because it never took effect: the ticket was not loaded yet when it was evaluated.
+- **Why** — The largest log holds 54,718 events and 15.4 MiB, and the page read all of it, oldest first, before the latest progress was complete.
+  Folding again gives the same log as reading from the first event, whatever a page boundary splits, so the hub does not need to repair pairs of tool events.
+  Measuring an item before it may be skipped keeps the scroll position exact in browsers without scroll anchoring, such as Safari.
+- **Other options** — Cutting pages where no tool is open has no bound when a tool runs for a long time beside others.
+  Fetching tool output when an item is expanded has no use while the page has nothing to expand.
+  Removing off-screen items from the page would bound its elements too, but breaks the browser's find in page.
+  Hiding the timeline before the loaded page would keep one continuous log, but takes the filing, rounds and switches away until everything is loaded.
+
+## 2026-12-25 — The service worker keeps the app shell on the device (#761)
+
+- **Chosen** — A navigation is answered with the stored `index.html`, which the worker refreshes in the background.
+  The build lists the shell's files in a meta tag of that page, and the worker stores all of them, lazy chunks included, before it switches to a new page.
+  The page detects an expired Access session and leaves for a marked address the worker does not answer.
+  A hidden page with a newer build waiting reloads when it is shown again, unless it holds typed text, an attached file or an open dialog.
+  The worker is built on its own as a classic script and takes page paths from a protocol module without schemas, which keeps it near 5 KB.
+- **Why** — The owner wants launch and refresh to feel instant on phone and desktop.
+  The hub drops the previous build's files on deployment, so a chunk fetched on demand could be gone while the stored page still needs it.
+  The whole build is about 2.4 MB compressed on the first visit, and file names carry content hashes, so a later deployment downloads only what changed.
+  Refreshing from `index.html` keeps updates independent of when the browser replaces the worker.
+- **Other options** — Caching lazy chunks on first use, as the issue preferred, saves the first download but leaves unopened views broken for one launch after a deployment.
+  A precache list inside the worker ties each update to the worker's lifecycle, where a waiting worker survives reloads and an immediate takeover removes files an open page needs.
+  Reloading an open page at once would interrupt the owner.
+
+## 2026-12-25 — Topics open with a window of recent messages (#759)
+
+- **Chosen** — Opening a topic sends its latest 50 messages, extended to the start of a turn and capped at 100, over the WebSocket only.
+  Older messages load when the reader comes near the top, and the button for them stays.
+  A link to an older message loads everything from that message to the newest.
+  Questions, confirmation cards and start cards that still wait from before the window are shown above it.
+  A running tool call opens from the live status line, and windows leave out settled tool calls and every tool body.
+- **Why** — The whole topic was sent on every open, and most of its size was tool output that the page never shows.
+  Counting messages instead of entries keeps a window useful after a turn with hundreds of tool calls.
+  One contiguous range keeps live updates, reconnects and changed histories simple.
+  The owner had asked for one status line instead of tool rows (#80), so the call opens from that line.
+- **Other options** — A detached window around a linked message with paging in both directions would bound the cost of old links, but it needs a second way back to the latest messages.
+  Rendering only the visible rows with a list library would replace the browser's own find, selection and anchoring, which `content-visibility` keeps.
+  Sending the window over HTTP and following it over the socket would need a rule for the changes between the two.
+
 ## 2026-12-25 — Views load on demand and the build caps the first load (#762)
 
 - **Chosen** — The conversation view, the composer and the navigation stay in the first load.

@@ -1,6 +1,7 @@
-import type { CommandRecord, Conversation, ConversationList, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, QuestionEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { Answer, Failure, HubApi } from "./api.js";
 import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
 import { useOf } from "../live/waiting.js";
@@ -27,7 +28,6 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     rearrange: () => answer("rearrange", { conversation }),
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
     createTopic: (title) => answer(`create topic ${title}`, { conversation }),
-    detail: (id) => answer(`detail ${id}`, { conversation, turns: [], entries: [] }),
     dismissQuestion: () => Promise.resolve({ ok: false, error: "network" }),
     answerQuestions: (id) => answer(`questions ${id}`, { entry }),
     send: (id, text) => answer(`send ${id} ${text}`, { entry }),
@@ -45,6 +45,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     history: (page) => answer(`history ${page.query} ${page.before ?? ""}`, { tickets: [], next: null }),
     ticket: (id) => answer(`ticket ${id}`, { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [] }),
     work: (id, after) => answer(`work ${id} ${after}`, { events: [] }),
+    workPage: (id, before) => answer(`page ${id} ${before ?? "newest"}`, { events: [], before: null }),
     messageWorker: (id, text) => answer(`message ${id} ${text}`, { id: "m1" }),
     stopTicket: (id) => answer(`stop ${id}`, { ticket: ticket(id, { state: "stopped", updatedAt: 99_000 }) }),
     reviewDecision: (id, decision, review) => answer(`review ${id} ${decision} ${review.verdict}`, { ticket: ticket(id, { updatedAt: 99_000 }) }),
@@ -178,9 +179,113 @@ describe("PageController", () => {
     const page = controller(hub);
     page.open("c9");
     expect(await page.send("你好")).toBe(true);
-    expect(hub.calls).toEqual(["detail c9", "send c9 你好"]);
-    expect(page.store.getState().list.map((item) => item.id)).toEqual(["c9"]);
+    expect(hub.calls).toEqual(["send c9 你好"]);
     expect(page.store.getState().current?.entries).toEqual([entry]);
+  });
+
+  describe("a topic loaded in windows", () => {
+    const message = (seq: number): OwnerEntry => ({ ...entry, id: `o${seq}`, seq });
+    const tool: ToolEntry = { id: "k1", conversation: "c9", seq: 30, at: 3, kind: "tool", turn: "t1", name: "run_command", input: "ls", output: "", state: "running", summary: true };
+
+    function connected(focus?: string) {
+      const hub = api();
+      const sent: ClientMessage[] = [];
+      const links: SocketEvents[] = [];
+      const retries: (() => void)[] = [];
+      const page = new PageController({
+        api: hub,
+        socket: {
+          url: "ws://hub/ws", schedule: (run) => { retries.push(run); return () => undefined; },
+          create: (_url, events) => {
+            links.push(events);
+            return { isOpen: () => true, send: (data) => sent.push(JSON.parse(data) as ClientMessage), close: () => undefined };
+          },
+        },
+        onFailure: () => undefined,
+      });
+      const deliver = (value: z.input<typeof ServerMessage>) => links.at(-1)!.message(JSON.stringify(value));
+      const detail = (first: number, before: number | null, pending: QuestionEntry[] = []) => deliver({
+        type: "topic.detail", requested: "c9", conversation, turns: [], entries: [message(first), message(first + 1)], before, pending,
+      });
+      page.start();
+      links[0]!.open();
+      page.open("c9", false, undefined, focus);
+      const topicMessages = () => sent.filter(({ type }) => type === "watch" || type === "read.topic");
+      return { page, hub, sent, deliver, detail, topicMessages, seqs: () => page.store.getState().current?.entries.map(({ seq }) => seq),
+        reconnect: () => { links.at(-1)!.close(); retries.at(-1)!(); links.at(-1)!.open(); } };
+    }
+
+    it("opens over the socket alone, and again after a reconnection with everything already loaded", async () => {
+      const { hub, detail, topicMessages, reconnect, seqs } = connected();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }]);
+      detail(20, 20);
+      expect(seqs()).toEqual([20, 21]);
+      reconnect();
+      await Promise.resolve();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }, { type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
+      expect(new Set(hub.calls)).toEqual(new Set(["conversations"]));
+    });
+
+    it("reads one older page at a time until the first entry, and drops a page that no longer fits", () => {
+      const { page, deliver, detail, topicMessages, seqs } = connected();
+      detail(20, 20);
+      page.loadOlder();
+      page.loadOlder();
+      expect(topicMessages().slice(1)).toEqual([{ type: "read.topic", conversation: "c9", before: 20 }]);
+      deliver({ type: "topic.page", conversation: "c9", through: 12, turns: [], entries: [message(11)], before: null });
+      expect(seqs()).toEqual([20, 21]);
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(1), message(2)], before: null });
+      expect(seqs()).toEqual([1, 2, 20, 21]);
+      page.loadOlder();
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
+      const { page, deliver, detail, topicMessages } = connected("o20");
+      const card: QuestionEntry = { id: "card", conversation: "c9", seq: 3, at: 1, kind: "question", turn: "t1", answer: null,
+        questions: [{ id: "q", prompt: "Which?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] };
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
+      detail(20, 20, [card]);
+      page.open("c9", false, undefined, "o21");
+      page.open("c9", false, undefined, "card");
+      expect(topicMessages()).toHaveLength(1);
+      page.open("c9", false, undefined, "o5");
+      expect(topicMessages().at(-1)).toEqual({ type: "read.topic", conversation: "c9", before: 20, from: "o5" });
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(9)], before: 9 });
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("reads an opened tool call in full, follows its output, and lets it go when its turn ends", () => {
+      const { page, sent, deliver, reconnect } = connected();
+      const opened = () => page.store.getState().tool;
+      const output = (text: string) => deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text });
+      page.openTool(tool);
+      expect(sent.at(-1)).toEqual({ type: "watch.tool", conversation: "c9", entry: "k1" });
+      output("before the full entry");
+      expect(opened()).toEqual(tool);
+      const { summary: _, ...full } = { ...tool, input: "ls -la\nsecond line", output: "one\n" };
+      deliver({ type: "tool", entry: full });
+      output("two\n");
+      expect(opened()).toEqual({ ...full, output: "one\ntwo\n" });
+      reconnect();
+      expect(sent.filter(({ type }) => type === "watch.tool")).toHaveLength(2);
+      deliver({ type: "turn", turn: { id: "t1", conversation: "c9", provider: "claude", model: "m", state: "completed", reason: null, startedAt: 1, endedAt: 2 } });
+      expect(opened()).toBeNull();
+      page.openTool(tool);
+      page.open(null);
+      expect(sent.findLast(({ type }) => type === "unwatch.tool")).toEqual({ type: "unwatch.tool", entry: "k1" });
+      expect(opened()).toBeNull();
+    });
+
+    it("opens a tool call from an older hub, which already sent it in full, without asking for it", () => {
+      const { page, sent, deliver } = connected();
+      const { summary: _, ...full } = tool;
+      page.openTool(full);
+      deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text: "one" });
+      expect(page.store.getState().tool).toEqual({ ...full, output: "one" });
+      page.openTool(null);
+      expect(sent.filter(({ type }) => type.endsWith("watch.tool"))).toEqual([]);
+    });
   });
 
   it("keeps the message when the hub refuses it, and says why", async () => {
@@ -436,16 +541,103 @@ describe("PageController", () => {
       return { page, sent, deliver };
     }
 
-    it("reads the ticket and its history, then watches for what comes next", async () => {
-      const event = workEvent(41, { kind: "text", block: "a", delta: "hello" });
-      let pages = 0;
-      const hub = api({ work: () => Promise.resolve({ ok: true, value: { events: pages++ === 0 ? [event] : [] } }) });
-      const { page, sent } = open(hub);
+    const line = (id: number) => workEvent(id, { kind: "text", block: `b${id}`, delta: `${id}` });
+    const shown = (page: PageController) => page.store.getState().detail?.log.attempts.flatMap((attempt) => attempt.items.map((item) => item.kind === "text" ? item.text : item.kind));
+
+    it("opens a long log with one page of its latest events, then watches for what comes next", async () => {
+      const hub = api();
+      const asked: unknown[] = [];
+      const { page, sent } = open({ ...hub, workPage: (id, before) => {
+        asked.push([id, before]);
+        return Promise.resolve({ ok: true, value: { events: [line(49_999), line(50_000)], before: 49_999 } });
+      } });
       await page.openTicket(1);
-      expect(page.store.getState().detail?.ticket?.id).toBe(1);
-      expect(page.store.getState().detail?.log.events.map((entry) => entry.id)).toEqual([41]);
-      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 41 });
-      expect(pages).toBeGreaterThanOrEqual(2);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1 }, before: 49_999, paging: "idle" });
+      expect(shown(page)).toEqual(["49999", "50000"]);
+      expect(asked).toEqual([[1, null]]);
+      expect(hub.calls.filter((call) => call.startsWith("work ") && call !== "work 1 50000")).toEqual([]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 50_000 });
+    });
+
+    it("shows a ticket it already holds before the hub answers", () => {
+      const { page } = open(api({ ticket: () => new Promise(() => undefined), workPage: () => new Promise(() => undefined) }));
+      page.store.dispatch({ type: "server", message: { type: "tickets", tickets: [ticket(1, { state: "working" })], reviews: [] } });
+      void page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1, state: "working" }, paging: "loading" });
+    });
+
+    it("loads older pages back to the first event while live events are appended in order", async () => {
+      const older = Promise.withResolvers<Answer<WorkEventList>>();
+      const asked: (number | null)[] = [];
+      const { page, deliver } = open(api({ workPage: (_id, before) => {
+        asked.push(before);
+        if (before === null) return Promise.resolve({ ok: true, value: { events: [line(5), line(6)], before: 5 } });
+        return before === 5 ? older.promise : Promise.resolve({ ok: true, value: { events: [line(1), line(2)], before: null } });
+      } }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      void page.loadOlderWork();
+      expect(page.store.getState().detail?.paging).toBe("loading");
+      deliver({ type: "work", event: line(7) });
+      deliver({ type: "work", event: line(8) });
+      expect(shown(page)).toEqual(["5", "6", "7", "8"]);
+      older.resolve({ ok: true, value: { events: [line(3), line(4)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["3", "4", "5", "6", "7", "8"]);
+      await page.loadOlderWork();
+      await page.loadOlderWork();
+      expect(asked).toEqual([null, 5, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+      expect(page.store.getState().detail?.before).toBeNull();
+    });
+
+    it("reads past a stretch that holds nothing to show", async () => {
+      const { page } = open(api({ workPage: (_id, before) => Promise.resolve({ ok: true, value: before === null ? { events: [line(9)], before: 9 } : before === 9 ? { events: [], before: 4 } : { events: [line(3)], before: 3 } }) }));
+      await page.openTicket(1);
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["3", "9"]);
+      expect(page.store.getState().detail?.before).toBe(3);
+    });
+
+    it("drops an older page that arrives after the ticket was closed and opened again", async () => {
+      const late = Promise.withResolvers<Answer<WorkEventList>>();
+      const { page } = open(api({ workPage: (_id, before) => before === null ? Promise.resolve({ ok: true, value: { events: [line(9)], before: 9 } }) : late.promise }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      await page.openTicket(null);
+      await page.openTicket(1);
+      late.resolve({ ok: true, value: { events: [line(3)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["9"]);
+      expect(page.store.getState().detail).toMatchObject({ before: 9, paging: "idle" });
+    });
+
+    it("does not watch from the start of the log when the latest page fails, and tries again on request", async () => {
+      let fails = true;
+      const { page, sent } = open(api({ workPage: () => Promise.resolve(fails ? { ok: false, error: "network" } : { ok: true, value: { events: [line(9)], before: 9 } }) }));
+      await page.openTicket(1);
+      expect(page.store.getState().detail?.paging).toBe("failed");
+      expect(sent).not.toContainEqual(expect.objectContaining({ type: "watch.ticket" }));
+      fails = false;
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["9"]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 9 });
+    });
+
+    it("reads the whole log from a hub that does not page backwards yet", async () => {
+      const asked: number[] = [];
+      const { page, sent } = open(api({
+        workPage: () => Promise.resolve({ ok: true, value: { events: [line(1), line(2)] } }),
+        work: (_id, after) => {
+          asked.push(after);
+          return Promise.resolve({ ok: true, value: { events: after === 2 ? [line(3)] : [] } });
+        },
+      }));
+      await page.openTicket(1);
+      expect([...new Set(asked)]).toEqual([2, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3"]);
+      expect(page.store.getState().detail).toMatchObject({ paged: true, before: null });
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 3 });
     });
 
     it("takes the worker's output from the socket, once each", async () => {

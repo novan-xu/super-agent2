@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { build, defineConfig } from "vite";
 import { checkScriptBudget, scriptBudget } from "./size-budget.js";
 import { versionThemeScript } from "./theme-version.js";
+import { listShellFiles } from "./shell-files.js";
 
 export default defineConfig({
   plugins: [react(), { name: "versioned-icons", async closeBundle() {
@@ -37,7 +38,15 @@ export default defineConfig({
       },
     });
     html = versionThemeScript(html, readFileSync("dist/theme.js"));
-    writeFileSync(htmlPath, html);
+    writeFileSync(htmlPath, listShellFiles(html, readdirSync("dist/assets")));
+    await build({
+      configFile: false,
+      build: {
+        copyPublicDir: false,
+        emptyOutDir: false,
+        lib: { entry: "src/worker/sw.ts", name: "SuperAgentWorker", formats: ["iife"], fileName: () => "sw.js" },
+      },
+    });
     const workerPath = "dist/sw.js";
     writeFileSync(workerPath, readFileSync(workerPath, "utf8").replaceAll("/icons/icon-192.png", urls.get("icon-192.png")!));
   } }, { name: "pdf-assets", closeBundle() {
@@ -50,7 +59,6 @@ export default defineConfig({
   experimental: { renderBuiltUrl: (_filename, { hostType }) => hostType === "js" ? { relative: true } : undefined },
   build: {
     rolldownOptions: {
-      input: { index: "index.html", sw: "src/worker/sw.ts" },
       output: {
         codeSplitting: {
           groups: [
@@ -58,7 +66,6 @@ export default defineConfig({
             { name: "contract", test: /(node_modules[\\/]zod|packages[\\/](protocol|catalog))[\\/]/, priority: 1, includeDependenciesRecursively: false },
           ],
         },
-        entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
       },
     },
   },

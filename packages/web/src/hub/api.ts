@@ -5,7 +5,6 @@ import {
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
-  ConversationDetail,
   ConversationList,
   ConversationResponse,
   type DecisionReview,
@@ -142,7 +141,6 @@ export const hubApi = {
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
   conversations: () => call("/api/conversations?all=1", ConversationList),
   createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),
-  detail: (id: string) => call(conversationPath(id), ConversationDetail),
   send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus, brainChoice }: SendAttempt = {}) =>
     call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus, brainChoice }, "POST", signal),
   dismissQuestion: (conversation: string, id: string) => call(`${conversationPath(conversation)}/questions/dismiss`, QuestionEntry, { id }),
@@ -162,6 +160,7 @@ export const hubApi = {
   history: (page: HistoryRequest) => call(historyPath(page), TicketHistory),
   ticket: (id: number) => call(`/api/tickets/${id}`, TicketDetail),
   work: (id: number, after: number) => call(`/api/tickets/${id}/work?after=${after}`, WorkEventList),
+  workPage: (id: number, before: number | null) => call(`/api/tickets/${id}/work?order=newest${before === null ? "" : `&before=${before}`}`, WorkEventList),
   messageWorker: (id: number, text: string, attachments: readonly string[] = []) => call(`/api/tickets/${id}/messages`, WorkerMessageResponse, { text, attachments }),
   createAttachment: (name: string, size: number, mediaType: string) => call(attachmentsPath, AttachmentUpload, { name, size, mediaType }),
   uploadState: (id: string) => call(`${attachmentResource(id)}/upload`, AttachmentUpload),

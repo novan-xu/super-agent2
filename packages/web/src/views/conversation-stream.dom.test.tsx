@@ -1,8 +1,9 @@
 import { text } from "@super-agent2/catalog";
-import { ClientMessage, type Conversation, EngineTableBody, type ServerMessage, settingsSections, type StreamEntry } from "@super-agent2/protocol";
+import { ClientMessage, type Conversation, type ConversationDetail, EngineTableBody, type OwnerEntry, type ToolEntry, type ServerMessage, settingsSections, type StreamEntry } from "@super-agent2/protocol";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
 import { App } from "../App.js";
 import { settingsSnapshot, ticket, workStatus } from "../live/fixtures.js";
 import { loadEveryView } from "./lazy-views.js";
@@ -54,7 +55,7 @@ class TestSocket {
     this.messages.push(ClientMessage.parse(JSON.parse(data)));
   }
 
-  deliver(message: ServerMessage) {
+  deliver(message: z.input<typeof ServerMessage>) {
     this.onmessage?.({ data: JSON.stringify(message) });
   }
 }
@@ -448,7 +449,7 @@ it("keeps separate drafts and send destinations for a repository topic and a dai
   }));
   await open("/conversations/topic-1");
   const socket = TestSocket.current;
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1", snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: first.topic.id, conversation: topics[1]!, entries: [first.entry], turns: [] }));
   expect(log().textContent).toContain("First repository reply");
   const input = () => host.querySelector("textarea")!;
@@ -461,7 +462,7 @@ it("keeps separate drafts and send destinations for a repository topic and a dai
   await write("Repository draft");
   window.history.pushState(null, "", "/daily/topic-0");
   await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-0" }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-0", snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: daily.topic.id, conversation: topics[0]!, entries: [daily.entry], turns: [] }));
   expect(log().textContent).toContain("Daily reply");
   expect(log().textContent).not.toContain("First repository reply");
@@ -529,7 +530,7 @@ it.each(["desktop", "phone"])("opens scope history after a to-do hand-off on %s 
   await open("/todos?view=inbox");
   await act(async () => host.querySelector<HTMLButtonElement>(".todo-topic button")!.click());
   const socket = TestSocket.current;
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: topic.id }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: topic.id, snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: topic.id, conversation: topic, entries: [entry], turns: [] }));
   expect(location.pathname).toBe(`/daily/${topic.id}`);
   const personal = socket.messages.findLast((message) => message.type === "watch.stream" && message.scope?.kind === "daily");
@@ -1234,4 +1235,126 @@ it("opens a permanent machine row and blocks input while its runner is offline",
   expect(host.querySelector(".conv-main .topic-actions-button")).toBeNull();
   await publish({ ...machine, machine: { ...machine.machine!, retired: true } });
   expect(host.querySelector(".machine-row")).toBeNull();
+});
+
+describe("a topic longer than its window", () => {
+  const topic = topics[1]!;
+  const size = 50;
+  const message = (seq: number, fields: Partial<OwnerEntry> = {}): OwnerEntry =>
+    ({ id: `m${seq}`, conversation: topic.id, seq, at, kind: "owner", text: `Message ${seq}`, attachments: [], taken: true, ...fields });
+  const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => message(from + index));
+  const stream = () => host.querySelector<HTMLElement>(".conv-main .stream")!;
+  const shown = () => [...stream().querySelectorAll<HTMLElement>("[data-entry]")].map((item) => item.dataset["entry"]);
+  const reads = () => TestSocket.current.messages.filter(({ type }) => type === "read.topic");
+  const window = (fields: Partial<z.input<typeof ConversationDetail>> = {}) => act(async () => TestSocket.current.deliver({
+    type: "topic.detail", requested: topic.id, conversation: topic, turns: [], entries: range(151, 201), before: 151, ...fields,
+  }));
+  const page = (from: number, to: number, before: number | null) => act(async () => TestSocket.current.deliver({
+    type: "topic.page", conversation: topic.id, through: to, turns: [], entries: range(from, to), before,
+  }));
+  const itemHeight = 100;
+  const scrollTo = (top: number) => act(async () => {
+    stream().scrollTop = top;
+    stream().dispatchEvent(new Event("scroll"));
+  });
+  const offsetOf = (id: string) => stream().querySelector<HTMLElement>(`[data-entry="${id}"]`)!.offsetTop - stream().scrollTop;
+
+  beforeEach(() => {
+    const inStream = (element: HTMLElement) => element.classList.contains("stream");
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return [...this.parentElement?.querySelectorAll(":scope > .stream-item") ?? []].indexOf(this) * itemHeight;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return inStream(this) ? 400 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return inStream(this) ? this.querySelectorAll(".stream-item").length * itemHeight : 0;
+    });
+  });
+
+  it("shows the latest messages and loads older pages up to the first entry without moving what is on screen", async () => {
+    await open(`/code/${topic.id}`);
+    await window();
+    expect(shown()).toHaveLength(size);
+    expect(stream().scrollTop).toBe(stream().scrollHeight);
+    expect(reads()).toEqual([]);
+    for (const [from, to, before] of [[101, 151, 101], [51, 101, 51], [1, 51, null]] as const) {
+      await scrollTo(130);
+      expect(reads().at(-1)).toEqual({ type: "read.topic", conversation: topic.id, before: to });
+      const position = offsetOf(`m${to}`);
+      await page(from, to, before);
+      expect(offsetOf(`m${to}`)).toBe(position);
+    }
+    expect(shown()).toEqual(range(1, 201).map(({ id }) => id));
+    expect(host.querySelector(".stream-older")).toBeNull();
+    await scrollTo(0);
+    expect(reads()).toHaveLength(3);
+  });
+
+  it("holds its position when a new message arrives, and goes back to the latest after sending", async () => {
+    await open(`/code/${topic.id}`);
+    await window({ before: null });
+    await scrollTo(1000);
+    await act(async () => TestSocket.current.deliver({ type: "entry", entry: message(201) }));
+    expect(stream().scrollTop).toBe(1000);
+    await scrollTo(stream().scrollHeight - 400);
+    await act(async () => TestSocket.current.deliver({ type: "entry", entry: message(202) }));
+    expect(stream().scrollTop).toBe(stream().scrollHeight);
+  });
+
+  it("lets the browser skip entries that are off screen once they have been laid out", async () => {
+    await open(`/code/${topic.id}`);
+    await window();
+    const frame = () => act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await frame();
+    await frame();
+    await frame();
+    expect(stream().querySelectorAll(".stream-item:not([data-settled])")).toHaveLength(0);
+  });
+
+  it("shows a pending question and a quoted message from before the window", async () => {
+    await open(`/code/${topic.id}`);
+    await window({
+      entries: [...range(151, 200), message(200, { quotedMessage: "m2", quotedText: "The quoted words" })],
+      pending: [{ id: "card", conversation: topic.id, seq: 5, at, kind: "question", turn: "t", answer: null,
+        questions: [{ id: "q", prompt: "Which plan?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] }],
+    });
+    expect(shown()[0]).toBe("card");
+    expect(host.querySelector('[data-entry="card"] fieldset')).not.toBeNull();
+    expect(host.querySelector(".sent-quote")?.textContent).toBe("The quoted words");
+  });
+
+  it("asks for the window that reaches a linked message and centres it", async () => {
+    const centred: HTMLElement[] = [];
+    vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement) { centred.push(this); });
+    await open(`/code/${topic.id}?entry=m20`);
+    expect(TestSocket.current.messages.findLast(({ type }) => type === "watch")).toEqual({ type: "watch", conversation: topic.id, snapshot: true, from: "m20" });
+    await window({ entries: range(1, 201), before: null });
+    expect(centred.filter((element) => element === stream())).toHaveLength(1);
+  });
+
+  it("marks the topic read through a message the window does not hold", async () => {
+    await open(`/code/${topic.id}`);
+    await window({ conversation: { ...topic, preview: { text: "Hello", incoming: 40, unread: 1, awaitingAnswer: false } } });
+    expect(TestSocket.current.messages.filter(({ type }) => type === "topic.read").at(-1)).toEqual({ type: "topic.read", conversation: topic.id, through: 40 });
+  });
+
+  it("opens the running tool call from the status line with its full input and live output", async () => {
+    const tool: ToolEntry = { id: "k1", conversation: topic.id, seq: 201, at, kind: "tool", turn: "t1", name: "mcp__hub__run_command", input: "gh repo view", output: "", state: "running", summary: true };
+    await open(`/code/${topic.id}`);
+    await window({
+      conversation: { ...topic, state: "working" }, entries: [...range(151, 201), tool],
+      turns: [{ id: "t1", conversation: topic.id, provider: "claude", model: "m", state: "running", reason: null, startedAt: at, endedAt: null }],
+    });
+    const toggle = () => host.querySelector<HTMLButtonElement>(".brain-tool-toggle")!;
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle().click());
+    expect(TestSocket.current.messages.at(-1)).toEqual({ type: "watch.tool", conversation: topic.id, entry: "k1" });
+    const { summary: _, ...entry } = { ...tool, input: "gh repo view\n--json name", output: "one\n" };
+    await act(async () => TestSocket.current.deliver({ type: "tool", entry }));
+    await act(async () => TestSocket.current.deliver({ type: "delta", conversation: topic.id, entry: "k1", field: "output", text: "two\n" }));
+    const texts = () => [...host.querySelectorAll(".brain-tool-detail pre")].map((block) => block.textContent);
+    expect(texts()).toEqual([entry.input, "one\ntwo\n"]);
+    await act(async () => toggle().click());
+    expect(TestSocket.current.messages.at(-1)).toEqual({ type: "unwatch.tool", entry: "k1" });
+    expect(texts()).toEqual([]);
+  });
 });

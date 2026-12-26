@@ -24,6 +24,7 @@ import { FilePreviewPage, FilePreviewProvider, MediaPopup } from "./parts/FilePr
 import { storageOf } from "./parts/browser-storage.js";
 import { useAppearance } from "./parts/useAppearance.js";
 import { useNavigation } from "./parts/useNavigation.js";
+import { useShell } from "./parts/useShell.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
@@ -179,7 +180,7 @@ function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
   return <RoutedPage {...props} controller={controller} page={page} />;
 }
 
-export function App() {
+export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
   const appearance = useAppearance();
   const now = useNow();
   const [toast, setToast] = useState<Toast | null>(null);
@@ -189,11 +190,18 @@ export function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
   }, []);
-  const showFailure = useCallback((failure: Failure) => showToast(failureText(failure)), [showToast]);
+  const shell = useShell(signedIn);
+  const { failed } = shell;
+  const showFailure = useCallback((failure: Failure) => {
+    failed(failure);
+    showToast(failureText(failure));
+  }, [failed, showToast]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   useEffect(() => preloadOnIntent(), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
+  const { status } = shell;
+  useEffect(() => status(page.status), [page.status, status]);
   const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation();
   const selection = workspace.repository;
   const routeOf = useCallback((view: PageView) => destinationOf(view, selection), [selection]);
@@ -368,6 +376,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   const inTransfer = route.view === "transfer";
   const conversationId = inFlows ? flowTopic : isTopic ? route.conversation : null;
   const topicListOnly = !desktop && codePage && conversationId === null && (route.view === "home" || route.stream !== true);
+  const focusEntry = isTopic ? route.entry : undefined;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
   const inStream = inConversation && !topicListOnly && (conversationId === null
@@ -457,8 +466,8 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   }, [controller, inHistory]);
 
   useEffect(() => {
-    controller.open(conversationId, inStream, scope);
-  }, [controller, conversationId, inStream, scope]);
+    controller.open(conversationId, inStream, scope, focusEntry);
+  }, [controller, conversationId, focusEntry, inStream, scope]);
 
   useEffect(() => {
     const redirect = page.topicRedirect;
@@ -566,6 +575,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
       decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
       reassignOptions: (ticket) => controller.reassignOptions(ticket),
+      loadOlder: () => void controller.loadOlderWork(),
     }),
     [controller],
   );
@@ -646,7 +656,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           mediaOpen={mediaOpen}
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
           conversation={conversationId}
-          focusEntry={isTopic ? route.entry : undefined}
+          focusEntry={focusEntry}
           scope={scope}
           state={currentTopic}
           stream={inStream && page.streamKey === topicScopeKey(scope) ? page.stream : null}
@@ -669,7 +679,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           previewStream={previewStream}
           stop={stop}
           topicActions={topicActions}
-          loadOlder={() => controller.loadOlderStream()}
+          loadOlder={controller.loadOlder} tool={page.tool} openTool={controller.openTool}
           now={now}
         />
 
@@ -712,7 +722,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={controller.loadOlder} tool={page.tool} openTool={controller.openTool} now={now}
             />} />
         </>
       ) : route.view === "remote" ? (

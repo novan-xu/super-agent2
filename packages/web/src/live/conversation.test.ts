@@ -1,6 +1,6 @@
-import type { Conversation, ConversationEntry, OwnerEntry, ServerMessage, ToolEntry, Turn } from "@super-agent2/protocol";
+import type { Conversation, ConversationEntry, OwnerEntry, QuestionEntry, ServerMessage, ToolEntry, Turn } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { type ConversationState, emptyConversation, isWorking, receive, receiveDetail, receiveOwn, resumeAfter } from "./conversation.js";
+import { type ConversationState, emptyConversation, isWorking, openWindow, receive, receiveOwn, shownEntries } from "./conversation.js";
 
 const id = "c1";
 
@@ -39,11 +39,6 @@ describe("receive", () => {
   it("grows a text entry delta by delta", () => {
     const state = apply(emptyConversation(id), entry(textEntry(2, "我")), delta("x2", "来"), delta("x2", "查"));
     expect(texts(state)).toEqual(["x2:我来查"]);
-  });
-
-  it("grows a tool's output, not its text", () => {
-    const state = apply(emptyConversation(id), entry(tool(3)), delta("k3", "a\n", "output"), delta("k3", "ignored", "text"));
-    expect(texts(state)).toEqual(["k3:a\n"]);
   });
 
   it("takes a whole entry as it is, so a snapshot after deltas neither loses nor repeats text", () => {
@@ -91,25 +86,34 @@ describe("receive", () => {
   });
 });
 
-describe("receiveDetail", () => {
-  it("does not let an older reading undo a newer change", () => {
-    const live = apply(emptyConversation(id), { type: "conversation", conversation: conversation({ state: "idle", updatedAt: 9 }) }, {
-      type: "turn",
-      turn: turn({ state: "completed", endedAt: 9 }),
-    });
-    const state = receiveDetail(live, { conversation: conversation({ state: "working", updatedAt: 8 }), turns: [turn()] });
-    expect(state.conversation?.state).toBe("idle");
-    expect(state.turns[0]?.state).toBe("completed");
-    expect(state).toBe(live);
+describe("a loaded window", () => {
+  const question = (seq: number, fields: Partial<QuestionEntry> = {}): QuestionEntry => ({
+    id: `q${seq}`, conversation: id, seq, at: seq, kind: "question", turn: "t0", answer: null,
+    questions: [{ id: "scope", prompt: "Which scope?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }], ...fields,
+  });
+  const opened = openWindow({ conversation: conversation(), turns: [turn()], entries: [owner(10), textEntry(11, "a")], pending: [question(3)], before: 10 });
+  const seqs = (state: ConversationState) => shownEntries(state).map((value) => value.seq);
+
+  it("shows pending cards from before the window above it, and follows their changes", () => {
+    expect(seqs(opened)).toEqual([3, 10, 11]);
+    const answered = apply(opened, entry(question(3, { answer: { kind: "dismissed", at: 20 } })));
+    expect(shownEntries(answered)[0]).toMatchObject({ id: "q3", answer: { kind: "dismissed" } });
+    expect(answered.entries).toBe(opened.entries);
   });
 
-  it("fills in what the page missed", () => {
-    const state = receiveDetail(emptyConversation(id), {
-      conversation: conversation({ state: "working", updatedAt: 3 }),
-      turns: [turn({ id: "t2", startedAt: 30 }), turn({ state: "completed", startedAt: 10 })],
-    });
-    expect(state.turns.map((value) => value.id)).toEqual(["t1", "t2"]);
-    expect(isWorking(state)).toBe(true);
+  it("ignores changes to other entries before the window", () => {
+    expect(apply(opened, entry(owner(4)))).toBe(opened);
+  });
+
+  it("puts an older page first and shows a pending card once it is loaded in its place", () => {
+    const page: ServerMessage = {
+      type: "topic.page", conversation: id, through: 10, turns: [turn({ id: "t0", state: "completed", startedAt: 1, endedAt: 2 })],
+      entries: [owner(2), question(3), owner(4)], before: 2,
+    };
+    const state = apply({ ...opened, loading: true }, page);
+    expect(seqs(state)).toEqual([2, 3, 4, 10, 11]);
+    expect(state).toMatchObject({ before: 2, loading: false, turns: [{ id: "t0" }, { id: "t1" }] });
+    expect(apply(state, page)).toBe(state);
   });
 });
 
@@ -123,43 +127,5 @@ describe("receiveOwn", () => {
     expect(late.entries).toEqual([{ ...sent, taken: true }]);
     const early = apply(receiveOwn(emptyConversation(id), sent), entry({ ...sent, taken: true }));
     expect(early.entries).toEqual([{ ...sent, taken: true }]);
-  });
-});
-
-describe("resumeAfter", () => {
-  it("asks for everything after the last entry when all is settled", () => {
-    const state = apply(emptyConversation(id), { type: "turn", turn: turn({ state: "completed", endedAt: 5 }) }, entry(owner(1)), entry(textEntry(2, "a")));
-    expect(resumeAfter(state)).toBe(2);
-  });
-
-  it("asks again for entries that may have changed while the page was away", () => {
-    const running = apply(emptyConversation(id), { type: "turn", turn: turn() }, entry(owner(1)), entry(textEntry(2, "a")), entry(tool(3)));
-    expect(resumeAfter(running)).toBe(1);
-    const untaken = apply(emptyConversation(id), entry(owner(1)), entry(owner(2, { taken: false })), entry(owner(3)));
-    expect(resumeAfter(untaken)).toBe(1);
-    const unknownTurn = apply(emptyConversation(id), entry(owner(1)), entry(textEntry(2, "a", "t9")));
-    expect(resumeAfter(unknownTurn)).toBe(1);
-  });
-
-  it("starts from nothing for an empty conversation", () => {
-    expect(resumeAfter(emptyConversation(id))).toBe(0);
-  });
-
-  it("loses and repeats nothing across a dropped connection", () => {
-    const before = apply(
-      emptyConversation(id),
-      { type: "turn", turn: turn() },
-      entry(owner(1)),
-      entry(textEntry(2, "我来")),
-      delta("x2", "查"),
-      entry(tool(3)),
-      delta("k3", "one\n", "output"),
-    );
-    const after = resumeAfter(before);
-    const stored = [owner(1), textEntry(2, "我来查。"), tool(3, { output: "one\ntwo\n", state: "done" }), textEntry(4, "好了")];
-    const replay = stored.filter((value) => value.seq > after).map(entry);
-    const resumed = apply(before, ...replay, delta("x4", "。"));
-    expect(texts(resumed)).toEqual(["o1:hi", "x2:我来查。", "k3:one\ntwo\n", "x4:好了。"]);
-    expect(resumed.entries.find((value) => value.id === "k3")).toMatchObject({ state: "done" });
   });
 });

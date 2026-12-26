@@ -26,11 +26,12 @@ import {
   type HiddenLevelsChange,
   type PushCategoryChange,
   type TopicMove,
+  type ToolEntry,
   type TopicScope,
   topicInScope,
 } from "@super-agent2/protocol";
 import { startedWith } from "../live/chains.js";
-import { resumeAfter } from "../live/conversation.js";
+import { shownEntries } from "../live/conversation.js";
 import { needsMoves } from "../live/detail.js";
 import { canLoadMore, needsCatchUp } from "../live/history.js";
 import { createPageStore, type PageStore } from "../live/page.js";
@@ -56,20 +57,23 @@ export class PageController {
   readonly store: PageStore = createPageStore();
   private readonly socket: HubSocket;
   private opened: string | null = null;
+  private focus: string | undefined;
+  private sought = true;
   private scope: TopicScope | undefined;
   private openedTicket: number | null = null;
+  private visit = 0;
   private pendingWork: StoredWorkEvent[] = [];
   private flushing = false;
 
   constructor(private readonly options: ControllerOptions) {
     this.socket = new HubSocket({
       ...options.socket,
-      topicSnapshots: true,
       streamRevision: () => this.store.getState().stream.revision,
-      resume: (conversation) => {
+      topicFrom: (conversation) => {
         const current = this.store.getState().current;
-        return current?.id === conversation ? resumeAfter(current) : 0;
+        return (current?.id === conversation ? current.entries[0]?.id : undefined) ?? this.focus;
       },
+      openedTool: () => this.store.getState().tool,
       resumeStream: () => resumeStream(this.store.getState().stream),
       resumeTicket: (ticket) => {
         const detail = this.store.getState().detail;
@@ -87,6 +91,9 @@ export class PageController {
         const previous = this.store.getState();
         const before = previous.detail;
         this.store.dispatch({ type: "server", message });
+        if (message.type === "topic.detail" || message.type === "topic.page") {
+          this.seekFocus();
+        }
         if (message.type === "topic.history" && this.store.getState().streaming) {
           this.socket.watchStream(true, this.scope, true);
         }
@@ -120,20 +127,49 @@ export class PageController {
     this.socket.reconnect(force);
   }
 
-  open(conversation: string | null, stream = false, scope?: TopicScope): void {
+  open(conversation: string | null, stream = false, scope?: TopicScope, focus?: string): void {
+    const key = topicScopeKey(scope);
+    if (conversation !== this.opened || (stream && key !== this.store.getState().streamKey)) {
+      this.openTool(null);
+    }
     this.scope = scope;
-    this.store.dispatch({ type: "stream.open", watching: stream, key: topicScopeKey(scope) });
+    this.store.dispatch({ type: "stream.open", watching: stream, key });
     this.socket.watchStream(stream, scope);
     if (conversation === this.opened) {
+      if (focus !== this.focus) {
+        this.focus = focus;
+        this.sought = false;
+        this.seekFocus();
+      }
       return;
     }
     this.opened = conversation;
+    this.focus = focus;
+    this.sought = true;
     this.store.dispatch({ type: "open", conversation });
     this.socket.watch(conversation);
-    if (conversation !== null) {
-      void this.readDetail(conversation);
+  }
+
+  private seekFocus(): void {
+    const { current, status } = this.store.getState();
+    const focus = this.focus;
+    if (this.sought || focus === undefined || current === null || current.conversation === undefined || current.loading || status !== "open") {
+      return;
+    }
+    this.sought = true;
+    if (current.before !== null && !shownEntries(current).some((entry) => entry.id === focus)) {
+      this.store.dispatch({ type: "topic.more" });
+      this.socket.readTopic(current.id, current.before, focus);
     }
   }
+
+  readonly openTool = (tool: ToolEntry | null): void => {
+    const opened = this.store.getState().tool;
+    if (opened?.id === tool?.id) return;
+    if (opened !== null) this.socket.unwatchTool(opened);
+    this.store.dispatch({ type: "tool.open", tool });
+    if (tool !== null) this.socket.watchTool(tool);
+  };
 
   private recheckStream(previous: readonly Conversation[], topics: readonly Conversation[]): void {
     const scope = this.scope;
@@ -152,19 +188,27 @@ export class PageController {
 
   readonly markRead = (conversation: string, through: number) => this.socket.markRead(conversation, through);
 
-  loadOlderStream(): void {
-    const { status, stream } = this.store.getState();
+  readonly loadOlder = (): void => {
+    const { status, stream, streaming, current } = this.store.getState();
+    if (!streaming) {
+      if (status === "open" && current !== null && !current.loading && current.before !== null) {
+        this.store.dispatch({ type: "topic.more" });
+        this.socket.readTopic(current.id, current.before);
+      }
+      return;
+    }
     if (status === "open" && !stream.loading && stream.before !== null) {
       this.store.dispatch({ type: "stream.more" });
       this.socket.readStream(stream.before);
     }
-  }
+  };
 
   openTicket(ticket: number | null): Promise<void> {
     if (ticket === this.openedTicket) {
       return Promise.resolve();
     }
     this.openedTicket = ticket;
+    this.visit += 1;
     this.pendingWork = [];
     this.socket.watchTicket(null);
     this.store.dispatch({ type: "ticket.open", ticket });
@@ -180,12 +224,9 @@ export class PageController {
       this.store.dispatch({ type: "list", list: list.value, preserveBrain: current.brain !== brain, ...(list.value.repositories === undefined ? {} : { known }) });
       this.recheckStream(previous, this.store.getState().list);
     }
-    if (this.opened !== null) {
-      await this.readDetail(this.opened);
-    }
     if (this.openedTicket !== null) {
       await this.readTicket(this.openedTicket);
-      await this.catchUp(this.openedTicket);
+      await this.refreshWork();
     }
     if (this.store.getState().history.status !== "idle") {
       await this.refreshHistory();
@@ -504,10 +545,47 @@ export class PageController {
   }
 
   private async loadTicket(ticket: number): Promise<void> {
-    await this.readTicket(ticket);
-    await this.catchUp(ticket);
-    if (this.openedTicket === ticket) {
+    await Promise.all([this.readTicket(ticket), this.openWork(ticket)]);
+  }
+
+  private async openWork(ticket: number): Promise<void> {
+    const visit = this.visit;
+    if (await this.readWorkPage(ticket, null) && this.visit === visit) {
       this.socket.watchTicket(ticket);
+    }
+  }
+
+  private async refreshWork(): Promise<void> {
+    const detail = this.store.getState().detail;
+    if (detail === null || detail.id !== this.openedTicket) return;
+    if (detail.paged) await this.catchUp(detail.id);
+    else if (detail.paging !== "loading") await this.openWork(detail.id);
+  }
+
+  async loadOlderWork(): Promise<void> {
+    const detail = this.store.getState().detail;
+    if (detail === null || detail.id !== this.openedTicket || detail.paging === "loading") return;
+    if (!detail.paged) await this.openWork(detail.id);
+    else if (detail.before !== null) await this.readWorkPage(detail.id, detail.before);
+  }
+
+  private async readWorkPage(ticket: number, before: number | null): Promise<boolean> {
+    const visit = this.visit;
+    this.store.dispatch({ type: "ticket.paging", paging: "loading" });
+    for (let cursor = before; ;) {
+      const page = await this.options.api.workPage(ticket, cursor);
+      if (this.visit !== visit) return false;
+      if (!page.ok) {
+        this.store.dispatch({ type: "ticket.paging", paging: "failed" });
+        return false;
+      }
+      const next = page.value.before;
+      if (next === undefined || next === null || page.value.events.length > 0) {
+        this.store.dispatch({ type: "ticket.page", page: page.value });
+        if (next === undefined) await this.catchUp(ticket);
+        return true;
+      }
+      cursor = next;
     }
   }
 
@@ -704,12 +782,5 @@ export class PageController {
     }
     this.store.dispatch({ type: "waiting", action: { type: "chosen", key } });
     return true;
-  }
-
-  private async readDetail(conversation: string): Promise<void> {
-    const detail = await this.options.api.detail(conversation);
-    if (detail.ok && this.opened === conversation) {
-      this.store.dispatch({ type: "detail", detail: detail.value, requested: conversation });
-    }
   }
 }

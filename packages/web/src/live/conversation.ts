@@ -5,10 +5,18 @@ export interface ConversationState {
   readonly conversation: Conversation | undefined;
   readonly turns: readonly Turn[];
   readonly entries: readonly ConversationEntry[];
+  readonly pending: readonly ConversationEntry[];
+  readonly before: number | null;
+  readonly loading: boolean;
 }
 
 export function emptyConversation(id: string): ConversationState {
-  return { id, conversation: undefined, turns: [], entries: [] };
+  return { id, conversation: undefined, turns: [], entries: [], pending: [], before: null, loading: false };
+}
+
+export function shownEntries({ entries, pending, before }: ConversationState): readonly ConversationEntry[] {
+  const earlier = before === null ? [] : pending.filter((entry) => entry.seq < before);
+  return earlier.length === 0 ? entries : [...earlier, ...entries];
 }
 
 function newer(current: Conversation | undefined, incoming: Conversation, ties: boolean): Conversation | undefined {
@@ -59,13 +67,7 @@ function placeEntry(entries: readonly ConversationEntry[], incoming: Conversatio
 }
 
 export function appendTo(entry: ConversationEntry, field: "text" | "output", text: string): ConversationEntry | undefined {
-  if (field === "text" && entry.kind === "text") {
-    return { ...entry, text: entry.text + text };
-  }
-  if (field === "output" && entry.kind === "tool") {
-    return { ...entry, output: entry.output + text };
-  }
-  return undefined;
+  return field === "text" && entry.kind === "text" ? { ...entry, text: entry.text + text } : undefined;
 }
 
 export function receive(state: ConversationState, message: ServerMessage): ConversationState {
@@ -88,7 +90,20 @@ export function receive(state: ConversationState, message: ServerMessage): Conve
       if (message.entry.conversation !== state.id) {
         return state;
       }
+      if (state.before !== null && message.entry.seq < state.before) {
+        const pending = state.pending.some(({ id }) => id === message.entry.id);
+        return pending ? { ...state, pending: placeEntry(state.pending, message.entry, true) } : state;
+      }
       return { ...state, entries: placeEntry(state.entries, message.entry, true) };
+    }
+    case "topic.page": {
+      if (message.conversation !== state.id || message.through !== state.before) {
+        return state;
+      }
+      return {
+        ...state, entries: [...message.entries, ...state.entries], turns: message.turns.reduce(mergeTurn, state.turns),
+        before: message.before, loading: false,
+      };
     }
     case "delta": {
       if (message.conversation !== state.id) {
@@ -109,18 +124,8 @@ export function receive(state: ConversationState, message: ServerMessage): Conve
   }
 }
 
-export function receiveDetail(state: ConversationState, detail: Pick<ConversationDetail, "conversation" | "turns">): ConversationState {
-  if (detail.conversation.id !== state.id) {
-    return state;
-  }
-  const conversation = newer(state.conversation, detail.conversation, false);
-  let turns = state.turns;
-  for (const turn of detail.turns) {
-    if (turn.conversation === state.id) {
-      turns = mergeTurn(turns, turn);
-    }
-  }
-  return conversation === state.conversation && turns === state.turns ? state : { ...state, conversation, turns };
+export function openWindow({ conversation, turns, entries, pending, before }: ConversationDetail): ConversationState {
+  return { id: conversation.id, conversation, turns, entries, pending, before, loading: false };
 }
 
 export function receiveOwn(state: ConversationState, entry: ConversationEntry): ConversationState {
@@ -148,19 +153,6 @@ export function unsettled(entry: ConversationEntry, finished: ReadonlySet<string
     case "chains":
       return false;
   }
-}
-
-export function resumeAfter(state: ConversationState): number {
-  const finished = new Set(state.turns.filter((turn) => turn.state !== "running").map((turn) => turn.id));
-  let last = 0;
-  let lowest = Number.POSITIVE_INFINITY;
-  for (const entry of state.entries) {
-    last = Math.max(last, entry.seq);
-    if (unsettled(entry, finished)) {
-      lowest = Math.min(lowest, entry.seq);
-    }
-  }
-  return lowest === Number.POSITIVE_INFINITY ? last : lowest - 1;
 }
 
 export function runningTurn(state: ConversationState): Turn | undefined {
