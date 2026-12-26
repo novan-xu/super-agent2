@@ -120,11 +120,11 @@ export function createFlowProposals({ database, clock, flows, runs, tickets }: F
         if (run.approval !== null && run.approval.decision !== null) {
           approvals.push({ flow: item.id, run: run.reference, node: run.approval.node, title: run.approval.title, decision: run.approval.decision, comment: run.approval.comment ?? "" });
         }
-        const checks = new Set((flows.revision(item.id, run.revision)?.definition ?? definition).graph.nodes.filter((node) => node.kind === "check").map((node) => node.id));
+        const steps = new Set((flows.revision(item.id, run.revision)?.definition ?? definition).graph.nodes.filter((node) => ["check", "script", "agent"].includes(node.kind)).map((node) => node.id));
         const seen = new Set<string>();
         for (const raw of selectFailures.all(run.ticket)) {
           const event = FlowNodeEvent.safeParse(JSON.parse(EventRow.parse(raw).event));
-          if (!event.success || !checks.has(event.data.node)) continue;
+          if (!event.success || !steps.has(event.data.node)) continue;
           const check = `${item.title}/${event.data.node}`.slice(0, 120);
           const line = firstFailureLine([event.data.note ?? ""]);
           const key = failureKey(check, line);
