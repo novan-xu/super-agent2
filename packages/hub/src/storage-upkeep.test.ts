@@ -245,6 +245,7 @@ describe("an interrupted or repeated archive run", () => {
     const written = files();
     expect(written).toHaveLength(1);
     expect(segments()).toBe(0);
+    expect(database.connection.prepare("SELECT count(*) AS count FROM storage_upkeep").get()?.["count"]).toBe(1);
     expect(work.events(ticket.id)).toEqual(before);
     database.connection.exec("DROP TRIGGER crash");
     await sweep();

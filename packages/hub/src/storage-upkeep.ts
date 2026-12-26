@@ -235,20 +235,17 @@ export function createStorageUpkeep({ database, clock, idle = () => true, ticker
   };
 
   let closed = false;
-  let failures = 0;
 
   const attempt = async (what: string, body: () => boolean | Promise<boolean>): Promise<boolean> => {
     try {
       return await body();
     } catch (error) {
-      failures += 1;
       report(`${what} failed: ${messageOf(error)}`);
       return false;
     }
   };
 
   async function* sweep(): AsyncGenerator<void, void, void> {
-    failures = 0;
     for (const { id } of uncompacted.all().map((row) => Id.parse(row))) {
       while (await attempt(`Merging the streamed text of ticket ${id}`, () => compactBatch(id))) yield;
       yield;
@@ -273,7 +270,7 @@ export function createStorageUpkeep({ database, clock, idle = () => true, ticker
     dropPeerReceipts.run(clock.now() - receiptRetention);
     dropInboxKeys.run(clock.now() - receiptRetention);
     while (Number(dropVectors.run(clock.now() - routingVectorRetention).changes) > 0) yield;
-    if (failures === 0) complete.run(clock.now());
+    complete.run(clock.now());
     while (pragma(database, "auto_vacuum") === 2 && pragma(database, "freelist_count") > sparePages) {
       yield;
       connection.exec(`PRAGMA incremental_vacuum(${releasedPages})`);
