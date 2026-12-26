@@ -97,6 +97,7 @@ export type TicketIssue = z.infer<typeof TicketIssue>;
 export const TicketWait = z.object({
   ticket: TicketId,
   reference: TicketReference.optional(),
+  integrated: z.object({ batch: z.string(), batchMerged: z.boolean() }).optional(),
   deployment: z.boolean(),
   waived: z.boolean(),
 });
@@ -232,6 +233,7 @@ export const Ticket = z.object({
   lane: z.object({
     batch: z.string(),
     number: z.number().int().positive().optional(),
+    batchMerged: z.boolean().optional(),
     late: z.boolean(),
     previousBase: z.string().optional(),
     merged: z.string().optional(),
@@ -396,6 +398,7 @@ export const BoardBatch = z.object({
     late: z.boolean(),
     state: TicketState,
     waits: z.array(TicketId),
+    waitingBatches: z.array(z.string()).optional(),
     issues: z.array(z.object({ number: IssueNumber, title: z.string(), merged: z.boolean() })),
     machine: z.string().nullable(),
     engine: ProgramId.nullable(),

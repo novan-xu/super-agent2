@@ -1044,7 +1044,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }) };
   };
 
-  const definitions = (gateway: AppGateway | undefined, appWrites: boolean, ownerTransfer: boolean) => {
+  const definitions = (gateway: AppGateway | undefined, transfers: boolean) => {
     return [
       {
         name: "run_command",
@@ -1142,8 +1142,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       { name: "list_open_questions", title: "List unanswered question cards", description: "List unanswered question cards across topics, newest first, with card and topic IDs. Use the before cursor to find older cards.", inputSchema: z.toJSONSchema(OpenQuestionsArguments, { io: "input" }) },
       ...topicDefinitions(),
       ...(gateway && options.mailTriage ? [{ name: "mail_reminders", description: "Find recent mail reminders by mailbox, sender and subject. Pass before as a reminded_at timestamp in milliseconds for older results.", inputSchema: z.toJSONSchema(ReminderArguments) }] : []),
-      ...(gateway === undefined ? [] : appDefinitions(gateway, appWrites)),
-      ...(ownerTransfer ? transferToolDefinitions : []),
+      ...(gateway === undefined ? [] : appDefinitions(gateway)),
+      ...(transfers ? transferToolDefinitions : []),
     ];
   };
 
@@ -2095,14 +2095,13 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return gateway === undefined || options.mailTriage === undefined ? []
             : [...appDefinitions(gateway).filter(({ name }) => name === "mail_read"), mailTriageDefinition];
         }
-        const owner = ownerTurn(conversation, turn, aborted);
         const active = providerFor(conversation, turn, aborted) !== undefined;
-        const peers = owner && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
-        return [...definitions(gateway, appWritesFor(conversation, turn, aborted) !== undefined, options.transferTools !== undefined && owner),
+        const peers = active && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
+        return [...definitions(gateway, options.transferTools !== undefined && active),
           ...(active && conversation !== undefined && conversations.needsClassification(conversation) ? [classifyTopicDefinition] : []),
-          ...(owner ? ownerActions?.definitions ?? [] : []),
+          ...(active ? ownerActions?.definitions ?? [] : []),
           ...(peers.length > 0 ? [handoffDefinition(peers)] : []),
-          ...(options.todoTools !== undefined && active ? todoDefinitions(owner) : [])];
+          ...(options.todoTools !== undefined && active ? todoDefinitions() : [])];
       },
       call: (id, params) => call(id, params, conversation, turn, aborted, ownerActions),
     }),

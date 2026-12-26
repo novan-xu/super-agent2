@@ -45,11 +45,17 @@ export function flowWatchKey(watch: Omit<FlowWatch, "key">): string {
   return [watch.flow, watch.node, watch.project, watch.root, watch.path, watch.pattern, watch.items].join("|");
 }
 
-export const SetFlowWatches = z.object({ type: z.literal("flow.watches"), watches: z.array(FlowWatch).max(200) });
+export const FlowWatchHold = z.object({ flow: FlowId, node: FlowNodeId });
+export type FlowWatchHold = z.infer<typeof FlowWatchHold>;
+
+export const SetFlowWatches = z.object({ type: z.literal("flow.watches"), watches: z.array(FlowWatch).max(200), unresolved: z.array(FlowWatchHold).max(200).optional() });
 export type SetFlowWatches = z.infer<typeof SetFlowWatches>;
 
 export const FlowArrival = z.object({ type: z.literal("flow.arrival"), key: z.string().min(1).max(1200), flow: FlowId, node: FlowNodeId, item: FlowRootPath });
 export type FlowArrival = z.infer<typeof FlowArrival>;
+
+export const FlowArrivalAck = FlowArrival.pick({ key: true, item: true }).extend({ type: z.literal("flow.arrival.ack") });
+export type FlowArrivalAck = z.infer<typeof FlowArrivalAck>;
 
 export function nameMatcher(pattern: string, caseless: boolean): (name: string) => boolean {
   const source = [...pattern].map((character) => character === "*" ? ".*" : character === "?" ? "." : character.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("");

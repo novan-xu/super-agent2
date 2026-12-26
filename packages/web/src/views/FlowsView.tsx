@@ -112,6 +112,7 @@ export function FlowSteps({ definition }: { readonly definition: FlowDefinition 
       const outputs = flowOutputs(node);
       return <li key={id} className={`flows-step flows-step--${node.kind}`}>
         <div className="flows-step-head"><span className="z-badge z-badge-variant-secondary">{text(node.kind === "output" && node.destination.type === "lark" ? "flows.destination.lark" : `flows.node.${node.kind}`)}</span><strong className="ui-text-truncate">{node.title}</strong></div>
+        {node.kind === "trigger" && node.trigger.type === "folder" ? <p className="muted">{text("flows.trigger.folderReplace")}</p> : null}
         {inputs.length === 0 ? null : <p className="muted">{text("flows.inputs")}: {inputs.map((port) => `${port.name} (${text(`flows.port.${port.kind}`)})`).join("，")}</p>}
         {outputs.length === 0 ? null : <p className="muted">{text("flows.outputs")}: {outputs.map((port) => `${port.name} (${text(`flows.port.${port.kind}`)})`).join("，")}</p>}
       </li>;

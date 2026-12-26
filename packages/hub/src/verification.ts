@@ -424,6 +424,21 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (streak !== undefined) save(id, { return_streaks: JSON.stringify(others) });
   };
 
+  const checkContext = (repository: string, id: number): string[] => {
+    const holder = checks.holder(repository);
+    if (!holder) return [];
+    const { machine } = holder;
+    const details = holder.ticket_id === id
+      ? checks.behind(repository, id).flatMap((other) => tickets.reference(other) ?? [])
+      : [];
+    return [
+      holder.ticket_id === id
+        ? `This repository runs one check at a time${details.length === 0 ? "." : `, so these tickets wait behind this one: ${details.join(", ")}.`}`
+        : `The current check belongs to ticket ${tickets.reference(holder.ticket_id) ?? holder.ticket_id}.`,
+      ...(checks.offline(machine) === "" ? [] : [`If ${machine} will not come back, ask the owner to revoke it in machine settings to free the check.`]),
+    ];
+  };
+
   const stalled = (id: number) => {
     const ticket = tickets.get(id);
     const row = rowOf(id);
@@ -454,6 +469,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `[hub] ${described(ticket)} has waited ${durationWords(waited)} in verifying, and its verification cannot go on by itself yet. This is notice ${due} for this wait.`,
       `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}${row.head === null ? "" : `, head ${row.head}`}, branch ${ticket.branch ?? "(none)"}.`,
       `What holds it (${kind}): ${row.reason ?? "no reason was recorded"}`,
+      ...(kind === "check" && ticket.repository !== null ? checkContext(ticket.repository, id) : []),
       "Nothing is decided from the time: the ticket stays verifying, nothing failed and no guided round is counted. The hub keeps checking and goes on by its rules as soon as the cause is gone.",
       `Find the cause and use the smallest fix. A sign-in, setting or outage that you cannot repair is for the owner.${kind === "halted" && pipelineNeedsDecision(ticket.verification?.pipeline?.status) ? " Ask the owner about approval or call guide_ticket if the worker needs to make a change." : ""} Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.`,
       "Tell the owner briefly in Chinese what it waits for.",
