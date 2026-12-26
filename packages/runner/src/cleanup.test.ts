@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -29,16 +29,16 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-function file(name: string, days = 0) {
+function file(name: string, days = 0, from = at) {
   const path = join(home, name);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, "data");
-  age(path, days);
+  age(path, days, from);
   return path;
 }
 
-function age(path: string, days: number) {
-  const date = new Date(at - days * day);
+function age(path: string, days: number, from = at) {
+  const date = new Date(from - days * day);
   utimesSync(path, date, date);
 }
 
@@ -199,20 +199,42 @@ it("keeps runner-like names inside protected services and application bundles", 
 });
 
 it("uses Windows profile boundaries, checks ages and continues after a removal failure", async () => {
+  const later = Date.UTC(2100, 0, 1);
+  const aged = (name: string, days = 0) => file(name, days, later);
   const root = "AppData/Local";
-  const expired = file(`${root}/ms-playwright/chromium-12/binary`, 15);
-  const recent = file(`${root}/ms-playwright/firefox-12/binary`, 10);
-  age(dirname(expired), 15);
-  age(dirname(recent), 10);
-  file(`${root}/uv/cache/data`);
-  const clean = [expired, file("tmp/old.tmp", 8), file(`${root}/Google/Chrome/User Data/Profile 1/GPUCache/data`), file(`${root}/pip/Cache/http`)];
-  const keep = [recent, file("tmp/old.pdf", 40), file("tmp/recent.tmp", 6), file(`${root}/Microsoft/Edge/User Data/Default/Code Cache/js`), file(`${root}/Google/Chrome/User Data/Profile 1/Bookmarks`)];
+  const browsers = `${root}/ms-playwright`;
+  const expired = aged(`${browsers}/chromium-12/binary`, 15);
+  const recent = aged(`${browsers}/firefox-12/binary`, 10);
+  const held = aged(`${browsers}/webkit-12/binary`, 15);
+  const read = aged(`${browsers}/ffmpeg-12/binary`, 15);
+  utimesSync(read, new Date(later - 10 * day), new Date(later - 15 * day));
+  age(dirname(expired), 15, later);
+  age(dirname(recent), 10, later);
+  age(dirname(held), 15, later);
+  age(dirname(read), 15, later);
+  aged(`${root}/uv/cache/data`);
+  const clean = [expired, aged("tmp/old.tmp", 8), aged(`${root}/Google/Chrome/User Data/Profile 1/GPUCache/data`), aged(`${root}/pip/Cache/http`)];
+  const keep = [recent, held, read, aged("tmp/old.pdf", 40), aged("tmp/recent.tmp", 6), aged(`${root}/Microsoft/Edge/User Data/Default/Code Cache/js`), aged(`${root}/Google/Chrome/User Data/Profile 1/Bookmarks`)];
   system.command = async () => { throw Object.assign(new Error(), { code: "EBUSY" }); };
-  system.activity = () => readActivity("win32", async () => JSON.stringify([{ ProcessId: 4, Name: "msedge.exe", ExecutablePath: null, CommandLine: null }]));
-  const targets = await cleanCaches("win32", system, "low", at);
+  system.activity = async () => ({
+    ...await readActivity("win32", async () => JSON.stringify([{ ProcessId: 4, Name: "msedge.exe", ExecutablePath: null, CommandLine: null }])),
+    open: (path) => path === held,
+  });
+  const log = vi.fn();
+  const targets = await cleanCaches("win32", system, "low", later, undefined, undefined, log);
+  const playwright = targets.find((target) => target.name === "Playwright");
+  const evidence = (path: string) => existsSync(path) ? JSON.stringify({
+    playwright,
+    log: log.mock.calls,
+    times: [dirname(path), path].map((entry) => {
+      const { atime, mtime } = statSync(entry);
+      return { entry, atime, mtime };
+    }),
+  }) : path;
   expect(targets.find((target) => target.name === "uv")).toMatchObject({ skipped: ["failed"], error: "EBUSY" });
   for (const path of keep) expect(existsSync(path), path).toBe(true);
-  for (const path of clean) expect(existsSync(path), path).toBe(false);
+  for (const path of clean) expect(existsSync(path), evidence(path)).toBe(false);
+  expect(playwright?.skipped.toSorted()).toEqual(["open", "recent"]);
 });
 
 it("fails closed when activity cannot be inspected", async () => {
