@@ -3,6 +3,7 @@ import type { ApprovalRequest } from "@super-agent2/protocol";
 import { approvalImagePath } from "../hub/api.js";
 import type { ViewFile } from "../live/file-preview.js";
 import { useFilePreview } from "../parts/FilePreview.js";
+import "../styles/views/approval.css";
 
 type FlowRequest = Extract<ApprovalRequest, { readonly type: "flow" }>;
 

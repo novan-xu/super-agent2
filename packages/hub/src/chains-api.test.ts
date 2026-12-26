@@ -17,6 +17,7 @@ import {
   unknownAllowance,
   type WaitingCard,
   WaitingList,
+  topicWindowSize,
 } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachBrain, callBrainTool, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
@@ -297,7 +298,10 @@ describe("conversation chain cards", () => {
     const entry = entries[0];
     if (entry?.kind !== "chains") throw new Error("missing chains entry");
     expect(entry.chains).toEqual([{ ticket: ticket.id, fingerprint: (await cardOf(running, ticket.id)).fingerprint }]);
+    for (let index = 0; index < topicWindowSize; index += 1) running.conversations.send(topic, `Later ${index}`);
+    expect(running.conversations.detail(topic)?.pending).toEqual([entry]);
     expect((await startCall(running, { body: JSON.stringify({ chains: entry.chains }) })).status).toBe(202);
+    expect(running.conversations.detail(topic)?.pending).toEqual([]);
   });
 });
 

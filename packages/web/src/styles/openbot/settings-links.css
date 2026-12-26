@@ -1,0 +1,128 @@
+.settings-page-close {
+  z-index: 1;
+  border-radius: var(--openbot-radius-pill);
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  justify-self: end;
+  margin-inline-end: var(--openbot-space-3);
+}
+@media (max-width: 720px) {
+  .settings-page-close {
+    grid-column: 1;
+    align-self: start;
+    margin-block-start: var(--openbot-space-3);
+  }
+}
+.settings-link-group {
+  display: grid;
+  width: 100%;
+  margin: 7px 0 22px;
+  border-top: 1px solid var(--openbot-border);
+  border-bottom: 1px solid var(--openbot-border);
+}
+.settings-link {
+  width: 100%;
+  min-height: 42px;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, max-content);
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--openbot-space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 var(--openbot-space-1);
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+  transition: none;
+}
+.settings-link + .settings-link {
+  border-top: 1px solid var(--openbot-border);
+}
+.settings-link-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-md);
+  font-weight: var(--openbot-weight-medium);
+}
+.settings-link-icon {
+  display: grid;
+  width: var(--openbot-icon-sm);
+  height: var(--openbot-icon-sm);
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--openbot-text-secondary);
+}
+.settings-link-icon > svg {
+  width: var(--openbot-icon-sm);
+  height: var(--openbot-icon-sm);
+  stroke-width: var(--openbot-icon-stroke);
+}
+.settings-link-value {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.settings-link-text {
+  line-height: var(--openbot-leading-md);
+}
+.settings-link-value svg {
+  width: var(--openbot-icon-sm);
+  height: var(--openbot-icon-sm);
+  stroke-width: var(--openbot-icon-stroke);
+}
+@media (hover: hover) and (pointer: fine) {
+  .settings-link-group .settings-link:hover {
+    background: var(--openbot-hover);
+    color: var(--openbot-text-primary);
+  }
+
+  .settings-link:hover .settings-link-value {
+    color: var(--openbot-text-secondary);
+  }
+}
+.settings-link-section {
+  display: grid;
+  gap: var(--openbot-space-1-5);
+}
+.settings-link-section-title {
+  margin-block: 0;
+  margin-inline: var(--openbot-space-1) 0;
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  font-weight: var(--openbot-weight-medium);
+  line-height: var(--openbot-leading-sm);
+}
+.settings-link-group-inset {
+  margin: 0;
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-md);
+  background: var(--openbot-bg-surface);
+}
+.settings-link-group-inset > * + * {
+  border-top: 1px solid var(--openbot-border);
+}
+.settings-link-group-inset > :first-child,
+.settings-link-group-inset > :first-child > :is(a, button) {
+  border-top-left-radius: calc(var(--openbot-radius-md) - 1px);
+  border-top-right-radius: calc(var(--openbot-radius-md) - 1px);
+}
+.settings-link-group-inset > :last-child,
+.settings-link-group-inset > :last-child > :is(a, button) {
+  border-bottom-left-radius: calc(var(--openbot-radius-md) - 1px);
+  border-bottom-right-radius: calc(var(--openbot-radius-md) - 1px);
+}
+.settings-link-group-inset .settings-link {
+  min-height: 40px;
+  gap: var(--openbot-space-2);
+  padding: 0 var(--openbot-space-3);
+}

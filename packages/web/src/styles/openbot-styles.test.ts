@@ -18,6 +18,7 @@ const css = files(styles, /\.css$/);
 const markup = files(source, /\.tsx?$/);
 const entry = readFileSync(join(source, "main.tsx"), "utf8");
 const imported = [...entry.matchAll(/^import "\.\/styles\/(.+\.css)";$/gm)].map((match) => match[1]!);
+const onDemand = markup.flatMap((path) => [...readFileSync(path, "utf8").matchAll(/^import "(?:\.\.\/)+styles\/(.+\.css)";$/gm)].map((match) => match[1]!));
 
 function rules(text: string, selector: string): string[] {
   const found: string[] = [];
@@ -96,8 +97,12 @@ describe("the OpenBot style layer", () => {
     expect(imported[0]).toBe("openbot/tokens.css");
     const primitives = imported.indexOf("openbot/primitives.css");
     expect(primitives).toBeGreaterThan(0);
-    for (const page of ["components.css", "views.css", "page.css", "shell.css", "topics.css", "workspace.css", "utility-pages.css", "todos.css"]) expect(imported.indexOf(page)).toBeGreaterThan(primitives);
-    for (const name of imported) expect(existsSync(join(styles, name)), name).toBe(true);
+    for (const page of ["components.css", "views.css", "page.css", "shell.css", "topics.css", "workspace.css", "utility-pages.css"]) expect(imported.indexOf(page)).toBeGreaterThan(primitives);
+    for (const name of [...imported, ...onDemand]) expect(existsSync(join(styles, name)), name).toBe(true);
+  });
+
+  it("imports every sheet once, either for the first screen or with the view that needs it", () => {
+    expect([...imported, ...onDemand].sort()).toEqual(css.map((path) => path.slice(styles.length)).sort());
   });
 
   it("has no od- class anywhere in markup or styles", () => {
@@ -136,8 +141,8 @@ describe("the OpenBot style layer", () => {
 
   it("lays Settings out on the OpenBot settings page and leaves the old settings layout out", () => {
     const sheet = readFileSync(join(styles, "openbot/settings.css"), "utf8");
-    expect(imported.indexOf("openbot/settings.css")).toBeGreaterThan(imported.indexOf("openbot/primitives.css"));
-    expect(imported.indexOf("settings.css")).toBeGreaterThan(imported.indexOf("openbot/settings.css"));
+    expect(imported).not.toContain("openbot/settings.css");
+    expect(onDemand.indexOf("settings.css")).toBeGreaterThan(onDemand.indexOf("openbot/settings.css"));
     expect(rules(sheet, ":root").join("")).toContain("--acc-collapse: 250ms");
     expect(rules(sheet, ".settings-page").join("")).toContain("grid-template-columns: max(var(--left-panel-width, 280px), 220px) minmax(0, 1fr)");
     expect(rules(sheet, ".settings-modal-tab-panel").join("")).toContain("animation: settings-modal-tab-in");

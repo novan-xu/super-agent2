@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { type AdoptionCounts as Counts, type AdoptionDecision, chineseOf } from "@super-agent2/protocol";
 import { useState } from "react";
 import type { LogItem } from "../live/work.js";
+import "../styles/views/adoption.css";
 
 type AdoptionItem = Extract<LogItem, { readonly kind: "adoption" }>;
 

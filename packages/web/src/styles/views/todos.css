@@ -1,0 +1,4 @@
+@container workspace-pane (max-width: 580px) {
+  .workspace-content .todo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+}
+.ticket-popup.todo-popup { border: 0; }

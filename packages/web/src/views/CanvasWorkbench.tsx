@@ -24,6 +24,7 @@ import { problemLines, TicketCodeLabel } from "./TicketParts.js";
 import type { CardActions } from "./WorkbenchView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
+import "../styles/views/workbench.css";
 
 export interface CanvasWorkbenchProps {
   readonly waitingList: ReturnType<typeof useWaitingList>;

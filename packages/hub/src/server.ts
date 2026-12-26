@@ -1,9 +1,10 @@
 import { PeerRelay, type PeerRelayOptions } from "./peer-relay.js";
-import { peerSocketPath, remotePageAsset } from "./peer-wire.js";
+import { peerSocketPath, peerWatchInterval, remotePageAsset, watchPeer } from "./peer-wire.js";
 import { renderHtml } from "./html-render.js";
 import { Previews, previewFile } from "./previews.js";
 import { join } from "node:path";
 import { sendFile } from "./file-response.js";
+import { createTopicListRevisions, revised } from "./revisions.js";
 import { serveTransfer } from "./transfer.js";
 import { hasTransfer, type HubFeature } from "@super-agent2/protocol";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -12,6 +13,7 @@ import { type Duplex, Readable } from "node:stream";
 import {
   peerLinkPath,
   remotePath,
+  pageBuild,
   remotePeerRoute,
   remotePeerPrefix,
   allowancePrograms,
@@ -28,6 +30,7 @@ import {
   streamPageSize,
   streamPath,
   streamPreviewPath,
+  summarizeTool,
   topicInScope,
   TopicScope,
   HoldDecision,
@@ -81,7 +84,7 @@ import type { TickTickSync } from "./ticktick-sync.js";
 import type { ReleaseSource } from "./release.js";
 import type { Runners } from "./runners.js";
 import type { TicketService } from "./tickets.js";
-import type { WorkService } from "./work.js";
+import { workPageEvents, type WorkService } from "./work.js";
 import type { ToolServer } from "./tools.js";
 import type { Approvals } from "./approvals.js";
 import type { Waiting } from "./waiting.js";
@@ -350,6 +353,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     : headerValue(request);
   const previews = options.converterUrl === undefined ? undefined : new Previews(join(options.database.dataDir, "previews"), options.converterUrl);
   const sockets = new WebSocketServer({ noServer: true });
+  const topicListSince = createTopicListRevisions();
   const ownerSockets = new Set<WebSocket>();
   const board = options.tickets && createBoard(options.database, options.tickets);
   let boardTimer: NodeJS.Timeout | undefined;
@@ -668,7 +672,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return;
     }
     if (path === sessionPath && method === "GET") {
-      sendJson(response, 200, { protocol: protocolVersion, identity });
+      const build = pageBuild((await options.page?.("/"))?.body.toString("utf8") ?? "");
+      sendJson(response, 200, { protocol: protocolVersion, identity, ...(build === undefined ? {} : { build }) });
       return;
     }
     if (path === "/api/inbox/sources" || /^\/api\/inbox\/sources\/[0-9a-f-]+\/revoke$/.test(path)) {
@@ -1192,18 +1197,23 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return false;
       }
       sendJson(response, 200, {
-        brain: conversations.brainStatus(), conversations: conversations.list(limit),
+        brain: conversations.brainStatus(), ...(all ? topicListSince(conversations.list(limit), url.searchParams.get("since")) : { conversations: conversations.list(limit) }),
         ...(all ? { repositories: options.repositories?.conversationNames() ?? [] } : {}),
       });
       return true;
     }
     const id = conversationRoute.exec(path)?.[1];
     if (id !== undefined && method === "GET") {
-      const detail = conversations.detail(id);
-      if (detail === undefined) {
+      const before = integerParameter(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      if (before === undefined || before === 0) {
+        sendJson(response, 400, { error: "bad_request" });
+        return true;
+      }
+      const answer = url.searchParams.has("before") ? conversations.topicPage(id, before) : conversations.detail(id);
+      if (answer === undefined) {
         return false;
       }
-      sendJson(response, 200, detail);
+      sendJson(response, 200, answer);
       return true;
     }
     return false;
@@ -1241,7 +1251,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (limit === undefined || limit < 1 || query.length > historyQueryLength || (given !== null && before === undefined)) {
       return false;
     }
-    sendJson(response, 200, tickets.history({ query, limit, ...(before === undefined ? {} : { before }) }));
+    sendJson(response, 200, revised(tickets.history({ query, limit, ...(before === undefined ? {} : { before }) }), url.searchParams.get("revision")));
     return true;
   };
 
@@ -1286,7 +1296,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (detail === undefined) {
       return false;
     }
-    sendJson(response, 200, detail);
+    sendJson(response, 200, revised(detail, url.searchParams.get("revision")));
     return true;
   };
 
@@ -1303,6 +1313,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
     }
     if (method !== "GET" || work === undefined) return false;
     const url = new URL(request.url ?? "/", "http://hub");
+    if (url.searchParams.get("order") === "newest") {
+      const before = integerParameter(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      const limit = integerParameter(url, "limit", workPageEvents, workPageEvents);
+      const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
+      if (before === undefined || after === undefined || limit === undefined || limit === 0) return false;
+      sendJson(response, 200, work.page(id, url.searchParams.has("before") ? before : undefined, limit, after));
+      return true;
+    }
     const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
     const limit = integerParameter(url, "limit", maximumWorkEvents, maximumWorkEvents);
     if (after === undefined || limit === undefined) return false;
@@ -1387,13 +1405,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
 
   const serveSocket = (client: WebSocket, identity: Identity): void => {
     ownerSockets.add(client);
+    watchPeer(client, undefined, (run, delay) => peerWatchInterval(run, options.heartbeatMilliseconds ?? delay));
     client.once("close", () => {
       ownerSockets.delete(client);
       options.defaults?.allowances?.presence(client, false);
     });
     const followed = new Set<string>();
-    const watched = new Set<string>();
-    const topicSnapshots = new Set<string>();
+    const watched = new Map<string, string | undefined>();
+    const openedTools = new Set<string>();
     const watchedTickets = new Set<number>();
     let watchingStream: { scope?: TopicScope | undefined; subscription?: number | undefined } | undefined;
     const streamTag = () => ({ subscription: watchingStream?.subscription });
@@ -1401,6 +1420,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (client.readyState === client.OPEN) {
         client.send(JSON.stringify(message));
       }
+    };
+    const sendTopic = (requested: string, from?: string) => {
+      const detail = options.conversations?.detail(requested, from);
+      watched.set(requested, detail?.entries[0]?.id);
+      if (detail !== undefined) send({ type: "topic.detail", requested, ...detail });
     };
     const unsubscribe = options.commands.subscribe((event) => {
       if (event.type === "command" || followed.has(event.chunk.command)) {
@@ -1411,23 +1435,24 @@ export function createHubServer(options: HubServerOptions): HubServer {
       options.conversations?.subscribe((event) => {
         if (event.type === "topic.history") {
           send(event);
-          for (const requested of topicSnapshots) {
-            if (event.topics.includes(requested)) {
-              const detail = options.conversations?.detail(requested);
-              if (detail !== undefined) {
-                send({ type: "topic.detail", requested, ...detail });
-              }
-            }
+          for (const [requested, oldest] of [...watched]) {
+            if (event.topics.includes(requested)) sendTopic(requested, oldest);
           }
         } else if (event.type === "entry") {
+          const entry = summarizeTool(event.entry);
+          if (event.entry.kind === "tool" && openedTools.has(event.entry.id)) {
+            send({ type: "tool", entry: event.entry });
+          }
           if (watched.has(event.topic.id)) {
-            send({ type: "entry", entry: event.entry });
+            send({ type: "entry", entry });
           }
           const moveNotice = event.entry.kind === "notice" && event.entry.destinationRepository !== undefined;
           if (watchingStream !== undefined && !options.conversations?.get(event.topic.id)?.machine && (!moveNotice || watchingStream.scope?.kind === "repository")
             && (watchingStream.scope === undefined || topicInScope(event.topic, watchingStream.scope))) {
-            send({ ...event, type: "stream.entry", ...streamTag() });
+            send({ ...event, entry, type: "stream.entry", ...streamTag() });
           }
+        } else if (event.type === "delta" && event.field === "output") {
+          if (openedTools.has(event.entry)) send(event);
         } else if (event.type !== "delta" || watched.has(event.conversation)) {
           send(event);
         } else if (watchingStream !== undefined) {
@@ -1473,6 +1498,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
         client.close(1008, "invalid message");
         return;
       }
+      if (message.type === "ping") {
+        send({ type: "pong" });
+        return;
+      }
       if (message.type === "page.activity") {
         if (identity.kind === "person") options.defaults?.allowances?.presence(client, message.visible, message.idleMilliseconds);
         return;
@@ -1487,7 +1516,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }
       if (message.type === "unwatch") {
         watched.delete(message.conversation);
-        topicSnapshots.delete(message.conversation);
         return;
       }
       if (message.type === "watch.stream") {
@@ -1500,7 +1528,12 @@ export function createHubServer(options: HubServerOptions): HubServer {
             send({ type: "stream.page", ...conversations.stream(undefined, undefined, message.scope), ...streamTag(),
               ...(message.scope === undefined ? {} : { revision }), ...(reset ? { reset: true } : {}) });
           } else if (message.scope !== undefined) {
-            send({ type: "stream.page", ...conversations.streamAfter(message.after, message.scope), resumed: true, revision, ...streamTag() });
+            const changes = conversations.streamAfter(message.after, message.scope);
+            if (message.bounded === true && changes.entries.length > streamPageSize) {
+              send({ type: "stream.page", ...conversations.stream(undefined, undefined, message.scope), reset: true, revision, ...streamTag() });
+            } else {
+              send({ type: "stream.page", ...changes, resumed: true, revision, ...streamTag() });
+            }
           } else {
             const { entries, turns } = conversations.streamAfter(message.after);
             for (const turn of turns) {
@@ -1535,18 +1568,33 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return;
       }
       if (message.type === "watch") {
-        watched.add(message.conversation);
-        if (message.snapshot) {
-          topicSnapshots.add(message.conversation);
-          const detail = options.conversations?.detail(message.conversation);
-          if (detail !== undefined) {
-            send({ type: "topic.detail", requested: message.conversation, ...detail });
-          }
-          return;
+        const resumed = message.resume === undefined ? undefined : options.conversations?.resume(message.conversation, message.resume);
+        if (resumed === undefined) {
+          sendTopic(message.conversation, message.from);
+        } else {
+          watched.set(message.conversation, message.resume?.start ?? resumed.entries[0]?.id);
+          send({ type: "topic.resumed", ...resumed });
         }
-        for (const entry of options.conversations?.entries(message.conversation, message.after) ?? []) {
-          send({ type: "entry", entry });
+        return;
+      }
+      if (message.type === "read.topic") {
+        const page = options.conversations?.topicPage(message.conversation, message.before, message.from);
+        if (page !== undefined && watched.has(message.conversation)) {
+          if (page.entries[0] !== undefined) watched.set(message.conversation, page.entries[0].id);
+          send({ type: "topic.page", conversation: message.conversation, through: message.before, ...page });
         }
+        return;
+      }
+      if (message.type === "watch.tool") {
+        const entry = options.conversations?.tool(message.conversation, message.entry);
+        if (entry !== undefined) {
+          openedTools.add(entry.id);
+          send({ type: "tool", entry });
+        }
+        return;
+      }
+      if (message.type === "unwatch.tool") {
+        openedTools.delete(message.entry);
         return;
       }
       followed.add(message.command);
@@ -1554,7 +1602,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
         send({ type: "output", chunk });
       }
     });
-    send({ type: "hello", protocol: protocolVersion, identity });
+    send({ type: "hello", protocol: protocolVersion, identity, answersPing: true });
     const peers = peerRelay?.status();
     if (peers?.length) send({ type: "peers", peers: [...peers] });
     if (options.conversations !== undefined) send({ type: "brain", brain: options.conversations.brainStatus() });
