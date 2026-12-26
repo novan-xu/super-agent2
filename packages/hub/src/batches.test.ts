@@ -498,6 +498,19 @@ it("returns a stale base before CI finishes and reports it from the third time i
   expect(hub.chains.batches!.get(code)?.state).toBe("closing");
 });
 
+it("returns closing work if the default branch advances while CI is running", async () => {
+  const { id } = await threeLanes();
+  await handIn(id, sha(8), "running");
+  expect(read(id).verification?.waiting).toBe("workflows");
+  const calls = forge.calledWith(/pipelines/);
+  forge.repository(repository).mainline.push(sha(7));
+  await hub.verification.poll();
+  await hub.chains.idle();
+  expect(forge.calledWith(/pipelines/)).toEqual(calls);
+  expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(read(id)).toMatchObject({ state: "working", round: 0 });
+});
+
 it("tells at once about a blocked pipeline and accepts guide_ticket for it", async () => {
   const { id } = await threeLanes();
   await handIn(id, sha(10), "blocked");

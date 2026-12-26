@@ -11,6 +11,7 @@ import {
   type GeneratedText,
   mergedIssueNumbers,
   openIssueNumbers,
+  pipelineNeedsDecision,
   readCheck,
   Revision,
   uiConfigFile,
@@ -129,7 +130,6 @@ export type Evidence =
 
 const failedStates = new Set(["failure", "error", "killed"]);
 const runningStates = new Set(["pending", "running", "created"]);
-const endedWords: Readonly<Record<string, string>> = { blocked: "is blocked until somebody approves it in Woodpecker", declined: "was declined in Woodpecker and will not run" };
 
 export function workflowName(path: string): string {
   const base = path.split("/").at(-1) ?? path;
@@ -203,8 +203,8 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
     });
     return { kind: "red", workflows, failed: listed, reason: `Pipeline #${pipeline.number} on ${short(head)} failed: ${said.join("; ")}${pipeline.errors === null ? "" : `. Errors: ${pipeline.errors}`}` };
   }
-  const ended = endedWords[pipeline.status];
-  if (ended !== undefined) {
+  if (pipelineNeedsDecision(pipeline.status)) {
+    const ended = pipeline.status === "blocked" ? "is blocked until somebody approves it in Woodpecker" : "was declined in Woodpecker and will not run";
     return { kind: "waiting", wait: "halted", workflows, reason: `Pipeline #${pipeline.number} on ${short(head)} ${ended}` };
   }
   const missing = expected.filter((name) => !config.includes(name));
@@ -455,7 +455,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}${row.head === null ? "" : `, head ${row.head}`}, branch ${ticket.branch ?? "(none)"}.`,
       `What holds it (${kind}): ${row.reason ?? "no reason was recorded"}`,
       "Nothing is decided from the time: the ticket stays verifying, nothing failed and no guided round is counted. The hub keeps checking and goes on by its rules as soon as the cause is gone.",
-      `Find the cause and use the smallest fix. A sign-in, setting or outage that you cannot repair is for the owner.${kind === "halted" ? " For a stopped pipeline, restart it in Woodpecker (the hub follows the newest one) or call guide_ticket to send the worker back." : ""} Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.`,
+      `Find the cause and use the smallest fix. A sign-in, setting or outage that you cannot repair is for the owner.${kind === "halted" && pipelineNeedsDecision(ticket.verification?.pipeline?.status) ? " Ask the owner about approval or call guide_ticket if the worker needs to make a change." : ""} Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.`,
       "Tell the owner briefly in Chinese what it waits for.",
       `If it still waits, the hub tells you again at ${durationWords(threshold * 2 ** due)} of waiting.`,
     ].join("\n"));
@@ -652,8 +652,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
         return { kind: "waiting", wait: "pipeline", reason: `Woodpecker has no pipeline for the head ${short(head)} yet; the head defines ${names.join(", ")}`, pipeline: null, workflows: [] };
       }
       const pipeline = await woodpecker.pipeline(known.id, summary.number);
-      const config = await woodpecker.config(known.id, summary.number);
-      const shown: VerifiedPipeline = { number: pipeline.number, url: woodpecker.pipelineUrl(known.id, pipeline.number) };
+      const config = pipelineNeedsDecision(pipeline.status) ? [] : await woodpecker.config(known.id, summary.number);
+      const shown: VerifiedPipeline = { number: pipeline.number, url: woodpecker.pipelineUrl(known.id, pipeline.number), status: pipeline.status };
       const evidence = judge(head, names, pipeline, config);
       if (evidence.kind === "green") {
         if (pipeline.created !== null && pipeline.finished !== null) {
@@ -977,20 +977,25 @@ export function createVerification(options: VerificationOptions): VerificationSe
   };
 
   const returnBatch = (ticket: Ticket, note: string) => {
+    if (closed || tickets.get(ticket.id)?.state !== "verifying") return;
     const result = options.sendBack?.(ticket.id, `${note} Update and hand back the same batch pull request #${ticket.pullRequest ?? 0}.`, {
       en: note, zh: "请在同一合并请求中更新批次。",
     });
-    if (!result?.ok) wait(ticket.id, "github", note);
+    if (!result?.ok) wait(ticket.id, "github", `${note} It could not go back to the worker: ${result?.reason ?? "the hub has no worker service"}.`);
     else returned(ticket, "batch", note);
   };
 
-  const staleNote = (branch: string, base: string) => `Merge the latest ${branch} at ${base}, resolve conflicts and run the full check again.`;
-
-  const staleBase = async (gitHub: GitHubApi, repository: string, pull: PullRequestState): Promise<string | undefined> => {
-    const base = await gitHub.commit(repository, pull.base);
-    if (!base) return undefined;
+  const batchBaseProblem = async (ticket: Ticket, gitHub: GitHubApi, repository: string, pull: PullRequestState): Promise<string | undefined> => {
+    const repo = await gitHub.repository(repository);
+    if (!repo) throw new Error("Missing batch repository");
+    if (pull.headRef !== ticket.branch || !inRepository(pull.headRepository, repository, pull) || pull.base !== repo.default_branch) {
+      return `The batch must merge ${ticket.branch} into ${repo.default_branch} in ${repository}.`;
+    }
+    const base = await gitHub.commit(repository, repo.default_branch);
+    if (!base) throw new Error("Missing default branch");
     const relation = await gitHub.compare(repository, base, pull.head);
-    return relation === "behind" || relation === "diverged" ? staleNote(pull.base, base) : undefined;
+    if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
+    return relation === "behind" || relation === "diverged" ? `Merge the latest ${pull.base} at ${base}, resolve conflicts and run the full check again.` : undefined;
   };
 
   const mergingBatches = new Set<string>();
@@ -1043,13 +1048,6 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const method = methodOf(await gitHub.mergeMethods(repository));
     const references = await gitHub.closingIssues(repository, number);
     if (ticket.closingBatch) {
-      const repo = await gitHub.repository(repository);
-      if (!repo) throw new Error("Missing batch repository");
-      const base = await gitHub.commit(repository, repo.default_branch);
-      if (!base) throw new Error("Missing default branch");
-      if (fresh.headRef !== ticket.branch || !inRepository(fresh.headRepository, repository, fresh) || fresh.base !== repo.default_branch) {
-        return returnBatch(ticket, `The batch must merge ${ticket.branch} into ${repo.default_branch} in ${repository}.`);
-      }
       const missing = outstanding(ticket).filter((issue) => !references.includes(issue));
       for (const issue of missing) {
         if ((await gitHub.issue(repository, issue))?.state !== "closed") return returnBatch(ticket, `Include Closes #${issue} and every other open batch issue.`);
@@ -1063,11 +1061,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
           return returnBatch(ticket, `Restore the integrated changes at ${integrated} and run the full check again.`);
         }
       }
-      const relation = await gitHub.compare(repository, base, head);
-      if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
-      if (relation === "behind" || relation === "diverged") {
-        return returnBatch(ticket, staleNote(fresh.base, base));
-      }
+      const problem = await batchBaseProblem(ticket, gitHub, repository, fresh);
+      if (problem !== undefined) return returnBatch(ticket, problem);
       if (closed || tickets.get(ticket.id)?.state !== "verifying") return;
     }
     const candidates = outstanding(ticket).filter((issue) => references.includes(issue));
@@ -1355,12 +1350,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
       return;
     }
     if (ticket.closingBatch && row.state !== "failed") {
-      const stale = await staleBase(gitHub, repository, pull);
+      const problem = await batchBaseProblem(ticket, gitHub, repository, pull);
       if (closed || tickets.get(id)?.state !== "verifying") return;
-      if (stale !== undefined) {
-        returnBatch(ticket, stale);
-        return;
-      }
+      if (problem !== undefined) return returnBatch(ticket, problem);
     }
     let changed: Promise<ChangedFile[]> | undefined;
     const changedFiles = () => changed ??= gitHub.files(repository, number);
@@ -1421,8 +1413,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
           if (watched) {
             overrun(ticket, repository, pull.head, entry, outcome, since);
           }
-          const status = outcome.detail?.status;
-          if (outcome.wait === "halted" && outcome.pipeline !== null && (status === "blocked" || status === "declined")) {
+          const status = outcome.pipeline?.status;
+          if (outcome.wait === "halted" && outcome.pipeline !== null && pipelineNeedsDecision(status)) {
             pipelineEnded(ticket, entry, pull.head, outcome.pipeline, status, outcome.reason);
           }
           return;

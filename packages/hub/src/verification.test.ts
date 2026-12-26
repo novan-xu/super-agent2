@@ -385,6 +385,7 @@ describe("a code pull request", () => {
     await poll();
     expect(current(ticket.id).state).toBe("verifying");
     expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting });
+    if (status !== "declined") expect(loopFailureOf(current(ticket.id))).toBeNull();
     expect(mergeCalls()).toEqual([]);
   });
 
@@ -1330,6 +1331,7 @@ describe("a wait that does not end", () => {
     ["blocked", "流水线在等审批，还没有执行，大脑会决定怎么处理"],
     ["declined", "流水线被拒绝执行，大脑会决定怎么处理"],
   ] as const)("tells at once about a %s pipeline, lets it be guided and reminds with doubling", async (status, words) => {
+    forge.failing = /\/pipelines\/4\/config$/;
     const ticket = ended(status, 50, "w1");
     await settle();
     expect(told.map((entry) => entry.notice)).toEqual([`工单 ${code(ticket)} 的${words}`]);
@@ -1342,6 +1344,36 @@ describe("a wait that does not end", () => {
     await threeDays();
     expect(told).toHaveLength(4);
     expect(told.slice(1).map((entry) => /notice (\d+)/.exec(entry.prompt)?.[1])).toEqual(["4", "5", "6"]);
+    expect(current(ticket.id)).toMatchObject({ state: "verifying", round: 0 });
+  });
+
+  it("resumes normal verification after approval without charging a round", async () => {
+    const ticket = ended("blocked", 55, "w5");
+    await settle();
+    running(4, "w5", 55);
+    await poll();
+    expect(loopFailureOf(current(ticket.id))).toBeNull();
+    pipeline(4, "w5", 55, "success", [["check-macos", "success"], ["check-windows", "success"]]);
+    await poll();
+    expect(current(ticket.id)).toMatchObject({ state: "merged", round: 0 });
+  });
+
+  it("keeps the same clock across external errors and reports the latest cause", async () => {
+    signedOut = true;
+    woodpeckerRepository();
+    const ticket = verifying([66], 56, "w6", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    await settle();
+    signedOut = false;
+    forge.failing = /^\/api\//;
+    await after(119);
+    expect(told).toEqual([]);
+    await after(1);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.prompt).toContain("What holds it (woodpecker):");
+    signedOut = true;
+    await after(120);
+    expect(told).toHaveLength(2);
+    expect(told[1]?.prompt).toContain("401");
     expect(current(ticket.id)).toMatchObject({ state: "verifying", round: 0 });
   });
 

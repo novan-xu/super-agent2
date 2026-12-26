@@ -1018,7 +1018,7 @@ Fetching a missing commit can use the runner's own Git sign-in, and the hub send
 The hub prefers the ticket's worker machine, then tries available runners with the repository.
 The hub keeps one assignment per repository across reconnects and restarts, and releases it on completion or when the runner reports that it cannot run the check.
 A runner's absence or loss of available slots leaves the check waiting.
-The hub sends a notice after the first-time allowance if an assigned check is still pending.
+The hub tells the brain after the first-time allowance even if no runner has taken the check, then again each time the wait doubles.
 A nonzero command exit or invalid declaration enters the guided failure loop as a repository check failure.
 The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
 The ticket page shows the rule that applied.
@@ -1034,25 +1034,25 @@ The hub returns an incomplete UI hand-in to the same worker and pull request wit
 Once the screenshots are present, the usual CI rule applies.
 The topic's merge report and the ticket page show the screenshots by pull request, view and width, with each before image beside its after image.
 
-Nothing in verification is decided from time, and a pipeline that never reports leaves the ticket verifying.
-Waiting time alone never fails a ticket.
+Waiting time alone never fails a ticket, even if the pipeline never reports.
 The hub does not leave it unnoticed: it records how long each repository's pipelines took when they ended green (Woodpecker's own creation and finish times, so waiting for an agent counts) and takes the median of the 15 most recent as the usual.
 When a ticket's pipeline for its head, or the wait for one to appear, reaches three times the usual, the hub tells the brain with what Woodpecker says at that moment, and again at each doubling of the wait.
 A repository with fewer than three green runs uses a first-time allowance instead, `HUB_FIRST_PIPELINE_ALLOWANCE_MINUTES`, 120 by default.
 The brain looks without interrupting and steps in only when the look finds a real problem.
 The notice changes no state: nothing fails, no round is counted, nothing is cancelled.
 
-Every other wait that keeps a ticket verifying follows the same threshold and doubling: a stopped pipeline, Woodpecker or GitHub that cannot be read, a repository check, a refused merge, unfinished work after a merge, a closed pull request, a conflict or a return that could not reach the worker, and the waits of a contributor repository.
+The hub uses the same doubling schedule for other waits in verification.
+These include a halted pipeline, an unreachable service, a repository check, a refused merge, unfinished work after a merge, a closed pull request, a conflict, a return that could not reach the worker and contributor checks with an unknown conclusion.
 The repository check uses the first-time allowance, since pipeline times say nothing about it.
 The wait is counted from the first check that found it for that hand-in, even if the cause or head changes.
-Seeing the pipeline run or queued again ends the wait, and the pipeline's own notices take over.
+When the hub resumes watching for a pipeline or following its progress, the pipeline's own notices take over.
 
-A pipeline that is `blocked` or `declined` has ended.
-The hub tells the brain at once, and `guide_ticket` accepts any ticket whose pipeline stopped without going green, so the brain can send the worker back with a guided round.
-The ticket stays verifying meanwhile, and merges by its rules if the owner approves or restarts the pipeline.
+When Woodpecker reports `blocked` or `declined`, the hub immediately tells the brain and leaves the ticket verifying.
+The brain can use `guide_ticket` to request a change within the usual round limit.
+If the owner approves or restarts the pipeline, verification continues automatically.
 
-A return to the worker that counts as no guided round is still counted: a stale or incomplete batch pull request, a conflict, screenshots, the wrong wave pull request and changed instruction files.
-From the third in a row of one kind, the hub tells the brain with the latest reason.
+The hub counts returns for a stale or incomplete batch pull request, a conflict, screenshots, the wrong wave pull request and changed instruction files separately from guided rounds.
+Starting with the third return of one kind, the hub tells the brain the latest reason each time.
 A screenshot, wave or instruction-file count starts again when a hand-in passes that check, and every count starts again when the rules turn red or the chain moves to its next pull request.
 
 ## Contributor repositories

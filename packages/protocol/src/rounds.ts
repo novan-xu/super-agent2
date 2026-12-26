@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GeneratedText } from "./generated.js";
-import type { TicketVerification } from "./verification.js";
+import { pipelineNeedsDecision, type TicketVerification } from "./verification.js";
 import type { WorkStatus } from "./work.js";
 
 export const roundCap = 3;
@@ -56,7 +56,7 @@ export interface LoopTicket {
   readonly round: number;
   readonly freeRetry: boolean;
   readonly work: Pick<WorkStatus, "state" | "failure" | "reason"> | null;
-  readonly verification: (Pick<TicketVerification, "state" | "reason"> & Partial<Pick<TicketVerification, "rule" | "waiting">>) | null;
+  readonly verification: (Pick<TicketVerification, "state" | "reason"> & Partial<Pick<TicketVerification, "rule" | "waiting" | "pipeline">>) | null;
   readonly stuck: TicketStuck | null;
 }
 
@@ -85,7 +85,7 @@ export function loopFailureOf(ticket: LoopTicket): LoopFailure | null {
   }
   if (ticket.state === "verifying") {
     const verification = ticket.verification;
-    if (verification?.state === "failed" || verification?.waiting === "halted") {
+    if (verification?.state === "failed" || (verification?.waiting === "halted" && pipelineNeedsDecision(verification.pipeline?.status))) {
       return { kind: verification.rule === "check" ? "check" : "workflow", detail: verification.reason ?? "" };
     }
   }
