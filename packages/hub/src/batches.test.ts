@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "@super-agent2/catalog";
 import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, roundCap, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { batchErrorRepeats } from "./batches.js";
@@ -409,6 +410,7 @@ it("retries a rejected push and defers an active lane until the next integration
   const batches = hub.chains.batches!;
   const next = batches.moveToNext(b);
   expect(batches.get(next)?.state).toBe("queued");
+  expect([read(a).lane!.number, read(b).lane!.number]).toEqual([1, 2]);
   submit(b, 3);
   race = true;
   submit(a, 1);
@@ -469,7 +471,8 @@ it("reports automatic starts after defaults and posts only a notice for a late l
   expect(read(late.id).state).toBe("working");
   const entries = hub.database.connection.prepare("SELECT kind, body FROM conversation_entries WHERE kind IN ('notice', 'chains')").all();
   expect(entries.some((entry) => entry["kind"] === "chains")).toBe(false);
-  expect(entries.some((entry) => String(entry["body"]).includes(batch(first)))).toBe(true);
+  const notice = text("conversation.chains.auto", { batch: 1, ticket: late.code });
+  expect(entries.some((entry) => String(entry["body"]).includes(notice))).toBe(true);
 });
 
 it("keeps both lanes in their repository batches when waiting for deployment across repositories", async () => {
@@ -783,6 +786,7 @@ it("deploys a batch once after the repair of its stopped closing ticket and rele
   for (const lane of ids) {
     const [notice, ...others] = noticesOf(lane, "还没进主分支");
     expect(others).toEqual([]);
+    expect(notice?.body).toContain(text("board.batch", { n: boardBatch(code).number }));
     for (const other of ids) {
       expect(notice?.body).toContain(read(other).code.toUpperCase());
       expect(notice?.prompt).toContain(ticketReference(read(other)));
@@ -867,6 +871,7 @@ it("tells every topic when the owner gives up a closing ticket and lets its repa
   for (const lane of ids) {
     const notices = noticesOf(lane, "还没进主分支");
     expect(notices).toHaveLength(1);
+    expect(notices[0]?.body).toContain(text("board.batch", { n: boardBatch(code).number }));
     expect(notices[0]?.body).toContain(read(repair).code.toUpperCase());
     expect(notices[0]?.body).toContain("开始");
     expect(notices[0]?.prompt).toContain("开始");

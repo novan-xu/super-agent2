@@ -480,9 +480,11 @@ export function createBatches(options: BatchOptions) {
       (after.state === "pending" || after.state === "waiting") && after.waits.some((wait) => wait.ticket === lane.id && wait.deployment && !wait.waived),
     )).map((after) => [after.id, after]));
     const settled = closer === stopped && !hasRemainingWork(closer);
-    const notice = settled ? text("notice.batchSettled", { batch: code, lanes: names })
-      : closer === stopped ? text("notice.batchStopped", { batch: code, lanes: names })
-      : text("notice.batchRepair", { batch: code, lanes: names, repair: closer.code });
+    const number = lanes[0]?.lane?.number;
+    const label = number === undefined ? code : text("board.batch", { n: number });
+    const notice = settled ? text("notice.batchSettled", { batch: label, lanes: names })
+      : closer === stopped ? text("notice.batchStopped", { batch: label, lanes: names })
+      : text("notice.batchRepair", { batch: label, lanes: names, repair: closer.code });
     const prompt = [
       `[hub] Closing ticket ${ticketReference(stopped)} of batch ${code} in ${batch.repository} stopped${stopped.stopReason === null ? "" : `: ${stopped.stopReason.en}`}.`,
       "The work of these lanes is on the batch branch and not on the default branch:",

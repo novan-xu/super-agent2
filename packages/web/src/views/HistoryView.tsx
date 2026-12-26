@@ -42,9 +42,9 @@ const HistoryRow = memo(function HistoryRow({ ticket, query, href, open, now }: 
           <span className="z-badge z-badge-variant-secondary">{text(kindKey(ticket))}</span>
           <RepairChip ticket={ticket} />
           {repository === null ? null : (
-            <span className="z-badge z-badge-variant-secondary badge-mono">
+            <span className="z-badge z-badge-variant-secondary badge-mono lrow-repository" title={repository}>
               <Icon name="repo" />
-              {repository}
+              <span>{repository}</span>
             </span>
           )}
           {ticket.issues.length === 0 ? null : <ChainNumbers ticket={ticket} />}
@@ -166,8 +166,9 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
       )}
       {ready && history.next !== null ? (
         <div className="more">
+          {history.more === "failed" ? <span role="alert">{text("read.failed")}</span> : null}
           <button className={history.more === "loading" ? "ui-button ui-button-variant-outline ui-button-size-default is-busy" : "ui-button ui-button-variant-outline ui-button-size-default"} type="button" disabled={history.more === "loading"} aria-busy={history.more === "loading"} onClick={more}>
-            {text("history.more")}
+            {text(history.more === "failed" ? "read.retry" : "history.more")}
           </button>
         </div>
       ) : null}

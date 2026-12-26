@@ -518,6 +518,16 @@ describe("conversations for the page", () => {
     expect(running.conversations.list()).toContainEqual(expect.objectContaining({
       id: conversation.id, preview: { text: "Ready for review", at: expect.any(Number), incoming: expect.any(Number), unread: 1, awaitingAnswer: false },
     }));
+    running.conversations.writePromptNotice("marked-preview", conversation.id, `Freed **14 GiB**, see [the log](https://example.com/${"long/".repeat(80)})\n\n- run \`pnpm check\``);
+    expect(running.conversations.get(conversation.id)?.preview?.text).toBe("Freed 14 GiB, see the log run pnpm check");
+  });
+
+  it("keeps Markdown characters in attachment names within the preview limit", async () => {
+    const { conversations } = await start();
+    const { id } = conversations.create();
+    const name = "**notes**" + "文".repeat(250);
+    conversations.send(id, "", [{ id: "a".repeat(32), name, size: 1, mediaType: "text/plain" }]);
+    expect(conversations.get(id)?.preview?.text).toBe(name.slice(0, 240));
   });
 
   it("refuses a message that is empty, not JSON, or for a conversation that does not exist", async () => {

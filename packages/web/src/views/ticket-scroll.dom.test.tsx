@@ -9,7 +9,7 @@ import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.
 
 const actions: TicketActions = {
   stop: async () => true, reassign: async () => true, message: async () => true,
-  review: async () => true, decideAdoption: async () => true, reassignOptions: () => Promise.resolve(undefined),
+  review: async () => true, decideAdoption: async () => true, reassignOptions: () => Promise.resolve(undefined), retry: () => undefined,
   loadOlder: () => { loads += 1; },
 };
 let loads: number;

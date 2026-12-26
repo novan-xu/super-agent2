@@ -10,6 +10,7 @@ import { chromium, errors, type Browser, type Locator, type Page, type WebSocket
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
+import { checkReadStates } from "./read-states-check.js";
 import { checkComposerButtonsInside, checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
@@ -403,7 +404,7 @@ async function checkQuestionDraft(page: Page, url: string, fixture: LayoutFixtur
   const id = await card.evaluate((element) => element.closest("[data-entry]")?.getAttribute("data-entry"));
   await card.getByRole("link").click();
   const selector = `.wb-question[data-card="question:${id}"]`;
-  await showBoardCard(page, selector);
+  await page.locator(selector).waitFor();
   await verify(page.locator(selector));
   await page.goto(board);
 }
@@ -3768,6 +3769,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
         [(current: Browser) => checkStalePage(current, url, fixture), "A stale page reconnects, names an expired sign-in, catches up and refreshes for a new build"],
         [(current: Browser) => checkLostReplies(current, url, fixture), "A worker message and a transfer entry resent after a lost reply each arrived once"],
+        [(current: Browser) => checkReadStates(current, url, fixture), "Failed reads, retries, the start card, model selects and long history names passed"],
       ] as const;
       for (const [check, passed] of checks) {
         try {
