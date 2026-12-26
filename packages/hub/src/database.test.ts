@@ -45,7 +45,7 @@ describe("openDatabase", () => {
 
   it("keeps what a saved session has seen when upgrading", () => {
     const clock = new TestClock();
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 129) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 131) });
     prior.connection.exec(`
       INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('topic', 'Topic', 'idle', 1, 1), ('fresh', 'Fresh', 'idle', 1, 1);
       INSERT INTO turns (id, conversation_id, provider, model, state, started_at) VALUES
