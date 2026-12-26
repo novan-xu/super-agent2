@@ -1,9 +1,67 @@
-import { cp, lstat, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { cp, lstat, readdir, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ProgramReport } from "@super-agent2/protocol";
 import type { Prober } from "./programs.js";
 import { lt, valid } from "semver";
+import { discard, move, present, RestoreFailed, unique } from "./program-restore.js";
+
+const savedPrefix = ".sa2-previous-";
+
+const savedFor = (executable: string) => join(dirname(executable), `${savedPrefix}${basename(executable)}`);
+
+async function putBack(saved: string, executable: string): Promise<void> {
+  const folder = dirname(executable);
+  const replacement = join(folder, `.sa2-restore-${unique()}`);
+  const aside = join(folder, `.sa2-trash-${unique()}`);
+  try {
+    await cp(saved, replacement, { dereference: false, verbatimSymlinks: true });
+    const occupied = await present(executable);
+    if (occupied) await move(executable, aside);
+    try {
+      await move(replacement, executable);
+    } catch (error) {
+      if (occupied) await move(aside, executable);
+      throw error;
+    }
+  } finally {
+    await discard(replacement);
+  }
+  await discard(aside);
+}
+
+export async function repairExecutable(executable: string, runs: (executable: string) => Promise<boolean>): Promise<"restored" | "discarded" | undefined> {
+  const saved = savedFor(executable);
+  if (!await present(saved)) return undefined;
+  if (await present(executable) && await runs(executable)) {
+    await discard(saved);
+    return "discarded";
+  }
+  try {
+    await putBack(saved, executable);
+  } catch (error) {
+    throw new RestoreFailed(new Error("An earlier update did not finish"), error, saved);
+  }
+  await discard(saved);
+  return "restored";
+}
+
+export async function selfUpdateLeftovers(folder: string): Promise<string[]> {
+  const interrupted: string[] = [];
+  for (const entry of await readdir(folder).catch(() => [] as string[])) {
+    if (/^\.sa2-previous-(?:codex|claude|agy)(?:\.exe)?$/i.test(entry)) interrupted.push(join(folder, entry.slice(savedPrefix.length)));
+    else if (/^\.sa2-(?:trash|restore)-[a-f0-9]{8}$/.test(entry)) await discard(join(folder, entry));
+  }
+  return interrupted;
+}
+
+export function selfUpdateFolders(programs: readonly ProgramReport[], home = homedir()): string[] {
+  return [...new Set([
+    resolve(home, ".local", "bin"),
+    resolve(home, "AppData", "Local", "agy", "bin"),
+    ...programs.flatMap((program) => program.path === null ? [] : [dirname(resolve(program.path))]),
+  ])];
+}
 
 async function standaloneCodex(executable: string, localBin: string, home: string, prober: Prober): Promise<boolean> {
   try {
@@ -56,25 +114,34 @@ export async function selfUpdateFor(program: ProgramReport, prober: Prober, home
     latest: null,
     channel,
     install: async () => {
-      const backup = await mkdtemp(join(tmpdir(), "sa2-self-update-"));
-      const saved = join(backup, "executable");
+      const runs = async (path: string) => prober.capture(path, ["--version"]).then(() => true, () => false);
+      await prober.settled?.(executable);
+      await repairExecutable(executable, runs);
+      const saved = savedFor(executable);
       try {
         await cp(executable, saved, { dereference: false, verbatimSymlinks: true });
-        try {
-          await prober.capture(executable, args);
-          const output = await prober.capture(executable, ["--version"]);
-          const version = /\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/.exec(output)?.[1];
-          if (version === undefined || valid(version) === null || lt(version, installed)) {
-            throw new Error(`vendor updater returned an invalid or older version: ${version ?? output}`);
-          }
-        } catch (error) {
-          const replacement = join(dirname(executable), `.sa2-restore-${process.pid}-${Date.now()}`);
-          await cp(saved, replacement, { dereference: false, verbatimSymlinks: true });
-          await rm(executable, { force: true });
-          await rename(replacement, executable);
-          throw error;
+      } catch (error) {
+        await discard(saved);
+        throw error;
+      }
+      try {
+        await prober.capture(executable, args);
+        const output = await prober.capture(executable, ["--version"]);
+        const version = /\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/.exec(output)?.[1];
+        if (version === undefined || valid(version) === null || lt(version, installed)) {
+          throw new Error(`vendor updater returned an invalid or older version: ${version ?? output}`);
         }
-      } finally { await rm(backup, { recursive: true, force: true }); }
+      } catch (error) {
+        try {
+          await prober.settled?.(executable);
+          await putBack(saved, executable);
+        } catch (recovery) {
+          throw new RestoreFailed(error, recovery, saved);
+        }
+        await discard(saved);
+        throw error;
+      }
+      await discard(saved);
     },
   };
 }
