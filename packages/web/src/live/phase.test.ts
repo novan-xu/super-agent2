@@ -84,6 +84,13 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketProblem(ticket(1, { state: "verifying", verification: verification({ state: "checking", waiting: null }) }), none)).toBeNull();
   });
 
+  it("names the batch even after the integrated lane leaves the open ticket list", () => {
+    const wait = { ticket: 1, deployment: false, waived: false, integrated: { batch: "abc123", batchMerged: false } };
+    const waiting = ticket(2, { state: "waiting", lane: { batch: "next", late: false }, waits: [wait] });
+    expect(ticketProblem(waiting, none)).toMatchObject({ kind: "waits", before: [{ title: "等批次 abc123 合并到默认分支" }] });
+    expect(ticketProblem({ ...waiting, lane: { batch: "abc123", late: false } }, none)).toEqual({ kind: "waits", before: [] });
+  });
+
   it("lists what a waiting ticket still waits for, by title when it is known", () => {
     const first = ticket(1, { state: "working", title: { en: "A", zh: "甲" } });
     const waiting = ticket(3, {

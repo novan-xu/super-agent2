@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { chineseOf, type BoardUpdate, type Ticket, type StartCard as StartData } from "@super-agent2/protocol";
+import { chineseOf, type BoardUpdate, type Ticket, type StartCard as StartData, unmetWaits, waitingBatch } from "@super-agent2/protocol";
 import { ticketFilePath } from "../hub/api.js";
 import type { CanvasChain } from "../live/canvas.js";
 import { kindKey, phaseLooks, queueReason, ticketPhase, whereOf } from "../live/phase.js";
@@ -28,7 +28,7 @@ export function BoardWork({ work, chains, starts, selected, select, openStart, t
       const phaseIndex = state === "pending" || state === "waiting" ? 0
         : state === "merged" || state === "delivered" || ticket.verification?.waiting === "finishing" || ticket.verification?.waiting === "mergeable" ? 3
           : state === "verifying" ? 2 : 1;
-      const waits = ticket.waits.filter((wait) => !wait.waived && (node.after.includes(wait.ticket) || node.missing.includes(wait.ticket)));
+      const waits = unmetWaits(ticket, related).filter((wait) => node.after.includes(wait.ticket) || node.missing.includes(wait.ticket));
       const codeOf = (id: number) => (related.get(id)?.code ?? (id === ticket.repairs ? ticket.repairsReference?.split("-")[0] : id === ticket.repairedBy ? ticket.repairedByReference?.split("-")[0] : undefined) ?? waits.find((wait) => wait.ticket === id)?.reference?.split("-")[0] ?? "?").toUpperCase();
       return <div className="wb-slot" key={ticket.id} data-ticket={ticket.id}>
         <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} data-selected={selected === ticket.id} aria-pressed={selected === ticket.id} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket)}>
@@ -47,7 +47,11 @@ export function BoardWork({ work, chains, starts, selected, select, openStart, t
           id == null ? null : <a className="wb-after wb-repair" key={label} href={ticketHref(id)}
             onClick={(event) => { if (openLinked !== undefined) followLink(event, () => openLinked(id)); }}>{text(label, { ticket: codeOf(id) === "?" ? `#${id}` : codeOf(id) })}</a>)}
         {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
-        {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
+        {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => {
+          const before = related.get(wait.ticket);
+          const batch = waitingBatch(wait, before, ticket);
+          return batch ? text("board.waitBatch", { batch }) : text(wait.deployment ? "workbench.waitDeployment" : before?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) });
+        }).join("、")}</p>}
         {usbWait ? <p className="wb-after">{usbWait}</p> : null}
         {ticket.startBlock ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
         {node.missing.length === 0 ? null : <p className="wb-after">{text("workbench.follows", { tickets: node.missing.map(codeOf).join("、") })}</p>}

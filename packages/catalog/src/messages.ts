@@ -795,6 +795,7 @@ export const messages = {
   "board.batch": "第 {n} 批",
   "board.lane": "第 {n} 线",
   "board.wait": "等第 {n} 线",
+  "board.waitBatch": "等批次 {batch} 合并到默认分支",
   "board.late": "后加",
   "board.urgent": "紧急",
   "board.move": "移至下一批",
