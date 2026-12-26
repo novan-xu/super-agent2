@@ -499,7 +499,7 @@ async function expectPages(page: Page, expected: readonly (string | null)[]): Pr
         return pages.find(([selector]) => content.querySelector(selector) !== null)?.[1] ?? "other";
       });
       return JSON.stringify(shown) === JSON.stringify(wanted);
-    }, expected, { timeout: 5000 });
+    }, expected);
   } catch {
     throw new Error(`Expected panes ${JSON.stringify(expected)}, got ${JSON.stringify(await panePages(page))}`);
   }
