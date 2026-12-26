@@ -687,7 +687,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectWaits = connection.prepare("SELECT waits_for, deployment, waived_at FROM ticket_waits WHERE ticket_id = ? ORDER BY waits_for");
   const selectStartBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
   const selectClosing = connection.prepare("SELECT code, last_lane AS lastLane FROM batches WHERE closing_ticket = ?");
-  const selectLane = connection.prepare("SELECT batch, late, previous_base, merged_sha FROM batch_lanes WHERE ticket_id = ?");
+  const selectAbandoned = connection.prepare("SELECT code FROM batches WHERE closing_ticket = ? AND abandoned_at IS NOT NULL");
+  const replaceClosing = connection.prepare("UPDATE batches SET closing_ticket = ?, state = 'closing', error = NULL WHERE closing_ticket = ?");
+  const selectLane = connection.prepare(`SELECT l.batch, l.late, l.previous_base, l.merged_sha,
+    CASE WHEN l.merged_sha IS NULL THEN NULL WHEN b.abandoned_at IS NOT NULL THEN 'abandoned' WHEN c.state = 'stopped' THEN 'stopped' END AS undelivered
+    FROM batch_lanes l JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket WHERE l.ticket_id = ?`);
   const selectBegin = connection.prepare("SELECT failure FROM ticket_begins WHERE ticket_id = ? AND failed_at IS NOT NULL AND done_at IS NULL");
   const selectMoves = connection.prepare("SELECT * FROM ticket_moves WHERE ticket_id = ? ORDER BY seq");
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
@@ -831,6 +835,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       ...(lane === undefined ? {} : { lane: {
         batch: lane["batch"], late: lane["late"] === 1,
         previousBase: lane["previous_base"] ?? undefined, merged: lane["merged_sha"] ?? undefined,
+        undelivered: lane["undelivered"] ?? undefined,
       } }),
       code: value.code,
       codeDate: value.code_date,
@@ -1252,6 +1257,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         if (selectRepairedBy.get(id) !== undefined) {
           throw new TicketError(`Ticket ${ticketReference(old)} already has a repair ticket`);
         }
+        const abandoned = selectAbandoned.get(id);
+        if (abandoned !== undefined) {
+          throw new TicketError(`Batch ${String(abandoned["code"])} of ticket ${ticketReference(old)} was abandoned, so its work goes on in the tickets that replaced its lanes`);
+        }
         if (!hasRemainingWork(old)) {
           throw new TicketError(`Every issue of ticket ${ticketReference(old)} is closed, so nothing remains to repair`);
         }
@@ -1307,6 +1316,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           raw.stuck_where_zh,
         );
         writes.redirectWaits(id, repair);
+        replaceClosing.run(repair, id);
         touch(id);
         touch(repair);
         return repair;

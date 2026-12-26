@@ -1,6 +1,7 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
-import type { Ticket } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
+import { hasRemainingWork, openIssueNumbers, type Ticket, ticketReference } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
@@ -21,6 +22,8 @@ interface Batch {
   closing_ticket: number | null;
   deployment_ticket: number | null;
   error: string | null;
+  abandoned_at: number | null;
+  stop_told: number | null;
 }
 
 interface Submission {
@@ -38,6 +41,7 @@ export interface BatchOptions {
   retry(ticket: number, note: string): boolean;
   deploy(ticket: Ticket): Promise<void>;
   deploymentBlocked(ticket: Ticket, reason: string): void;
+  tell(ticket: number, notice: string, prompt: string): void;
   report(message: string): void;
 }
 
@@ -196,6 +200,8 @@ export function createBatches(options: BatchOptions) {
     return members(code).map((id) => tickets.get(id)!).filter((lane) => lane.lane?.merged);
   }
 
+  const recipients = (code: string) => sourceTopics.all(code).map((row) => Number(row["recipient"]));
+
   function openCloser(batch: Batch) {
     const { code, repository } = batch;
     const lanes = integrated(code);
@@ -218,9 +224,75 @@ export function createBatches(options: BatchOptions) {
     });
   }
 
+  function tellStopped(batch: Batch, closer: Ticket) {
+    const stopped = closer.state === "stopped" ? closer : closer.repairs === null ? undefined : tickets.get(closer.repairs);
+    if (!stopped || batch.stop_told === stopped.id || batch.abandoned_at !== null) return;
+    const { code } = batch;
+    const lanes = integrated(code);
+    const names = lanes.map((lane) => lane.code.toUpperCase()).join("、");
+    const waiting = new Map(lanes.flatMap((lane) => tickets.waitingFor(lane.id).filter((after) =>
+      (after.state === "pending" || after.state === "waiting") && after.waits.some((wait) => wait.ticket === lane.id && wait.deployment && !wait.waived),
+    )).map((after) => [after.id, after]));
+    const settled = closer === stopped && !hasRemainingWork(closer);
+    const notice = settled ? text("notice.batchSettled", { batch: code, lanes: names })
+      : closer === stopped ? text("notice.batchStopped", { batch: code, lanes: names })
+      : text("notice.batchRepair", { batch: code, lanes: names, repair: closer.code });
+    const prompt = [
+      `[hub] Closing ticket ${ticketReference(stopped)} of batch ${code} in ${batch.repository} stopped${stopped.stopReason === null ? "" : `: ${stopped.stopReason.en}`}.`,
+      "The work of these lanes is on the batch branch and not on the default branch:",
+      ...lanes.map((lane) => `Lane ticket ${ticketReference(lane)}: ${lane.issues.map((issue) => `#${issue.number} ${issue.title.en}`).join(", ")}.`),
+      settled ? "Every issue of the batch was closed on GitHub, so nothing remains to continue."
+        : closer === stopped
+        ? `Ask the owner how to continue. open_repair_ticket for ticket ${ticketReference(closer)} finishes the batch on the same branch and deploys it once. abandon_batch for ticket ${ticketReference(closer)} opens fresh pending tickets for the lanes' issues so they can be arranged again. Act once the owner has chosen.`
+        : `Repair ticket ${ticketReference(closer)} is ${closer.state} and closes the batch in its place.${closer.state === "pending" ? " The owner starts it with 开始 on its card." : ""} When it merges, the hub deploys the batch once and marks its lanes deployed.`,
+      ...(waiting.size === 0 ? [] : [`Waiting for the deployment of these lanes: ${[...waiting.values()].map((after) => `ticket ${ticketReference(after)}`).join(", ")}.`]),
+      "Tell the owner in Chinese, in a line or two. The other topics of this batch receive the same notice.",
+    ].join("\n");
+    for (const recipient of recipients(code)) options.tell(recipient, notice, prompt);
+    db.prepare("UPDATE batches SET stop_told = ?, abandoned_at = ? WHERE code = ?").run(stopped.id, settled ? clock.now() : null, code);
+  }
+
+  function abandon(id: number, turn?: TicketTurn) {
+    const result = tickets.change((writes) => {
+      const closer = writes.get(id);
+      const batch = closer?.closingBatch && get(closer.closingBatch.code);
+      if (!closer || !batch) throw new TicketError("Name the latest closing or repair ticket of the batch");
+      if (closer.state !== "stopped") throw new TicketError(`Ticket ${ticketReference(closer)} is ${closer.state}. Stop it before abandoning its batch`);
+      if (batch.abandoned_at !== null) throw new TicketError(`Batch ${batch.code} is already abandoned`);
+      const open = new Set(openIssueNumbers(closer));
+      const lanes = integrated(batch.code);
+      const replaced = new Map<number, number>();
+      for (const lane of lanes) {
+        const issues = lane.issues.filter((issue) => open.has(issue.number));
+        if (issues.length === 0) continue;
+        const fresh = writes.open({
+          repository: lane.repository, issues, title: lane.title, summary: lane.summary, kind: lane.kind,
+          difficulty: lane.difficulty ?? undefined, platform: lane.platform ?? undefined, conversation: lane.conversation ?? undefined,
+        });
+        writes.inheritPins(fresh, lane);
+        replaced.set(lane.id, fresh);
+      }
+      for (const lane of lanes) {
+        const fresh = replaced.get(lane.id);
+        if (fresh === undefined) continue;
+        writes.setWaits(fresh, lane.waits.flatMap((wait) => {
+          const before = replaced.get(wait.ticket);
+          return before === undefined || wait.waived ? [] : [{ ticket: before, deployment: false }];
+        }));
+        writes.redirectWaits(lane.id, fresh);
+      }
+      db.prepare("UPDATE batches SET state = 'stopped', abandoned_at = ?, error = NULL WHERE code = ?").run(clock.now(), batch.code);
+      writes.touched(id);
+      return { code: batch.code, replaced };
+    }, turn);
+    for (const listener of listeners) listener();
+    return { code: result.code, replaced: [...result.replaced].map(([lane, fresh]) => ({ lane: tickets.get(lane)!, ticket: tickets.get(fresh)! })) };
+  }
+
   async function finalize(batch: Batch) {
     if (batch.closing_ticket === null) return openCloser(batch);
     const ticket = tickets.get(batch.closing_ticket)!;
+    tellStopped(batch, ticket);
     const state = ticket.state === "merged" ? ticket.deployedAt === null ? "merged" : "deployed"
       : ticket.state === "stopped" ? "stopped" : ticket.state === "verifying" ? "verifying" : "closing";
     if (state === "deployed") {
@@ -246,7 +318,8 @@ export function createBatches(options: BatchOptions) {
       dirty.delete(code);
       const batch = get(code);
       if (closed || !batch || batch.started_at === null) return;
-      if (batch.state === "closing" || batch.state === "verifying" || batch.state === "merged" || batch.state === "deployed") return finalize(batch);
+      if (batch.state === "closing" || batch.state === "verifying" || batch.state === "merged" || batch.state === "deployed"
+        || (batch.state === "stopped" && batch.closing_ticket !== null && tickets.get(batch.closing_ticket)?.deployedAt != null)) return finalize(batch);
       if (batch.state !== "open") return;
       const branch = `batch/${code}`;
       if (!batch.ready) {
@@ -288,6 +361,7 @@ export function createBatches(options: BatchOptions) {
     for (const row of db.prepare(`SELECT b.code FROM batches b LEFT JOIN tickets t ON t.id = b.closing_ticket
       LEFT JOIN ticket_verifications v ON v.ticket_id = t.id
       WHERE b.started_at IS NOT NULL AND (b.state IN ('open','closing','verifying')
+        OR (b.state = 'stopped' AND t.deployed_at IS NOT NULL)
         OR (b.state = 'merged' AND (t.deployed_at IS NOT NULL OR (v.deployment = 1 AND b.deployment_ticket IS NULL))))`).all()) {
       wake(String(row["code"]));
     }
@@ -307,13 +381,13 @@ export function createBatches(options: BatchOptions) {
   timer.unref();
 
   return {
-    attach, start, resume, moveToNext, get, members,
+    attach, start, resume, moveToNext, abandon, get, members,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     integrated,
-    recipients: (code: string) => sourceTopics.all(code).map((row) => Number(row["recipient"])),
+    recipients,
     topics: (code: string) => sourceTopics.all(code).map((row) => String(row["conversation_id"])),
     onReady: (callback: () => void) => { ready = callback; },
     idle: async () => { while (running.size) await Promise.all(running.values()); },

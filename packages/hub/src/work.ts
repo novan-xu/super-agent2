@@ -990,7 +990,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const firstAttempt = (ticket: Ticket) => {
-    if (ticket.closingBatch) {
+    if (ticket.closingBatch && ticket.repairs === null) {
       const source = latestOf(ticket.closingBatch.lastLane);
       const resumeSession = source && source.machine === ticket.machine && source.engine === ticket.engine
         ? source.session ?? source.resume_session : null;

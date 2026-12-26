@@ -9,10 +9,14 @@ type Lane = BoardBatch["lanes"][number];
 const stages = ["running", "closing", "verifying", "merged", "deployed"] as const;
 export const batchName = (batch: BoardBatch) => text("board.batch", { n: batch.number });
 export const laneName = (batch: BoardBatch, id: number) => text("board.lane", { n: batch.lanes.findIndex((lane) => lane.id === id) + 1 });
+export const undelivered = (batch: BoardBatch) => batch.stage === "stopped" && !batch.finished
+  ? text("board.undelivered", { lanes: batch.lanes.flatMap((lane, index) => lane.state === "merged" ? [index + 1] : []).join("、") }) : undefined;
 const stateName = (batch: BoardBatch) => batch.blocked ? text("board.blocked") : text(`board.stage.${batch.stage}`);
 const fraction = (batch: BoardBatch) => text("board.progress", { merged: batch.merged, total: batch.total });
 
 function summary(batch: BoardBatch) {
+  const left = undelivered(batch);
+  if (left) return left;
   if (batch.stage === "merged" && !batch.finished) return text("board.deploying");
   if (batch.stage !== "running") return batch.title;
   const running = batch.lanes.filter((lane) => lane.state === "working" || lane.state === "verifying").length;
@@ -82,7 +86,7 @@ export function BatchDetail({ batch, open, selected }: DetailProps) {
       <strong>{batchName(batch)}</strong><b className="board-cut" title={batch.title}>{batch.title}</b>
       <span className="board-tag batch-state" data-state={batch.blocked ? "stuck" : batch.stage}>{stateName(batch)}</span><Icon name="arrowUpRight" />
     </button>
-    <div className="batch-line batch-total">{fraction(batch)}<Progress batch={batch} /></div>
+    <div className="batch-line batch-total" data-state={undelivered(batch) ? "stuck" : "merged"}>{undelivered(batch) ?? fraction(batch)}<Progress batch={batch} /></div>
     <div className="batch-line batch-track">
       {stages.map((stage, index) => <Fragment key={stage}>
         {index > 0 && <Icon name="chev" />}
@@ -108,6 +112,7 @@ export function BatchRow({ batch, label, active, select }: { batch: BoardBatch; 
 
 export function PastBatch({ batch, label, open }: Pick<DetailProps, "batch" | "open"> & { label: string }) {
   const result = batch.deploymentState === "stopped" ? text("board.deployStopped")
+    : batch.stage === "stopped" && batch.closer !== null ? text("board.abandoned")
     : batch.stage === "merged" ? text("board.noDeploy") : stateName(batch);
   return <div className="past-batch">
     <button type="button" onClick={(event) => open(batch.closer ?? batch.lanes[0]!.id, event.currentTarget)}>

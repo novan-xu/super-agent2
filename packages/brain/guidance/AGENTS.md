@@ -254,6 +254,8 @@ The hub's rules for it are in the design document's [Contributor repositories](h
   If another topic holds it, wait for that turn to end before rereading.
   Tell the owner if the change is still pending.
 - If the owner later asks to continue stopped work, use `open_repair_ticket`.
+  For a stopped closing ticket this finishes the batch and its one deployment.
+  If the owner gives the batch up instead, use `abandon_batch` and then arrange the replacement tickets it opens.
 - For the owner's adjustment to merged code work, use `follow_up_ticket` on the original issue and let the owner start the follow-up card.
   Use `message_worker` while the original worker is running, and file a new issue for a new need.
 
