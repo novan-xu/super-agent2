@@ -6111,3 +6111,36 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
 - **Why** — An hour is the interval the updater already used to accept another attempt.
 - **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
+
+This extends the decisions of 2026-11-29 on folder-event and flow-completion triggers.
+
+- **Chosen** — The hub passes a source flow's outputs as paths relative to the project root, resolved from the source flow's workstream.
+  The runner fails a run whose trigger values are invalid or lack a file that a step requires, including a run started by hand.
+- **Why** — The following flow may live in another workstream, and only the hub knows both flows.
+  A step that starts on a file with only the trigger's title produces work that looks real.
+- **Other options** — Let the runner resolve the path, which would need the source flow's workstream in every plan.
+  Keep the placeholder for runs started by hand, which hides the missing file.
+
+- **Chosen** — Confirmation refuses a flow that follows a flow the brain runs, follows a flow of another project, or needs a file the source flow does not write to a project path.
+  A followed flow cannot be handed to the brain until the following flows change their triggers.
+- **Why** — Such triggers were shown as enabled and could never do their work.
+- **Other options** — Support following a scheduled flow, which is a feature of its own.
+  Allow the change of executor and pause the following flows.
+
+- **Chosen** — A completion trigger counts source runs by when they ended, and is armed again on resume and when its source flow or outcome changes.
+- **Why** — A resume starts nothing for what ended during the pause, as already decided for folder triggers, while a source run still active at the resume is followed when it ends.
+- **Other options** — Count by when the source run started, which would lose a long run that spans the resume.
+
+- **Chosen** — A paused flow stays paused through every revision, including one with only a manual trigger.
+- **Why** — A confirmation approves the content of a flow, and only a resume should start it.
+- **Other options** — Carry the pause only when the executor changes.
+
+- **Chosen** — A schedule's instruction allows the same 20,000 characters as the prompt, and a migration restores the full prompt of schedules stored with a cut one.
+- **Why** — The page shows the whole prompt, so the whole prompt has to run.
+- **Other options** — Refuse prompts over 12,000 characters at confirmation.
+
+- **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
+- **Why** — Running at once would surprise the owner at a time they did not choose.
+- **Other options** — Refuse the resume until a new time is confirmed.
