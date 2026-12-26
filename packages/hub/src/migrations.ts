@@ -2161,6 +2161,7 @@ export const migrations: readonly Migration[] = [
       WHERE state <> 'deleted' AND EXISTS (SELECT 1 FROM prompts WHERE flow = schedules.id AND prompt <> json_extract(schedules.fields, '$.instruction'));
     `,
   },
+  { version: 126, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

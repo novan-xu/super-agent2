@@ -180,6 +180,7 @@ export const hubApi = {
   undoTopicMerge: (source: string, destination: string) => call(`${conversationPath(source)}/undo-merge`, ConversationResponse, { destination }),
   moveMessage: (source: string, message: string, destination: TopicMove["destination"]) => call(`${conversationPath(source)}/move`, ConversationResponse, { message, destination }),
   interrupt: (id: string) => call(`${conversationPath(id)}/interrupt`, ConversationResponse, {}),
+    retryWaiting: (id: string, brainChoice: import("@super-agent2/protocol").BrainChoice) => call(`${conversationPath(id)}/retry`, ConversationResponse, { brainChoice }),
   release: (id: string, fingerprint: string) => call(`${commandPath(id)}/release`, CommandResponse, { fingerprint }),
   refuse: (id: string, fingerprint: string) => call(`${commandPath(id)}/refuse`, CommandResponse, { fingerprint }),
   tickets: (scope: "open" | "all" = "open") => call(`/api/tickets?scope=${scope}`, TicketList),
