@@ -7,7 +7,7 @@ import { Menu, MenuItem } from "../ui/Menu.js";
 import { projectLabel } from "./ProjectSelect.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
-export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, peers, sync, setSync, syncNotice, children }: {
+export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, awaiting, peers, sync, setSync, syncNotice, children }: {
   readonly peers: FlowPeers;
   readonly sync: (peer: string) => void;
   readonly setSync: (flow: FlowSummary, peer: string) => void;
@@ -24,6 +24,7 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
   readonly distil: (() => void) | undefined;
   readonly busy: boolean;
   readonly runBadge: string | undefined;
+  readonly awaiting: ReadonlySet<string>;
   readonly summary: (flow: FlowSummary) => string;
   readonly children?: ReactNode;
 }) {
@@ -76,7 +77,7 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
             <span className="agent-row-copy">
               <span className="agent-row-heading"><span className="agent-row-title">
                 <span className="agent-row-name"><strong title={flow.title} dir="auto">{flow.title}</strong></span>
-                {current === flow.id && runBadge ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{runBadge}</span> : flow.pending > 0 ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{text("flows.state.pending")}</span> : null}
+                {awaiting.has(flow.id) ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{text("flows.run.node.waiting")}</span> : current === flow.id && runBadge ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{runBadge}</span> : flow.pending > 0 ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{text("flows.state.pending")}</span> : null}
               </span></span>
               <span className={flow.triggers.length > 0 ? "agent-row-preview flows-trigger" : "agent-row-preview"} title={summary(flow)}>{summary(flow)}</span>
               {flow.sync?.lastSynced == null ? null : <small className="agent-row-preview">{text("flows.sync.last", { time: new Date(flow.sync.lastSynced).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}</small>}

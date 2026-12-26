@@ -6424,6 +6424,24 @@ This extends "A file for a worker lands outside its worktree, and a message wait
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
 
+## 2026-12-25 — Approvals wait in 等你, and one function decides its rows (#801)
+
+- **Chosen** — A flow approval and an adoption approval are `approval` cards in the waiting list, decided from 等你 through the routes the 流程 page and the ticket page already use.
+  One hub function decides whether an approval is pending, for the ticket, the card and both decisions, and an approval left by an earlier attempt is no longer pending.
+  One web function builds the rows of 等你, and the menu number is the length of its result.
+  The rows are ordered by kind: held commands, questions and approvals with the newest first, stuck work and failed checks, then starts.
+  The hub serves approval images at `/api/tickets/<ticket>/approvals/<id>/images/<index>`, and the pages open them in the file viewer.
+  On a ticket page the 去审批 button opens a flow's row in 等你, and scrolls to the migration plan that is already on the page for an adoption.
+  The card of an adoption in 等你 carries the plan's summary, counts and workstreams, and leaves the list of deletions and the table of files to the ticket page.
+  An adoption approval sends no push notification, as before.
+- **Why** — An approval stopped a run while 等你 showed nothing, and the menu counted other things than the list did.
+  A held command could be folded away behind a question, a stuck ticket and a start.
+  The viewer keeps its files in the browser history and in a link, so it needs an address rather than the image data, and the waiting list stays small without the data.
+  The runner starts a new attempt without the old approval, so a decision on it would reach nobody.
+- **Other options** — Showing the first row of each kind before the rest, as before, hides a second held command.
+  Letting the viewer accept image data would put megabytes into the browser history.
+  A new push for adoption approvals is a separate change.
+
 ## 2026-12-26 — The brain drains before a deployment stops it (#767)
 
 - **Chosen** — Before `release`, `rollback` or `stop` stops the services, the script asks the brain through `docker exec` to start no new turn, over a Unix socket inside the brain's container, and waits up to five minutes for the running turns.
@@ -6555,6 +6573,24 @@ This changes when the release of "The NAS owns a release through recovery" backs
 - **Chosen** — After the upgrade, a session saved earlier keeps its position and gets the open ticket lines once more.
 - **Why** — The hub had not recorded which ticket lines it saw.
 - **Other options** — Drop the saved sessions and seed every topic again.
+
+## 2026-12-26 — Daily backup of the hub's data (#798)
+
+- **Chosen** — The hub copies its own database with SQLite's online backup API and its kept files into a separate Docker volume on the NAS's existing disk, unencrypted.
+- **Why** — The owner required the existing disk.
+  The hub already sees every file, has no way into the NAS host, and a volume needs nothing installed beside the Compose project.
+- **Other options** — Another disk or a Mac would survive the loss of the NAS disk, and copies that leave the NAS would need encryption.
+  A NAS share would let the owner browse the copies over the network, and needs a folder prepared with the hub's ownership.
+  `VACUUM INTO` would block the hub for the whole copy.
+
+- **Chosen** — Keep the database copies uncompressed and whole, and hard-link each file whose content matches the previous copy.
+- **Why** — Restoring is a plain file copy, and comparing content needs no trust in file times.
+- **Other options** — Compressed database copies would use much less disk and add a step to every run and restore.
+  Comparing size and modification time would read less and could miss a change.
+
+- **Chosen** — Files added, changed or removed during a run do not fail it.
+- **Why** — Uploads and log archiving go on while the hub runs, and each would otherwise raise a false alarm.
+- **Other options** — Pausing writes would give an exact copy and stop the hub's work for the length of the run.
 
 ## 2026-12-26 — Order deployments by commit ancestry within each repository (#768)
 

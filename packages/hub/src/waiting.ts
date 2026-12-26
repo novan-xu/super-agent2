@@ -1,4 +1,5 @@
-import { cardKey, type HoldCard, type StartCard, type StuckCard, type WaitingCard } from "@super-agent2/protocol";
+import { type ApprovalCard, cardKey, type HoldCard, type StartCard, type StuckCard, type WaitingCard } from "@super-agent2/protocol";
+import type { Approvals } from "./approvals.js";
 import type { CommandService } from "./commands.js";
 import type { ConfirmationLock } from "./lock.js";
 import type { TicketService } from "./tickets.js";
@@ -20,6 +21,7 @@ export interface WaitingOptions {
   readonly projects?: (changed: () => void) => () => void;
   readonly starts?: () => StartCard[];
   readonly stuck?: () => StuckCard[];
+  readonly approvals?: () => ApprovalCard[];
 }
 
 export function newestFirst(cards: readonly WaitingCard[]): WaitingCard[] {
@@ -37,8 +39,22 @@ export function holdCards(options: WaitingOptions): HoldCard[] {
   return cards;
 }
 
+export function approvalCards(tickets: TicketService, approvals: Approvals): () => ApprovalCard[] {
+  let previous = new Map<number, ApprovalCard>();
+  return () => {
+    const cards = tickets.awaitingApproval().flatMap((ticket) => {
+      const known = previous.get(ticket.id);
+      if (known && known.request.id === ticket.approval?.id) return [{ ...known, ticket }];
+      const found = approvals.request(ticket.id);
+      return found === undefined ? [] : [{ kind: "approval" as const, key: cardKey("approval", found.request.id), at: found.at, ticket, request: found.request }];
+    });
+    previous = new Map(cards.map((card) => [card.ticket.id, card]));
+    return cards;
+  };
+}
+
 export function allCards(options: WaitingOptions): WaitingCard[] {
-  return newestFirst([...holdCards(options), ...(options.stuck?.() ?? []), ...(options.starts?.() ?? [])]);
+  return newestFirst([...holdCards(options), ...(options.approvals?.() ?? []), ...(options.stuck?.() ?? []), ...(options.starts?.() ?? [])]);
 }
 
 export function createWaiting(options: WaitingOptions): Waiting {
@@ -87,7 +103,7 @@ export function createWaiting(options: WaitingOptions): Waiting {
     schedule();
   });
 
-  const unsubscribeTickets = options.starts === undefined && options.stuck === undefined ? () => undefined : (options.tickets?.subscribe(() => schedule()) ?? (() => undefined));
+  const unsubscribeTickets = options.starts === undefined && options.stuck === undefined && options.approvals === undefined ? () => undefined : (options.tickets?.subscribe(() => schedule()) ?? (() => undefined));
 
   const unsubscribeProjects = options.projects?.(() => {
     if (!scheduled && current.some((card) => card.kind === "hold")) schedule();

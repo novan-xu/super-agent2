@@ -32,7 +32,7 @@ describe("Super Agent's own repository", () => {
   });
 });
 
-const volumeNames = ["hub-data", "hub-home", "brain-link", "brain-codex", "brain-claude", "brain-dsh", "brain-programs", "brain-workspace"];
+const volumeNames = ["hub-data", "hub-backups", "hub-home", "brain-link", "brain-codex", "brain-claude", "brain-dsh", "brain-programs", "brain-workspace"];
 
 describe("the Compose file", () => {
   const compose = repositoryFile("deploy/compose.yaml");
@@ -48,6 +48,12 @@ describe("the Compose file", () => {
     for (const name of volumeNames) {
       expect(compose).toContain(`  ${name}:\n    external: true\n    name: \${SUPERAGENT2_PROJECT}-${name}\n`);
     }
+  });
+
+  it("mounts the backup volume where the image gives the hub a folder of its own", () => {
+    expect(compose).toContain("HUB_BACKUP_DIR: /var/lib/superagent2/backups");
+    expect(compose).toContain("- hub-backups:/var/lib/superagent2/backups");
+    expect(repositoryFile("deploy/Dockerfile")).toContain("mkdir -p /var/lib/superagent2/backups ");
   });
 
   it("gives the hub no way to sign in to the NAS host", () => {
