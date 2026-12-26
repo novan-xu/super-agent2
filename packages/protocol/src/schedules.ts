@@ -73,7 +73,3 @@ export type ScheduleHistory = z.infer<typeof ScheduleHistory>;
 
 export const ScheduleAction = z.enum(["pause", "resume", "delete"]);
 export type ScheduleAction = z.infer<typeof ScheduleAction>;
-
-export const ScheduleSave = z.strictObject({ fields: ScheduleFields, revision: z.number().int().positive().optional() });
-export const ScheduleProposalAction = z.enum(["confirm", "discard"]);
-export const ScheduleProposalConfirm = z.strictObject({ fields: ScheduleFields.optional() });

@@ -2149,6 +2149,13 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
     `,
   },
+  {
+    version: 125,
+    sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

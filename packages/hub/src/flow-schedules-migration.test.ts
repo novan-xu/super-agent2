@@ -83,7 +83,6 @@ describe("moving schedules into flows", () => {
     expect(started.conversations.get(started.flows.topicOf(proposed.id))?.repository).toBe("owner/backups");
     started.flows.confirm(proposed.id, 1);
     expect(started.schedules.list().schedules.find(({ id }) => id === proposed.id)?.topic).toBe(flow.topic);
-    expect(started.database.connection.prepare("SELECT count(*) AS count FROM schedule_proposals").get()).toEqual({ count: 0 });
   });
 
   it("keeps the old proposal links working and runs the migrated schedule at its time", async () => {
@@ -109,5 +108,30 @@ describe("moving schedules into flows", () => {
     expect(started.schedules.list().schedules.find(({ id }) => id === "20000000-0000-4000-8000-000000000001")).toMatchObject({ instruction: edited.instruction, revision: 4 });
     expect(started.flowAction("20000000-0000-4000-8000-000000000002", "resume")).toBe(true);
     expect(started.schedules.requestWork("loom", "first", { kind: "organize", text: "Due." })).toMatchObject({ id: expect.any(String) });
+  });
+});
+
+describe("dropping unused tables", () => {
+  it("starts on a database that has them and keeps the old proposal links", async () => {
+    seedBeforeFlows();
+    const unused = ["light_task_proposals", "schedule_proposals"];
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 124) });
+    const topic = "10000000-0000-4000-8000-000000000001";
+    try {
+      prior.connection.prepare("INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq) VALUES ('entry', ?, 1, 'text', '{}', 1, 1)").run(topic);
+      prior.connection.prepare("INSERT INTO light_task_proposals (id, topic, request, created_at) VALUES ('entry', ?, '{}', 1)").run(topic);
+      prior.connection.prepare("INSERT INTO schedule_proposals (id, topic, fields, created_at) VALUES ('proposal', ?, '{}', 1)").run(topic);
+      prior.connection.prepare("INSERT INTO ticktick_receipts (id, topic, connection, task, created_at) VALUES ('receipt', ?, 'connection', 'task', 1)").run(topic);
+    } finally {
+      prior.close();
+    }
+
+    const started = await upgraded();
+
+    const tables = started.database.connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row["name"]);
+    expect(started.database.connection.prepare("SELECT id FROM ticktick_receipts").all()).toEqual([{ id: "receipt" }]);
+    expect(tables.filter((name) => unused.includes(String(name)))).toEqual([]);
+    expect(started.database.connection.prepare("SELECT count(*) AS count FROM schedule_proposal_flows").get()).toEqual({ count: 2 });
+    expect(started.database.connection.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 });
