@@ -20,6 +20,7 @@ export const messages = {
   "annotation.undo": "撤销",
   "annotation.done": "完成",
   "annotation.cancel": "取消",
+  "annotation.close": "关闭",
   "annotation.confirm": "确定",
   "annotation.edit": "编辑",
   "annotation.delete": "删除",

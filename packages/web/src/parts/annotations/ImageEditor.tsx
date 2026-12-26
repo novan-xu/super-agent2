@@ -24,6 +24,7 @@ export function ImageEditor({ file, draftKey, existing, close, saved }: {
   const [retry, setRetry] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ id: number; mark: Mark } | undefined>(undefined);
+  const unsaved = useRef<Mark[]>(undefined);
   const url = existing ? attachmentPath(existing.original) : file.url;
   useEffect(() => {
     const abort = new AbortController();
@@ -68,12 +69,16 @@ export function ImageEditor({ file, draftKey, existing, close, saved }: {
           original, ...size, marks, png: marks === existing?.marks ? existing?.png : undefined });
       }
       saved(marks.length);
-    } catch { setBusy(false); setFailed(true); }
+    } catch { unsaved.current = marks; setBusy(false); setFailed(true); }
   };
-  return <AnnotationDialog title={text("annotation.title")} close={() => { if (!busy) { if (pending) setPending(undefined); else close(); } }}>
+  const dismiss = () => {
+    if (marks.length && marks !== existing?.marks && marks !== unsaved.current) void finish();
+    else close();
+  };
+  return <AnnotationDialog title={text("annotation.title")} close={() => { if (!busy) { if (pending) setPending(undefined); else dismiss(); } }}>
     <header className="ann-header"><Icon name="picture" /><strong>{file.name}</strong>
       {width > 0 && <small>{width} × {height}</small>}
-      <button type="button" aria-label={text("annotation.cancel")} disabled={busy} onClick={close}><Icon name="x" /></button>
+      <button type="button" aria-label={text("annotation.close")} disabled={busy} onClick={dismiss}><Icon name="x" /></button>
     </header>
     <div className="ann-stage">
       {resource && <div className="ann-photo">

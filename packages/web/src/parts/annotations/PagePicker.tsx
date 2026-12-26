@@ -30,7 +30,7 @@ function storePicks(key: string, picks: PagePick[]) {
   writeTray(key, [...groups.values()]);
 }
 
-function PickerSession({ surface, draftKey, close, done }: { surface: PickSurface; draftKey: string; close: () => void; done: (count: number) => void }) {
+function PickerSession({ surface, draftKey, close, saved }: { surface: PickSurface; draftKey: string; close: () => void; saved: (count: number) => void }) {
   const [mode, setMode] = useState<Mode>("pick");
   const [picks, setPicks] = useState<PagePick[]>([]);
   const [highlight, setHighlight] = useState<PagePick>();
@@ -39,6 +39,14 @@ function PickerSession({ surface, draftKey, close, done }: { surface: PickSurfac
   const [, refresh] = useState(0);
   const controls = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; target: Element; start: Point } | undefined>(undefined);
+  const kept = useRef(picks);
+  kept.current = picks;
+  const keep = useEffectEvent(() => {
+    if (!kept.current.length) return;
+    storePicks(draftKey, kept.current);
+    saved(kept.current.length);
+  });
+  useEffect(() => () => keep(), []);
 
   function changeMode(value: Mode) {
     drag.current = undefined;
@@ -171,7 +179,7 @@ function PickerSession({ surface, draftKey, close, done }: { surface: PickSurfac
       <button type="button" aria-pressed={mode === "pick"} onClick={() => changeMode("pick")}><Icon name="pick" />{text("annotation.pick")}</button>
       <button type="button" aria-pressed={mode === "region"} onClick={() => changeMode("region")}><Icon name="rectangle" />{text("annotation.region")}</button>
       <button type="button" onClick={close}>{text("annotation.exit")}</button>
-      <button type="button" className="ann-primary" disabled={!picks.length} onClick={() => { storePicks(draftKey, picks); done(picks.length); }}>{text("annotation.done")}</button>
+      <button type="button" className="ann-primary" disabled={!picks.length} onClick={close}>{text("annotation.done")}</button>
     </div>
     {edit && <NotePopup anchor={edit.point} initial={edit.pick.mark.note} cancel={cancelEdit}
       {...(edit.pick.mark.number ? { number: edit.pick.mark.number, remove: () => { setPicks(picks.filter(pick => pick !== edit.pick)); cancelEdit(); } } : {})}
@@ -188,6 +196,6 @@ export function PagePicker({ surface, draftKey, saved }: { surface: PickSurface;
   const [session, setSession] = useState<{ surface: PickSurface; draftKey: string }>();
   const close = useCallback(() => setSession(undefined), []);
   return session?.surface === surface
-    ? <PickerSession surface={surface} draftKey={session.draftKey} close={close} done={count => { close(); saved(count); }} />
+    ? <PickerSession surface={surface} draftKey={session.draftKey} close={close} saved={saved} />
     : <button type="button" className="pick-launch" onClick={() => setSession({ surface, draftKey })}><Icon name="compose" size={16} />{text("annotation.action")}</button>;
 }
