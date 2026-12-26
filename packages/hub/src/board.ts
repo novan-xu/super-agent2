@@ -8,7 +8,8 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
     FROM batches b
   ), ranked AS (
     SELECT b.*, c.state AS closing, c.deployed_at, d.state AS deployment,
-      CASE WHEN b.state IN ('stopped','deployed') OR c.deployed_at IS NOT NULL OR
+      CASE WHEN b.state = 'deployed' OR c.deployed_at IS NOT NULL OR
+        (b.state = 'stopped' AND (c.state IS NOT 'stopped' OR b.abandoned_at IS NOT NULL)) OR
         (c.state = 'merged' AND (coalesce(v.deployment, 0) = 0 OR d.state IN ('delivered','stopped')))
         THEN 1 ELSE 0 END AS finished
     FROM numbered b LEFT JOIN tickets c ON b.closing_ticket = c.id
@@ -68,7 +69,7 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
       return {
         code, number: Number(row["ordinal"]), repository: String(row["repository"]), title: JSON.parse(String(row["title"])).zh,
         urgent: !!row["urgent"], stage, finished: !!row["finished"],
-        blocked: !!row["error"] || closer?.state === "stuck" || closer?.verification?.state === "failed" || row["deployment"] === "stuck"
+        blocked: !!row["error"] || (stage === "stopped" && !row["finished"]) || closer?.state === "stuck" || closer?.verification?.state === "failed" || row["deployment"] === "stuck"
           || (stage === "running" && lanes.every((lane) => ["stuck", "merged", "stopped", "waiting"].includes(lane.state)) && lanes.some((lane) => lane.state === "stuck")),
         closer: closer?.id ?? null, deployment: row["deployment_ticket"] as number | null,
         deploymentState: row["deployment"] as Ticket["state"] | null,

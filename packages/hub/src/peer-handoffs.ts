@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { type GitHubAccount, gitHubAccounts, RepositoryName, type Ticket } from "@super-agent2/protocol";
+import { type GitHubAccount, gitHubAccounts, holdsIssues, RepositoryName, type Ticket } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import { storeTopic, type ConversationService } from "./conversations.js";
@@ -262,7 +262,7 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
       const live = () => {
         const found = new Map<number, Ticket>();
         for (const number of issues) {
-          for (const ticket of tickets.forIssue(repository, number)) if (ticket.state !== "stopped") found.set(ticket.id, ticket);
+          for (const ticket of tickets.forIssue(repository, number)) if (holdsIssues(ticket)) found.set(ticket.id, ticket);
         }
         return [...found.values()];
       };

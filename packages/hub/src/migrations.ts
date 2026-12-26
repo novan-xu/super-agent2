@@ -2117,6 +2117,25 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  {
+    version: 120,
+    sql: `
+      ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
+      ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
+      UPDATE batches SET closing_ticket = (
+        WITH RECURSIVE lineage(id, depth) AS (
+          SELECT batches.closing_ticket, 0
+          UNION ALL SELECT r.ticket_id, l.depth + 1 FROM ticket_repairs r JOIN lineage l ON r.repairs = l.id
+        ) SELECT id FROM lineage ORDER BY depth DESC LIMIT 1
+      ) WHERE state = 'stopped' AND closing_ticket IS NOT NULL;
+      UPDATE batches SET stop_told = coalesce(
+        (SELECT id FROM tickets WHERE id = closing_ticket AND state = 'stopped'),
+        (SELECT repairs FROM ticket_repairs WHERE ticket_id = closing_ticket)
+      ) WHERE state = 'stopped' AND closing_ticket IS NOT NULL;
+      UPDATE batches SET state = 'closing' WHERE state = 'stopped'
+        AND closing_ticket IN (SELECT id FROM tickets WHERE state NOT IN ('merged', 'stopped'));
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

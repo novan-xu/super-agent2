@@ -10,6 +10,7 @@ import {
   type Difficulty,
   finishedStates,
   GeneratedText,
+  holdsIssues,
   type GitHubAccount,
   gitHubAccounts,
   type Platform,
@@ -301,7 +302,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
   };
 
   const liveTicket = (repository: string, number: number): Ticket | undefined =>
-    tickets.forIssue(repository, number).find((ticket) => ticket.state !== "stopped");
+    tickets.forIssue(repository, number).find(holdsIssues);
 
   const openFor = (
     request: { readonly phone?: boolean; readonly pen?: boolean; readonly repository: string; readonly kind: TicketKind; readonly difficulty?: Difficulty | undefined; readonly platform?: Platform | undefined; readonly conversation?: string | undefined },

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
+import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, roundCap, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createBoard } from "./board.js";
 import type { Hub } from "./hub.js";
@@ -531,4 +531,174 @@ it("keeps integrated issues on the board and checks the original batch on owner 
   expect((await move(c)).status).toBe(200);
   expect((await move(c)).status).toBe(409);
   expect(snapshot().batches.map((item) => [item.stage, item.total])).toEqual([["running", 2], ["queued", 1]]);
+});
+
+const stopReason = { en: "The combined change cannot ship", zh: "合并后的改动不能发布" };
+
+async function pressStart(id: number) {
+  const defaults = hub.chains.arranger.state([{
+    ticket: id, kind: "feature", issues: read(id).issues.map(({ number }) => ({ number, difficulty: "standard" })), platform: "any", reason: title, ownerEngine: "codex",
+  }]);
+  expect(defaults).toMatchObject({ ok: true });
+  await start(id);
+}
+
+function later(number: number, after: number, repo = repository) {
+  const ticket = file(number, repo);
+  expect(hub.chains.arranger.arrange([{ repository: repo, issues: [number], name: "later", after: [after], afterDeployment: true }])).toMatchObject({ ok: true });
+  return ticket.id;
+}
+
+const noticesOf = (id: number, words: string) => hub.database.connection.prepare(
+  "SELECT body, prompt FROM conversation_entries WHERE conversation_id = ? AND kind = 'notice' AND body LIKE ?",
+).all(read(id).conversation!, `%${words}%`).map((row) => ({ body: String(row["body"]), prompt: String(row["prompt"]) }));
+
+const boardBatch = (code: string) => createBoard(hub.database, hub.tickets).snapshot().batches.find((item) => item.code === code)!;
+
+it("deploys a batch once after the repair of its stopped closing ticket and releases what waited for a lane", async () => {
+  const { id, ids, code } = await threeLanes();
+  const batches = hub.chains.batches!;
+  const waiter = later(4, ids[0]!);
+  await pressStart(waiter);
+  expect(read(waiter).state).toBe("waiting");
+  hub.tickets.stop(id, stopReason);
+  await hub.chains.idle();
+  expect(batches.get(code)?.state).toBe("stopped");
+  expect(read(ids[0]!).lane?.undelivered).toBe("stopped");
+  expect(boardBatch(code)).toMatchObject({ stage: "stopped", finished: false, blocked: true });
+  for (const lane of ids) {
+    const [notice, ...others] = noticesOf(lane, "还没进主分支");
+    expect(others).toEqual([]);
+    for (const other of ids) {
+      expect(notice?.body).toContain(read(other).code.toUpperCase());
+      expect(notice?.prompt).toContain(ticketReference(read(other)));
+    }
+    expect(notice?.prompt).toContain("open_repair_ticket");
+    expect(notice?.prompt).toContain(ticketReference(read(waiter)));
+  }
+
+  await hub.close();
+  await boot();
+  await hub.chains.idle();
+  expect(hub.chains.batches!.get(code)?.state).toBe("stopped");
+  expect(noticesOf(ids[0]!, "还没进主分支")).toHaveLength(1);
+
+  const opened = await callBrainTool(hub, "open_repair_ticket", { ticket: read(id).code });
+  expect(opened.isError, opened.text).toBe(false);
+  await hub.chains.idle();
+  const repair = read(id).repairedBy!;
+  expect(read(repair)).toMatchObject({ state: "pending", closingBatch: { code }, issues: [{ number: 1 }, { number: 2 }, { number: 3 }] });
+  expect(read(id).closingBatch).toBeUndefined();
+  expect(read(ids[0]!).lane?.undelivered).toBeUndefined();
+  expect(hub.chains.batches!.get(code)).toMatchObject({ state: "closing", closing_ticket: repair });
+  expect(boardBatch(code)).toMatchObject({ stage: "closing", finished: false, blocked: false, closer: repair });
+  expect(noticesOf(ids[0]!, "还没进主分支")).toHaveLength(1);
+
+  await pressStart(repair);
+  expect(starts.at(-1)?.task).toMatchObject({ ticket: repair, branch: `batch/${code}`, batchClose: { pullRequest: null }, session: null, takeover: true });
+  expect(starts.at(-1)?.task.note).toContain(ticketReference(read(id)));
+
+  const pull = forge.pull(repository, 50, sha(8), ["src/app.ts"], `batch/${code}`, [1, 2]);
+  await handIn(repair, sha(8), "success");
+  expect(starts.at(-1)?.task.note).toContain("Closes #3");
+  pull.closes.push(3);
+  forge.repository(repository).mainline.push(sha(7));
+  await handIn(repair, sha(9), "success");
+  expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(forge.merges).toHaveLength(0);
+
+  forge.repository(repository).mainline.push(sha(10));
+  const head = sha(11);
+  const commit = `merge-of-${head}`;
+  forge.file(repository, head, deploymentFile, JSON.stringify({
+    target: "one", deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
+  }));
+  await handIn(repair, head, "success");
+  expect(read(repair)).toMatchObject({ state: "merged", round: 0 });
+  hub.chains.batches!.resume();
+  await hub.chains.idle();
+  expect(deployments).toHaveLength(1);
+  expect(deployments[0]?.task).toMatchObject({ deploys: true, checkout: { commit } });
+  expect(read(waiter).state).toBe("waiting");
+  links.get(read(deployments[0]!.task.ticket).work!.machine)!.receive({ type: "work.event", ticket: deployments[0]!.task.ticket, attempt: 1, seq: 1, at: clock.now(),
+    event: { kind: "delivered", outcome: "done", commit, text: null, files: [], report: title } });
+  await hub.taskTickets.idle();
+  await hub.chains.idle();
+  expect(hub.chains.batches!.get(code)?.state).toBe("deployed");
+  for (const lane of ids) expect(read(lane).deployedAt).not.toBeNull();
+  expect(read(waiter).state).toBe("working");
+  expect(hub.tickets.list({ limit: 100 }).filter((ticket) => ticket.deploys)).toHaveLength(1);
+});
+
+it("tells every topic when the owner gives up a closing ticket and lets its repair close the batch", async () => {
+  const { id, ids, code } = await threeLanes();
+  for (let round = 0; round <= roundCap; round++) {
+    await handIn(id, sha(20 + round), "failure");
+    if (round < roundCap) {
+      expect((await callBrainTool(hub, "guide_ticket", { ticket: read(id).code, guidance: title }, read(id).conversation!)).isError).toBe(false);
+    }
+  }
+  expect(read(id).state).toBe("stuck");
+  const origin = `http://127.0.0.1:${hub.address.port}`;
+  const answered = await fetch(`${origin}/api/tickets/${id}/answer`, {
+    method: "POST", body: JSON.stringify({ at: read(id).stuck!.at, answer: "give-up" }),
+    headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin },
+  });
+  expect(answered.status).toBe(202);
+  await hub.chains.idle();
+  const repair = read(id).repairedBy!;
+  expect(hub.chains.batches!.get(code)).toMatchObject({ state: "closing", closing_ticket: repair });
+  for (const lane of ids) {
+    const notices = noticesOf(lane, "还没进主分支");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.body).toContain(read(repair).code.toUpperCase());
+    expect(notices[0]?.prompt).toContain("开始");
+  }
+  await pressStart(repair);
+  expect(read(repair).state).toBe("working");
+  await handIn(repair, sha(30), "success");
+  expect(read(repair).state).toBe("merged");
+  expect(hub.chains.batches!.get(code)?.state).toBe("merged");
+  expect(boardBatch(code)).toMatchObject({ stage: "merged", finished: true });
+});
+
+it("replaces the lanes of an abandoned batch with tickets that can be arranged again", async () => {
+  const { id, ids, code } = await threeLanes();
+  const waiter = later(4, ids[1]!, "novan-xu/other-sandbox");
+  expect((await callBrainTool(hub, "abandon_batch", { ticket: read(id).code })).text).toContain("Stop it before");
+  hub.tickets.stop(id, stopReason);
+  await hub.chains.idle();
+  const arrangement = { chains: [{ name: "again", repository, issues: [1, 2], title, summary: title }, { name: "alone", repository, issues: [3] }] };
+  const refused = await callBrainTool(hub, "arrange_chains", arrangement);
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("abandon_batch");
+
+  const scope = read(id).conversation!;
+  await callBrainTool(hub, "read_ticket", { ticket: read(waiter).code }, scope);
+  const abandoned = await callBrainTool(hub, "abandon_batch", { ticket: read(id).code }, scope);
+  expect(abandoned.isError, abandoned.text).toBe(false);
+  const fresh = ids.map((lane, index) => hub.tickets.forIssue(repository, index + 1).find((ticket) => ticket.state === "pending" && ticket.id !== lane)!);
+  expect(fresh.map((ticket) => ticket.conversation)).toEqual(ids.map((lane) => read(lane).conversation));
+  expect(read(waiter).waits).toMatchObject([{ ticket: fresh[1]!.id, deployment: true }]);
+  expect(read(ids[0]!).lane?.undelivered).toBe("abandoned");
+  expect(boardBatch(code)).toMatchObject({ stage: "stopped", finished: true, blocked: false });
+  expect(forge.repository(repository).refs.has(`batch/${code}`)).toBe(true);
+  expect((await callBrainTool(hub, "abandon_batch", { ticket: read(id).code })).text).toContain("already abandoned");
+  expect((await callBrainTool(hub, "open_repair_ticket", { ticket: read(id).code })).text).toContain("was abandoned");
+
+  const arranged = await callBrainTool(hub, "arrange_chains", arrangement);
+  expect(arranged.isError, arranged.text).toBe(false);
+  expect(batch(fresh[0]!.id)).not.toBe(code);
+  expect(batch(fresh[2]!.id)).toBe(batch(fresh[0]!.id));
+});
+
+it("lets waiting work go ahead without the deployment of a stopped batch", async () => {
+  const { id, ids } = await threeLanes();
+  const waiter = later(4, ids[0]!);
+  await pressStart(waiter);
+  expect(hub.chains.arranger.proceed(waiter)).toMatchObject({ ok: false });
+  hub.tickets.stop(id, stopReason);
+  await hub.chains.idle();
+  expect(hub.chains.arranger.proceed(waiter)).toMatchObject({ ok: true });
+  expect(read(waiter).state).toBe("working");
 });

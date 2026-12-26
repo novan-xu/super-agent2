@@ -605,6 +605,16 @@ function chainDefinitions(batches?: Batches) {
         required: ["ticket"],
         additionalProperties: false,
       },
+    }, {
+      name: "abandon_batch",
+      title: "Abandon a batch whose closing ticket stopped",
+      description: "Use only when the owner gives up the batch instead of repairing it. Opens a fresh pending ticket for each integrated lane's open issues and moves waiting work to it. The batch branch is kept. Then arrange the new tickets.",
+      inputSchema: {
+        type: "object",
+        properties: { ticket: ticketCodeSchema("The batch's stopped closing ticket, or its latest stopped repair") },
+        required: ["ticket"],
+        additionalProperties: false,
+      },
     }] : []),
     {
       name: "arrange_chains",
@@ -664,7 +674,7 @@ function chainDefinitions(batches?: Batches) {
     {
       name: "proceed_ticket",
       title: "Let a waiting ticket go ahead",
-      description: "Drop all stopped prerequisites of a waiting ticket. Other prerequisites still apply.",
+      description: "Drop all stopped prerequisites of a waiting ticket, including deployments of lanes whose batch stopped. Other prerequisites still apply.",
       inputSchema: {
         type: "object",
         properties: { ticket: ticketCodeSchema("The waiting ticket") },
@@ -1766,6 +1776,17 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const code = batches.moveToNext(id, turn);
         tickets.versions.trackStart(turn, [id]);
         return { text: `Moved ticket ${tickets.reference(id)} to batch/${code} (${batches.get(code)?.state}).` };
+      }
+      case "abandon_batch": {
+        if (!batches) return undefined;
+        const parsed = TicketArgument.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        const { code, replaced } = batches.abandon(resolve(parsed.data.ticket), writeTurn());
+        return { text: [
+          `Abandoned batch ${code}. Its lanes never reached the default branch. Their code stays on branch batch/${code}.`,
+          ...replaced.map(({ lane, ticket }) => `Ticket ${ticketReference(ticket)} replaces lane ${ticketReference(lane)}: ${ticket.issues.map((issue) => `#${issue.number}`).join(", ")}.`),
+          replaced.length === 0 ? "No open issue remained, so no ticket was opened." : "Arrange the new tickets with arrange_chains and choose_defaults, or stop the ones the owner no longer wants.",
+        ].join("\n") };
       }
       case "arrange_chains": {
         const chainsGiven = z.object({ chains: z.array(z.unknown()) }).safeParse(raw);

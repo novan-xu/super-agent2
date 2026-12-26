@@ -937,7 +937,7 @@ button.flow-chip:hover, button.flow-port-name:hover, .flow-add-port:hover, .flow
 .batch-heading { text-align: left; width: 100%; font-size: var(--text-lg); }
 .batch-heading strong { font-size: var(--text-base); }
 .batch-heading .ui-icon { margin-left: auto; color: var(--muted); }
-.batch-total { color: var(--success); font-weight: 550; margin: 14px 0; gap: 16px; }
+.batch-total { color: var(--tone); font-weight: 550; margin: 14px 0; gap: 16px; }
 .batch-track { color: var(--muted); font-size: var(--text-xs); justify-content: space-between; gap: 2px; padding: 2px 0 16px; }
 .batch-track .ui-icon { width: 12px; }
 .batch-track span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; opacity: .45; }

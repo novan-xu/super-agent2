@@ -91,6 +91,9 @@ export function createFollowUps({ records, tickets, credentials, accountOf, fetc
     if (given.form !== "code" || given.state !== "merged" || given.repository === null) {
       return { ok: false, reason: `Ticket ${ticketReference(given)} is a ${given.form} ticket in state ${given.state}. Follow-ups require a merged code ticket.` };
     }
+    if (given.lane?.undelivered !== undefined) {
+      return { ok: false, reason: `Batch ${given.lane.batch} of ticket ${ticketReference(given)} stopped before reaching the default branch, so there is no merged work to follow up.` };
+    }
     const issue = given.issues.find((entry) => entry.number === number);
     if (issue === undefined) return { ok: false, reason: `Issue #${number} was not in ticket ${ticketReference(given)}.` };
     const inherited = [given, ...tickets.lineage(id).reverse()].map((ticket) => records.get(ticket.id)).find((link) => link !== undefined);

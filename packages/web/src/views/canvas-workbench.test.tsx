@@ -122,6 +122,24 @@ describe("workbench canvas", () => {
     expect(html).toContain('<span class="mono wb-ticket-code">AA</span>');
   });
 
+  it("shows which lanes of a stopped batch are missing from the default branch until it is abandoned", () => {
+    const lane = (id: number, state: "merged" | "stopped") => ({
+      id, title: `工作 ${id}`, late: false, state, waits: [], machine: null, engine: null, update: null,
+      issues: [{ number: id, title: `工作 ${id}`, merged: state === "merged" }],
+    });
+    const batch = {
+      code: "a001", number: 1, repository: "org/one", title: "温室维护", urgent: false, stage: "stopped" as const, blocked: true, finished: false,
+      closer: 9, deployment: null, deploymentState: null, commit: null, merged: 2, total: 3, lanes: [lane(1, "merged"), lane(2, "stopped"), lane(3, "merged")],
+    };
+    const show = (change: Partial<typeof batch>) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} waiting={{ ...initialWaiting, known: true }}
+      board={{ type: "board", batches: [{ ...batch, ...change }], deliveries: [], work: [] }} />).split("<details");
+    const [open] = show({});
+    expect(open).toMatch(/wb-owner.*第 1、3 线还没进主分支.*batch-row.*第 1、3 线还没进主分支/);
+    const [current, history] = show({ blocked: false, finished: true });
+    expect(current).not.toContain("batch-row");
+    expect(history).toContain("已放弃，未进主分支");
+  });
+
   it("keeps all command confirmations available in every project", () => {
     const waiting = { ...initialWaiting, known: true, cards: [holdCard("met", { project: "local:met" }), holdCard("home")] };
     const show = (repository: string | null | undefined) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} repository={repository} waiting={waiting} />);

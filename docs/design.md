@@ -730,6 +730,17 @@ It can name an integrated lane in `guide_ticket` to resume that worker on the in
 The worker updates the same pull request and the hub verifies the new head.
 After merge, each contributing topic receives one report covering the pull request, merge commit, issues by lane and recorded decisions.
 
+When a closing ticket stops, its integrated lanes are on the batch branch and not on the default branch.
+Each contributing topic receives one notice that names those lanes and says how to continue, and the batch stays under 当前批次 and in 等你 with the same message.
+A [repair ticket](#repair-tickets) of the closing ticket takes its place in the batch in the same step.
+It passes the same coverage and base checks, and its merge leads to the batch's one deployment, which marks every lane deployed.
+When the owner gives the batch up instead, the brain calls `abandon_batch` with the stopped closing ticket.
+The hub keeps the batch branch, marks the lanes as not delivered and opens a fresh pending ticket for each lane's open issues in the lane's topic.
+The order among the lanes carries over, and tickets that waited for a lane wait for its replacement.
+The new tickets are arranged with `arrange_chains` like any other, and an abandoned batch cannot be repaired.
+A batch is also settled as abandoned when its closing ticket stops because every issue was closed on GitHub.
+`proceed_ticket` can release a waiting ticket from the deployment of a lane whose batch stopped.
+
 ## Repair tickets
 
 A ticket the owner gives up (放弃 on a stuck ticket's card) is not abandoned.
@@ -740,6 +751,7 @@ The brain can open one for any ticket that stopped with work remaining, when the
   For a chain: the issues still open, on the same branch, so its worker continues the open pull request (or opens a new one when it sees fit); what is merged stays merged.
   For a task ticket: the same task, with its material, its commit and its deployment.
   It keeps the kind, difficulty, platform, repository and a pinned machine, and it waits for what the ticket waited for.
+  A repair of a batch's closing ticket becomes the batch's closing ticket (see [Batches](#batches)).
   The ended ticket names its repair, and the repair names the ticket it repairs, and the page, `read_ticket` and `list_tickets` show both links.
 - **Pending.**
   A repair ticket starts only with the owner's 开始, like any ticket.

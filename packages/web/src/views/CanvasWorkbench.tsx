@@ -2,7 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { isDoneTicket, isOpenTicket, batchArrangement, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf } from "../live/canvas.js";
-import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBoard.js";
+import { BatchDetail, BatchRow, PastBatch, batchName, laneName, undelivered } from "./BatchBoard.js";
 import { BoardWork, Files } from "./BoardWork.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
@@ -183,7 +183,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (all.some((ticket) => ids.includes(ticket.id) && (ticket.state === "stuck" || ticketPhase(ticket) === "verifyFailed" || ticketPhase(ticket) === "conflicted"))) continue;
     const id = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
     needs.push({ key: `batch:${batch.code}`, kind: "stuck", title: `${label(batch.repository)} · ${batchName(batch)}`,
-      note: text("board.blocked"), action: text("board.resolve"), execute: () => openTicket({ id }, true) });
+      note: undelivered(batch) ?? text("board.blocked"), action: text("board.resolve"), execute: () => openTicket({ id }, true) });
   }
   const pending = new Set<string>();
   for (const card of [...starts.values()].sort((a, b) => Number(!!b.ticket.lane) - Number(!!a.ticket.lane))) {

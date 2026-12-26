@@ -19,6 +19,7 @@ import {
   findCycle,
   fitsForm,
   hasStartPins,
+  holdsIssues,
   isComplete,
   type MachineChoice,
   noOwnerChoice,
@@ -363,7 +364,7 @@ export function createChains(options: ChainsOptions): Chains {
   const occupied = (ticket: Ticket): boolean => options.contributor?.occupant(ticket) !== undefined;
 
   const beginningChoice = (ticket: Ticket, find: (id: number) => Ticket | undefined): StartChoice => {
-    const last = ticket.closingBatch && find(ticket.closingBatch.lastLane)?.work;
+    const last = ticket.closingBatch && ticket.repairs === null && find(ticket.closingBatch.lastLane)?.work;
     const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
     return preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
   };
@@ -920,7 +921,13 @@ export function createChains(options: ChainsOptions): Chains {
         named.set(key, spec.name);
         const ticket = holder.get(key);
         if (ticket === undefined) {
-          const started = tickets.forIssue(spec.repository, number).find((found) => found.state !== "stopped");
+          const started = tickets.forIssue(spec.repository, number).find(holdsIssues);
+          if (started?.lane?.undelivered !== undefined) {
+            const closing = tickets.reference(batches?.get(started.lane.batch)?.closing_ticket ?? 0) ?? "(unavailable)";
+            return refuse(
+              `issue ${spec.repository}#${number} is on lane ticket ${ticketReference(started)} of batch ${started.lane.batch}, which stopped before reaching the default branch. Continue it with open_repair_ticket for ticket ${closing}, or call abandon_batch for ticket ${closing} and arrange the issues again`,
+            );
+          }
           if (started !== undefined) {
             return refuse(
               `issue ${spec.repository}#${number} is on ticket ${ticketReference(started)}, which is ${started.state}. A started chain is closed: file the later work as a new issue and arrange it after ticket ${ticketReference(started)}`,
@@ -1224,7 +1231,10 @@ export function createChains(options: ChainsOptions): Chains {
             : `Ticket ${ticketReference(ticket)} is ${ticket.state} and is not waiting.`,
       };
     }
-    const stopped = ticket.waits.filter((wait) => !wait.waived && tickets.get(wait.ticket)?.state === "stopped").map((wait) => wait.ticket);
+    const stopped = ticket.waits.filter((wait) => {
+      const before = tickets.get(wait.ticket);
+      return !wait.waived && (before?.state === "stopped" || (wait.deployment && before?.lane?.undelivered !== undefined));
+    }).map((wait) => wait.ticket);
     if (stopped.length === 0) {
       return { ok: false, reason: `Nothing ticket ${tickets.reference(id) ?? "(unavailable)"} waits for has stopped; it begins by itself when what it waits for has merged or is done.` };
     }

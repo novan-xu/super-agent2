@@ -244,6 +244,29 @@ describe("applyMigrations", () => {
     ]);
   });
 
+  it("points a stopped batch at the open repair of its closing ticket", () => {
+    using connection = new DatabaseSync(":memory:");
+    const clock = new TestClock();
+    applyMigrations(connection, migrations.filter(({ version }) => version <= 119), clock);
+    const ticket = connection.prepare(`INSERT INTO tickets (id, form, repository, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+      VALUES (?, 'code', 'org/one', 'feature', 'Close', '收尾', 'Close', '收尾', ?, 1, 1, ?, '2026-12-25')`);
+    const states = ["stopped", "stopped", "pending", "stopped", "stopped", "merged"];
+    states.forEach((state, index) => ticket.run(index + 1, state, `a${"abcdef"[index]}`));
+    const repair = connection.prepare("INSERT INTO ticket_repairs (ticket_id, repairs, opened_by, words, opened_at) VALUES (?, ?, 'owner', '', 1)");
+    for (const [id, repairs] of [[2, 1], [3, 2], [6, 5]] as const) repair.run(id, repairs);
+    const batch = connection.prepare("INSERT INTO batches (code, repository, title, urgent, state, created_at, closing_ticket) VALUES (?, 'org/one', '{}', 0, 'stopped', 1, ?)");
+    for (const [code, closer] of [["open", 1], ["stopped", 4], ["merged", 5], ["empty", null]] as const) batch.run(code, closer);
+
+    applyMigrations(connection, migrations, clock);
+
+    expect(connection.prepare("SELECT code, state, closing_ticket, stop_told FROM batches ORDER BY rowid").all()).toEqual([
+      { code: "open", state: "closing", closing_ticket: 3, stop_told: 2 },
+      { code: "stopped", state: "stopped", closing_ticket: 4, stop_told: 4 },
+      { code: "merged", state: "stopped", closing_ticket: 6, stop_told: 5 },
+      { code: "empty", state: "stopped", closing_ticket: null, stop_told: null },
+    ]);
+  });
+
   it("adds schedule storage to a database that already has inbox sources", () => {
     using connection = new DatabaseSync(":memory:");
     const clock = new TestClock();

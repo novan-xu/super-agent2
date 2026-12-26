@@ -5932,3 +5932,18 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — A batch whose closing ticket stopped (#770)
+
+- **Chosen** — A repair of a closing ticket replaces it in the batch in the transaction that opens it, so verification, the single deployment and the lanes follow the repair without rules of their own.
+  Abandoning a batch is an explicit `abandon_batch` call.
+  It keeps the batch branch, marks the lanes as not delivered and opens one pending ticket per lane, which `arrange_chains` takes like any other.
+  A stopped batch stays among the current batches until it is repaired or abandoned.
+  On upgrade, a stopped batch is pointed at the latest repair of its closing ticket, and a repair that had already merged is not deployed automatically.
+- **Why** — The lanes stay `merged` because that state records their integration, and moving them back would rewrite finished work.
+  Replacement tickets give the issues and the work waiting for the lanes a ticket that can finish.
+  An explicit call prevents one rearranged issue from splitting a batch that a repair could still finish.
+  An old merge commit could be behind what is already deployed.
+- **Other options** — Letting `arrange_chains` take the lanes' issues directly would abandon part of a batch by implication and leave waiting work on the old lanes.
+  Reopening the lanes on their old branches would carry over the combined change that failed.
+  Abandoning the batch as soon as its closing ticket stops would remove the owner's choice to repair it.

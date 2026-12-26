@@ -208,6 +208,10 @@ export function hasRemainingWork(ticket: ChainProgress & { readonly form: Ticket
   return ticket.form === "task" || openIssueNumbers(ticket).length > 0;
 }
 
+export function holdsIssues(ticket: Pick<Ticket, "state" | "lane">): boolean {
+  return ticket.state !== "stopped" && ticket.lane?.undelivered !== "abandoned";
+}
+
 export const repairOpeners = ["owner", "brain"] as const;
 export const RepairOpener = z.enum(repairOpeners);
 export type RepairOpener = z.infer<typeof RepairOpener>;
@@ -234,6 +238,7 @@ export const Ticket = z.object({
     late: z.boolean(),
     previousBase: z.string().optional(),
     merged: z.string().optional(),
+    undelivered: z.enum(["stopped", "abandoned"]).optional(),
   }).optional(),
   pen: z.literal(true).optional(),
   phone: z.literal(true).optional(),
