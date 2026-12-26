@@ -59,8 +59,8 @@ const tools = {
   mail_draft: { schema: MailDraft, description: "Save a new or reply draft, or revise a Gmail draft, only when the owner asks. Supply to, subject and body for a new draft. For a reply, supply reply_to and body.", requires: [appWrites.outlookDraft, appWrites.outlookReply, appWrites.gmailDraft, appWrites.gmailUpdate] },
 } satisfies Record<(typeof privateAppTools)[number], { schema: z.ZodType; description: string; requires: string[] }>;
 
-export function appDefinitions(gateway: AppGateway, writes = false) {
-  return privateAppTools.filter((name) => (writes || !isAppWriteTool(name)) && tools[name].requires.some((tool) => gateway.has(tool))).map((name) => ({
+export function appDefinitions(gateway: AppGateway) {
+  return privateAppTools.filter((name) => tools[name].requires.some((tool) => gateway.has(tool))).map((name) => ({
     name,
     description: tools[name].description,
     inputSchema: z.toJSONSchema(tools[name].schema, { io: "input" }),
