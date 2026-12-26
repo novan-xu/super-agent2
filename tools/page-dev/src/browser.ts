@@ -126,13 +126,16 @@ async function drawEntriesOnScreen(page: Page): Promise<void> {
   });
 }
 
+async function applyAnimations(element: Element): Promise<void> {
+  for (let frame = 0; frame < 120 && element.getAnimations({ subtree: true }).length > 0; frame += 1) {
+    await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+}
+
 async function drawnFontSizes(page: Page, message: ElementHandle<Element>, composer: ElementHandle<Element>) {
   await drawEntriesOnScreen(page);
-  const read = async (element: Element) => {
-    for (let frame = 0; frame < 120 && element.getAnimations().length > 0; frame += 1) {
-      await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    }
+  const read = (element: Element) => {
     const box = element.getBoundingClientRect();
     return {
       size: parseFloat(getComputedStyle(element).fontSize),
@@ -141,6 +144,8 @@ async function drawnFontSizes(page: Page, message: ElementHandle<Element>, compo
       shown: box.height > 0 && box.bottom > 0 && box.top < window.innerHeight && element.checkVisibility({ contentVisibilityAuto: true }),
     };
   };
+  await message.evaluate(applyAnimations);
+  await composer.evaluate(applyAnimations);
   return [await message.evaluate(read), await composer.evaluate(read)] as const;
 }
 
@@ -1596,9 +1601,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   await destination.waitFor();
   if (await composer.locator("select").count() || await page.locator(".tabbar").count()) throw new Error("Old phone conversation controls are present");
   const singleRow = async () => {
-    await composer.evaluate(async (element) => {
-      await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
-    });
+    await composer.evaluate(applyAnimations);
     const [form, input, attach, send] = await Promise.all([
       composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
     ]);
@@ -1647,9 +1650,9 @@ async function checkWrappedPhoneDraft(page: Page, composer: Locator, field: Loca
   for (const width of [320, 360, 393, 420]) {
     await page.setViewportSize({ width, height: original.height });
     await field.fill("手机端的输入框不应该被模型选择挤成一条窄列，换行以后要占满整个输入区域");
-    const problem = await composer.evaluate(async (form) => {
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await Promise.all(form.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await composer.evaluate(applyAnimations);
+    const problem = await composer.evaluate((form) => {
       const style = getComputedStyle(form);
       const inner = form.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const editor = form.querySelector("textarea")!.getBoundingClientRect();
@@ -1884,7 +1887,7 @@ async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void
     const card = rings.locator(".rail-popover-content:popover-open");
     await ring.hover();
     await card.locator(".allowance-window").first().waitFor();
-    await card.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))));
+    await card.evaluate(applyAnimations);
     const [triggerBounds, cardBounds] = await Promise.all([ring.boundingBox(), card.boundingBox()]);
     if (triggerBounds === null || cardBounds === null || cardBounds.x < triggerBounds.x + triggerBounds.width
       || Math.abs(cardBounds.y + cardBounds.height - triggerBounds.y - triggerBounds.height) > 1) {
@@ -3399,10 +3402,8 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
     const hover = async (label: string, row: Locator) => {
       if (phone) return;
       await row.hover();
-      const background = await row.evaluate(async (element) => {
-        await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
-        return getComputedStyle(element).backgroundColor;
-      });
+      await row.evaluate(applyAnimations);
+      const background = await row.evaluate((element) => getComputedStyle(element).backgroundColor);
       if (background === "rgba(0, 0, 0, 0)") problems.push(`${where}, ${label}: the hovered row has no background`);
       await measure(`${label} with a hovered row`);
     };
