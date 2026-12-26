@@ -1,5 +1,5 @@
 import type { Batches } from "./batches.js";
-import { readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
+import { failureExcerpt, readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import {
   capReached,
@@ -19,7 +19,7 @@ import {
 } from "@super-agent2/protocol";
 import type { AccessVerifier, OwnerProof } from "./access.js";
 import type { Tell } from "./chains.js";
-import { chainProgress, decisionReport, loopFailureWords as failureWords, repairReport, tail } from "./reports.js";
+import { chainProgress, decisionReport, loopFailureWords as failureWords, repairReport } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import type { VerificationService } from "./verification.js";
@@ -81,8 +81,8 @@ export const ownerGaveUpReason = { en: "The owner gave it up after its guided ro
 const everyTicket = 100_000;
 
 const retryAdvice = [
-  "Find the decisive error. Use read_ticket and inspect the code if the evidence is unclear.",
-  "In guide_ticket, quote the key error, explain its cause and give the worker a concrete change and a command to check it, in English with a Chinese copy.",
+  "List every failure in the evidence, not only the first: read the log of each failed workflow, group failures that share a cause, and say which steps did not run and why. Use read_ticket and inspect the code if the evidence is unclear.",
+  "In guide_ticket, give the worker one set of changes that covers all of them: for each cause, quote the key error, explain it, and give a concrete change and a command to check it, in English with a Chinese copy.",
   "For an external failure, explain it and retry the same work. If a failure repeats, look for a different cause.",
   "Leave the fix to the worker and keep the checks intact. Record a decision if your advice changes the scope or approach.",
 ];
@@ -126,7 +126,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const limit = (options.budget?.(ticket.conversation) ?? readingBudget("gpt")).report;
     if (failure.kind === "workflow" || failure.kind === "check") {
       const logs = options.verification?.()?.logs(ticket.id) ?? [];
-      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, tail(log.log || "(empty)", limit)]).join("\n");
+      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, failureExcerpt(log.log || "(empty)", limit)]).join("\n");
     }
     const output = options.work()?.output(ticket.id, limit) ?? "";
     return output === "" ? "" : `The worker's output ends with:\n${output}`;

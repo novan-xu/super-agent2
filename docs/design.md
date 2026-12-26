@@ -597,7 +597,7 @@ The database, page routes, runner messages and folder paths use the stable inter
    A chain whose issues are all closed without any merged pull request is stopped and reported to its topic.
 10. **Failure.**
     At any step, the hub hands the failing output to the ticket's topic.
-    The brain writes guidance and the worker tries again.
+    The brain writes guidance that covers every failure in it, and the worker fixes them together.
     What is already merged stays merged.
     When a worker's program becomes unavailable, the hub routes the ticket by its provider settings and leaves the failure count unchanged (see [When a provider is unavailable](#when-a-provider-is-unavailable)).
 
@@ -1123,6 +1123,13 @@ The worker's own test run is part of the work, not a verification stage.
 The brain can skip the CI rules when the owner wants that.
 A repository in contributor mode uses its own GitHub checks instead and is never merged by the hub (see [Contributor repositories](#contributor-repositories)).
 
+A verification round gathers every failure before the work goes back.
+While a workflow of the head's pipeline is pending or running, the ticket keeps waiting even if another has failed, and the waiting reason names the failed one.
+The failure is reported once, with the log of every failed workflow, when every workflow has ended or the pipeline's own status is `failure`, `error` or `killed`.
+A workflow that never starts is covered by the long-wait notice below, which names the known failure and tells the brain to cancel the pipeline if the workflow cannot run.
+GitHub checks in a contributor repository follow the same rule.
+A log that is too long is cut to its end, where the check's summary is, and keeps the lines of the cut part that name a failed test.
+
 The hub reads each workflow's top-level `when` on the head and waits if any entry allows the pull request event, base branch and at least one changed path.
 Missing conditions impose no restriction, and unreadable YAML or unsupported conditions keep the workflow in the expected set.
 If every configured workflow is excluded, the hub follows the same repository check rule as when Woodpecker is unset.
@@ -1142,7 +1149,7 @@ The hub also releases a superseded check while its runner is offline and request
 The hub tells the brain after the first-time allowance even if no runner has taken the check, then again each time the wait doubles.
 For an assigned check, the reminder names the machine, when it went offline if known and which tickets are waiting behind the check.
 A nonzero command exit or invalid declaration enters the guided failure loop as a repository check failure.
-The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
+The runner writes the full output to the ticket's artifacts, and the brain receives its last lines and the lines that name a failed test.
 The ticket page shows the rule that applied.
 Setting only one of the two Woodpecker settings leaves code verification waiting for a complete configuration.
 This repository declares `corepack pnpm verify:checkout`, which installs its locked dependencies and browser and then runs `pnpm check --full`.
@@ -1199,7 +1206,8 @@ Verification reads the repository's own GitHub checks on the pushed head instead
 The head passes when every check run and commit status reported for it has completed, none ended as `failure`, `cancelled`, `timed_out` or `action_required` (or `failure` or `error` for a status), and every required status check named by the default branch's rules is present and successful.
 `success`, `neutral` and `skipped` all count as passing.
 A head that defines GitHub Actions workflows but has no check reported yet waits.
-A pending or unreported check waits and is never failed because of time; a failing check enters the guided failure loop and goes back to the worker on the same branch.
+A pending or unreported check waits and is never failed because of time.
+Once no check is still running, a failing check enters the guided failure loop and goes back to the worker on the same branch.
 When the head passes, the ticket ends as delivered, never merged: the hub makes no merge call, closes no issue and deletes no branch, and its card reads 等待审核.
 Skipping the rules at the owner's request delivers the ticket without waiting for the checks.
 

@@ -119,6 +119,8 @@ describe("the GitHub checks rule", () => {
       expect(judgeChecks([run("test", conclusion)], [], [], true)).toMatchObject({ kind: "red", failed: [{ name: "test", conclusion }] });
     }
     expect(judgeChecks([], [{ context: "ci/legacy", state: "error", url: null }], [], false)).toMatchObject({ kind: "red" });
+    expect(judgeChecks([run("lint", "failure"), run("test", null, "in_progress")], [], [], true)).toMatchObject({ kind: "waiting", reason: expect.stringMatching(/lint \(failure\).*test \(in_progress\)/) });
+    expect(judgeChecks([run("lint", "failure")], [], ["test"], true)).toMatchObject({ kind: "red" });
     expect(judgeChecks([run("test", null, "in_progress")], [], [], true)).toMatchObject({ kind: "waiting", reason: expect.stringContaining("test (in_progress)") });
     expect(judgeChecks([], [{ context: "ci/legacy", state: "pending", url: null }], [], false)).toMatchObject({ kind: "waiting" });
     expect(judgeChecks([run("lint", "success")], [], ["test"], true)).toMatchObject({ kind: "waiting", reason: expect.stringContaining("test") });

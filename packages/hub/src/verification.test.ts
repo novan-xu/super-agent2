@@ -450,6 +450,46 @@ describe("a code pull request", () => {
     expect(sentBack).toEqual([]);
   });
 
+  it("waits while another workflow runs after a failure, then reports red once with every log", async () => {
+    woodpeckerRepository();
+    const ticket = verifying([37], 14, "bad1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    const first = pipeline(7, "bad1", 14, "running", [["check-macos", "running"], ["check-windows", "failure"]]);
+    forge.logs.set(first.workflows[1]?.steps[1]?.id ?? 0, ["windows test failed"]);
+    await poll();
+    await poll();
+    expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting: "workflows", reason: expect.stringContaining("Already failed: workflow check-windows.") });
+    expect(told).toEqual([]);
+    const both = pipeline(7, "bad1", 14, "failure", [["check-macos", "failure"], ["check-windows", "failure"]]);
+    forge.logs.set(both.workflows[0]?.steps[1]?.id ?? 0, ["macos test failed"]);
+    forge.logs.set(both.workflows[1]?.steps[1]?.id ?? 0, ["windows test failed"]);
+    await poll();
+    await poll();
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed", failures: [{ workflow: "check-macos" }, { workflow: "check-windows" }] });
+    expect(told).toHaveLength(1);
+    expect(told[0]?.prompt).toContain("macos test failed");
+    expect(told[0]?.prompt).toContain("windows test failed");
+  });
+
+  it("does not wait silently for a workflow that never starts beside a failed one", async () => {
+    history(14);
+    const ticket = verifying([37], 14, "bad1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    const stuck = pipeline(7, "bad1", 14, "running", [["check-macos", "failure"], ["check-windows", "pending"]]);
+    stuck.created = ago(0);
+    await settle();
+    await after(30);
+    expect(told).toHaveLength(1);
+    const prompt = told[0]?.prompt ?? "";
+    expect(prompt).toContain("check-windows: pending, no agent has picked it up");
+    expect(prompt).toContain("Already failed: workflow check-macos.");
+    expect(prompt).toContain("/api/repos/<id>/pipelines/<number>/cancel");
+    expect(prompt).not.toContain("nothing failed");
+    pipeline(7, "bad1", 14, "killed", [["check-macos", "failure"], ["check-windows", "skipped"]]);
+    await poll();
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed" });
+    expect(told).toHaveLength(2);
+    expect(told[1]?.prompt).toContain("Did not run: workflow check-windows.");
+  });
+
   it("follows a newer pipeline for the same head after a killed run", async () => {
     woodpeckerRepository();
     const ticket = verifying([37], 14, "bad1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
@@ -1141,6 +1181,22 @@ describe("judging a pipeline", () => {
     expect(judge("abc", ["check-windows"], { ...base, workflows: [optional] }, ["check-windows"]).kind).toBe("green");
     expect(judge("abc", [], { ...base, workflows: [{ ...optional, state: "failure" }] }, [])).toMatchObject({ kind: "red", failed: [{ stepId: 42 }] });
     expect(judge("abc", [], { ...base, workflows: [flow("check", "killed")] }, [])).toMatchObject({ kind: "red", reason: expect.stringContaining("workflow check was killed") });
+  });
+
+  it("reports a failure once every workflow has ended, or at once when the pipeline's own status is final", () => {
+    const beside = (state: string, status: string) => judge("abc", [], { ...base, status, workflows: [flow("a", "failure"), flow("b", state)] }, []);
+    for (const state of ["pending", "running", "created"]) {
+      expect(beside(state, "running")).toMatchObject({ kind: "waiting", wait: "workflows", reason: expect.stringContaining("Already failed: workflow a.") });
+      for (const status of ["failure", "error", "killed"]) expect(beside(state, status).kind).toBe("red");
+    }
+    expect(beside("success", "running").kind).toBe("red");
+    expect(beside("success", "failure").kind).toBe("red");
+  });
+
+  it("names the steps and workflows that did not run", () => {
+    const step = (name: string, state: string, id: number) => ({ id, name, state, exitCode: null });
+    const workflows = [{ ...flow("a", "failure"), steps: [step("test", "failure", 1), step("build", "skipped", 2)] }, flow("b", "skipped")];
+    expect(judge("abc", [], { ...base, status: "failure", workflows }, [])).toMatchObject({ skipped: ["workflow a, step build", "workflow b"] });
   });
 
   it.each(["declined", "blocked", "skipped"])("keeps %s workflows halted", (state) => {

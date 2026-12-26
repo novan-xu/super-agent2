@@ -6654,3 +6654,23 @@ This changes when the release of "The NAS owns a release through recovery" backs
   Keeping the older request lets it run if the newer one is stopped.
 - **Other options** — Ordering by ticket number or merge time can select an older revision.
   A lock in each deployment recipe would require every repository to provide one and would still allow sequential rollbacks.
+
+## 2026-12-26 — Gather every failure of a verification run before sending work back (#810)
+
+- **Chosen** — A failed workflow or GitHub check no longer sends the ticket back while others are still pending or running.
+  The hub waits for them and reports all failures once, and a pipeline whose own status is final is still reported at once.
+- **Why** — The owner required that everything that can run does run, and that the worker fixes all failures in one round.
+- **Other options** — Cancel the slower platform after the first failure, which answers sooner and hides its failures until the next round.
+
+- **Chosen** — A workflow that never starts beside a failed one is left to the existing long-wait notice, which names the failure and tells the brain to cancel the pipeline if the workflow cannot run.
+- **Why** — Waiting time alone still decides nothing, and a queued workflow often only waits for a busy agent.
+- **Other options** — The hub reports the failure by itself after a time limit and loses the queued platform's result.
+
+- **Chosen** — A cut log keeps its end and, from the cut part, lines in the common forms that name a failed test.
+  The same cut applies to the output of a declared repository check.
+- **Why** — With later steps running after a failed test, their output can push the test names out of the tail.
+- **Other options** — Send whole logs, which can be far larger than the brain can read, or have each repository's check command repeat the names in its summary.
+
+- **Chosen** — `tools/check/check.mjs` is left unchanged on this batch.
+- **Why** — The default branch already continues after a failed step, through #809.
+- **Other options** — Copy that file into the batch branch ahead of its merge with the default branch.

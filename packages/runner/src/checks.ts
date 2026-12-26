@@ -3,7 +3,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
-import { type CancelCheck, type CheckReply, type CheckResult, repositoryLocation, type RunCheck } from "@super-agent2/protocol";
+import { type CancelCheck, type CheckReply, type CheckResult, failureExcerpt, repositoryLocation, type RunCheck } from "@super-agent2/protocol";
 import { createGit, runProcess } from "./git.js";
 import type { HeavyJobs } from "./heavy-jobs.js";
 import type { Ledger } from "./ledger.js";
@@ -40,9 +40,9 @@ function excerpt(path: string): string {
   const file = openSync(path, "r");
   try {
     const size = fstatSync(file).size;
-    const text = Buffer.alloc(Math.min(size, 24_000));
+    const text = Buffer.alloc(Math.min(size, 8_000_000));
     const read = readSync(file, text, 0, text.length, size - text.length);
-    return text.subarray(0, read).toString("utf8");
+    return failureExcerpt(text.subarray(0, read).toString("utf8"), 24_000);
   } finally {
     closeSync(file);
   }
