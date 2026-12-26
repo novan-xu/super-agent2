@@ -8,6 +8,7 @@ import { createCommandService } from "./commands.js";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { archiveFolder } from "./log-archives.js";
 import { migrations } from "./migrations.js";
+import { createPeerQueue } from "./peer-exchange.js";
 import { createStorageUpkeep, keptSeeds, reclaimSpace } from "./storage-upkeep.js";
 import { TestClock } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
@@ -359,6 +360,9 @@ describe("the other growing tables", () => {
     connection.prepare("UPDATE conversations SET topic_state = 'archived', updated_at = ? WHERE id = 'old'").run(clock.now());
     connection.prepare("INSERT INTO inbox_sources (id, name, client_id, token_id) VALUES ('s', 'S', 'c', 't')").run();
     const key = connection.prepare("INSERT INTO inbox_idempotency (source, key, body_hash, entry, received_at) VALUES ('s', ?, 'h', 'e-live', ?)");
+    const queue = createPeerQueue(database, () => [], { clock });
+    queue.receive({ id: "p", name: "Peer" }, { id: "refused", payload: { kind: "unknown" } }, () => undefined);
+    expect(connection.prepare("SELECT refusal FROM peer_receipts WHERE id = 'refused'").get()?.["refusal"]).toEqual(expect.any(String));
     const receipt = connection.prepare("INSERT INTO peer_receipts (source, id, received_at) VALUES ('p', ?, ?)");
     for (const [name, at] of [["first", clock.now()], ["second", clock.now() + 1]] as const) {
       key.run(name, at);

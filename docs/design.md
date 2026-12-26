@@ -103,6 +103,15 @@ Records for the exchange contain approved payloads and delivery IDs, while remot
 A manual flow sync queues confirmed definitions and a request for the peer's opted-in definitions on this exchange.
 The receiver commits each delivery receipt with its flow changes, and peers that have not advertised flow support continue exchanging other supported events.
 
+One message an installation cannot handle never holds back the ones after it.
+The receiver skips a message it cannot read, cannot apply or drops under its flow rules, saves the reason with the delivery receipt, writes it to its log and answers with a refusal.
+A repeated delivery gets the same answer and is not applied again.
+A temporary database error is not a refusal: the message stays queued and is sent again.
+The sender removes a refused message and shows the reason on the flow's sync state or on the hand-off, and reports the other kinds in the System topic.
+Reasons that hold a recognized credential are withheld.
+Update requests leave before every other queued message, so an installation that has fallen behind can still receive the update that brings it up to date.
+An installation that does not announce refusal support receives only the acknowledgement, and the receiver alone records the reason.
+
 The local brain can draft a cross-project principle for owner approval in 记忆.
 Approval sends the short proposal to the NAS, where it becomes a notice for the brain in the super-agent2 project.
 The NAS brain discusses it with the owner and the standard changes through the usual issue flow.
@@ -118,10 +127,16 @@ A peer that has not announced hand-off support keeps receiving memories and upda
 
 The receiver checks that one of its GitHub accounts can read the repository.
 If so, it opens a topic for that repository with a notice naming the source, the issues and the note, and its brain opens, arranges and schedules the tickets by its own rules; the cards wait for the receiving owner's start.
-Otherwise it refuses with the reason.
+It refuses with the reason only when every account that has a token answered with a definite 404, 410, 451 or a 403 that is not a rate limit.
+Any other failure, such as a network error or a rate limit, leaves the hand-off pending; the receiver logs it and reads the issue again every 30 seconds.
 Either answer goes back through the outbox.
 On acceptance the sender stops the pending tickets it recorded for those issues with the reason 已交给 followed by the peer's name and posts a notice in the sending topic; a ticket started in the meantime stays as it is.
-On refusal the sender posts the reason and its tickets stay pending.
+On refusal the sender posts the reason in the sending topic and in the topics of the pending tickets, and those tickets stay pending.
+
+Removing a peer, or pointing a local edition at another hub or none, ends the hand-offs still open with it.
+The sender posts a notice in the same topics that the other installation may already have received the hand-off, and the issues can be handed off again.
+A hand-off the removed peer sent and this installation had not yet taken is dropped.
+The running hub notices a removal made with the command line within 30 seconds, and a new hand-off checks for it at once.
 
 ### Optional integrations
 
@@ -1372,6 +1387,8 @@ The payload contains the definition including its title and description, its pro
 Run inputs, approvals, attachments, history and outputs stay on their own installation, and the sender withholds definitions containing recognized credentials.
 Switching sync off or deleting a flow cancels its queued definition and sends an unlink that leaves the other copy in place.
 The flow list shows the switch, last delivery time and peer availability.
+The last delivery time moves only when the other installation took the definition.
+When it refused one, because it deleted the flow, files it under another project, cannot run the content, finds a credential in it or has switched its sync off, the list and the flow's header show that reason until a later delivery succeeds.
 An offline peer receives queued changes after reconnecting.
 
 A received revision names the source installation and arrives with its triggers paused until the owner resumes them locally.

@@ -13,7 +13,7 @@ import { configuredFeatures } from "./features.js";
 import { type FlowTriggerAction, hasTransfer, isBrainFlow, isLocalProjectId, localProjectTargets, pagePath, scheduleOfDefinition } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
-import { text } from "@super-agent2/catalog";
+import { messages, text } from "@super-agent2/catalog";
 import { createAccessVerifier, ownerOnly } from "./access.js";
 import { AppGateway } from "./app-gateway.js";
 import { createTickTickGateway, type TickTickGateway } from "./ticktick-gateway.js";
@@ -126,6 +126,7 @@ export interface HubOptions {
   readonly scheduleTicker?: Ticker;
   readonly todoReminderTicker?: Ticker;
   readonly tickTickTicker?: Ticker;
+  readonly peerRetryTicker?: Ticker;
   readonly tickTickGateway?: TickTickGateway;
   readonly healthTicker?: Ticker;
   readonly topicTidyTicker?: Ticker;
@@ -221,8 +222,22 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const nas = config.outboundPeer === undefined ? undefined : nasPeer(config.outboundPeer.hub, config.outboundPeer.clientId);
   const flowPeers = () => nas !== undefined ? [nas] : (peerStore?.list() ?? []).map(({ name, clientId }) => ({ name, id: clientId }));
   let peerFlows: PeerFlows;
+  const peerReport = options.report ?? ((line: string) => { process.stderr.write(`${line}\n`); });
   const peerQueue = nas === undefined && peerStore === undefined ? undefined
-    : createPeerQueue(database, () => flowPeers().map(({ id }) => id), (target, payload) => peerFlows.delivered(target, payload), clock);
+    : createPeerQueue(database, () => flowPeers().map(({ id }) => id), {
+      clock,
+      delivered: (target, payload) => peerFlows.delivered(target, payload),
+      refused: (target, payload, reason) => {
+        if (payload.kind === "flow-copy") return peerFlows.refused(target, payload, reason);
+        if (payload.kind === "handoff") return peerHandoffs?.receive({ id: target, name: "" }, { kind: "handoff-reply", handoff: payload.handoff, accepted: false, reason });
+        const peer = flowPeers().find(({ id }) => id === target)?.name ?? "";
+        const message = messages[`peer.message.${payload.kind}`] ?? payload.kind;
+        return () => conversations.systemNotice(text("notice.peerRefused", { peer, message, reason }));
+      },
+      report: peerReport,
+      secrets: () => peerSecrets(),
+    });
+  let peerSecrets: () => readonly string[] = () => [];
   let peerExchange: PeerExchange | undefined;
   let peerUpdates: PeerUpdates | undefined;
   let peerHandoffs: PeerHandoffs | undefined;
@@ -517,6 +532,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       brainSecret, ...(vapidKey === undefined ? [] : [vapidKey]),
       ...(config.outboundPeer === undefined ? [] : [config.outboundPeer.token, config.outboundPeer.clientSecret]),
     ]);
+    peerSecrets = secrets;
     peerFlows = createPeerFlows(database, clock, flows, peerQueue, flowPeers, secrets);
     memories = createMemoryService({ database, clock, secrets, ...(peerQueue === undefined ? {} : { peerQueue, proposePrinciples: nas !== undefined }) });
     peerExchange = peerQueue === undefined ? undefined : {
@@ -853,13 +869,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       });
     }
     const issueHost = options.issueHost ?? commandIssueHost({ commands });
-    if (peerQueue !== undefined) {
-      peerHandoffs = createPeerHandoffs({
-        database, clock, queue: peerQueue, tickets, host: issueHost, accountOf, conversations, secrets,
-        peers: () => nas !== undefined ? [{ name: nas.name, target: nas.id }]
-          : peerStore?.list().map(({ name, clientId }) => ({ name, target: clientId })) ?? [],
-      });
-    }
+    peerHandoffs = createPeerHandoffs({
+      database, clock, queue: peerQueue ?? { enqueue: () => false }, tickets, host: issueHost, accountOf, conversations, secrets,
+      peers: () => nas !== undefined ? [{ name: nas.name, target: nas.id }]
+        : peerStore?.list().map(({ name, clientId }) => ({ name, target: clientId })) ?? [],
+      configured: (account) => credentials(account).ok,
+      report: peerReport,
+      ticker: options.peerRetryTicker,
+    });
     if (peerQueue !== undefined && updateVersion !== undefined) {
       peerUpdates = createPeerUpdates({
         database, queue: peerQueue, tasks: taskTickets, conversations, running: updateVersion, local: localUpdates,
@@ -944,7 +961,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       tools: createToolServer({
         localProjects,
         canonicalValues: repositories.canonicalValues,
-        ...(peerHandoffs === undefined ? {} : { handoffs: peerHandoffs }),
+        ...(peerQueue === undefined || peerHandoffs === undefined ? {} : { handoffs: peerHandoffs }),
         localDeclared: (id) => {
           const project = localProjects.active(id);
           return project === undefined ? undefined : declaredOn(project, runners.statuses());

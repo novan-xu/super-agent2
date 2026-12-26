@@ -2128,6 +2128,14 @@ export const migrations: readonly Migration[] = [
   {
     version: 122,
     sql: `
+      ALTER TABLE peer_receipts ADD COLUMN refusal TEXT;
+      ALTER TABLE flow_sync ADD COLUMN refusal TEXT;
+      ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
+    `,
+  },
+  {
+    version: 123,
+    sql: `
       ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
       CREATE TABLE log_archives (
         source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),
