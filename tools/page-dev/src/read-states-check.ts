@@ -17,10 +17,19 @@ async function onPage(browser: Browser, width: keyof typeof sizes, work: (page: 
 }
 
 const refuse = (route: Route) => route.fulfill({ status: 502, contentType: "text/plain", body: "bad gateway" });
+const offline = (page: Page) => page.addInitScript(() => {
+  window.WebSocket = class extends EventTarget {
+    static readonly OPEN = 1;
+    readonly readyState = 0;
+    send() {}
+    close() {}
+  } as unknown as typeof WebSocket;
+});
 const retryIn = (page: Page, scope: string) => page.locator(scope).getByRole("button", { name: "重试", exact: true });
 
 async function checkTicket(page: Page, url: string, fixture: LayoutFixture): Promise<void> {
   const read = (address: URL) => address.pathname === `/api/tickets/${fixture.ticket}`;
+  await offline(page);
   await page.route(read, refuse);
   await page.goto(`${url}/tickets/${fixture.ticket}`);
   const failure = page.locator(".ticket-page").getByRole("alert").filter({ hasText: "读取失败" });
@@ -62,6 +71,7 @@ async function checkFlows(page: Page, url: string): Promise<void> {
 
 async function checkHistory(page: Page, url: string): Promise<void> {
   let failing = true;
+  await offline(page);
   await page.route((address) => address.pathname === "/api/tickets" && address.searchParams.get("scope") === "ended", async (route) => {
     if (new URL(route.request().url()).searchParams.has("before")) {
       return failing ? refuse(route) : route.fulfill({ json: { tickets: [], next: null } });
