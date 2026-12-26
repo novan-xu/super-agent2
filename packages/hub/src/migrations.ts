@@ -2121,6 +2121,21 @@ export const migrations: readonly Migration[] = [
   {
     version: 121,
     sql: `
+      CREATE TABLE notified_cards (key TEXT PRIMARY KEY) STRICT;
+      INSERT INTO notified_cards (key) VALUES ('');
+    `,
+  },
+  {
+    version: 122,
+    sql: `
+      ALTER TABLE peer_receipts ADD COLUMN refusal TEXT;
+      ALTER TABLE flow_sync ADD COLUMN refusal TEXT;
+      ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
+    `,
+  },
+  {
+    version: 123,
+    sql: `
       WITH prompts AS (
         SELECT f.id AS flow, json_extract(node.value, '$.prompt') AS prompt
         FROM flows f JOIN flow_revisions r ON r.flow = f.id AND r.revision = f.confirmed_revision, json_each(r.definition, '$.graph.nodes') node
