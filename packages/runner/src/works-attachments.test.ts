@@ -39,30 +39,25 @@ describe("attachments on the runner", () => {
     expect(handle.steered).toHaveLength(1);
   });
 
-  it("keeps what arrived when the link drops, and finishes the file when the hub gives the message again", async () => {
+  it("keeps what arrived when the link drops, finishes the file when it is back, and ignores the message given again", async () => {
     const works = start();
     works.receive({ type: "work.start", task: task(32) });
     const handle = await programs.prompted(1);
     const served = serveAttachments(works, files, 2, 2);
-    works.receive({ type: "work.message", ticket: 32, attempt: 1, id: "m-b", from: "owner", text: "look", attachments: [photo] });
+    const look = { type: "work.message", ticket: 32, attempt: 1, id: "m-b", from: "owner", text: "look", attachments: [photo] } as const;
+    works.receive({ ...look, attachments: [photo] });
     await served;
     await sent.until(() => attachmentRequests().length === 3);
     works.disconnected();
-    await works.idle();
     expect(kinds(32)).not.toContain("message");
     const file = join(workPaths(home, repository, 32).folder, "attachments", photo.id, storedName(photo.name));
     expect(readFileSync(file, "utf8")).toBe("PNG!");
-    const before = attachmentRequests().length;
-    const resumed = sent.until(() => attachmentRequests().length > before).then(() => {
-      const asked = attachmentRequests().at(-1);
-      if (asked !== undefined) {
-        works.receive({ type: "work.attachment.part", ticket: 32, attempt: 1, attachment: photo.id, offset: asked.offset, data: Buffer.from("!").toString("base64"), problem: null });
-      }
-      return asked?.offset;
-    });
-    works.receive({ type: "work.message", ticket: 32, attempt: 1, id: "m-b", from: "owner", text: "look", attachments: [photo] });
-    expect(await resumed).toBe(4);
-    await programs.changed.until(() => handle.steered.length === 1);
+    works.connected();
+    works.receive({ ...look, attachments: [photo] });
+    expect(attachmentRequests().map((request) => request.offset)).toEqual([0, 2, 4, 4]);
+    works.receive({ type: "work.attachment.part", ticket: 32, attempt: 1, attachment: photo.id, offset: 4, data: Buffer.from("!").toString("base64"), problem: null });
+    await works.idle();
+    expect(handle.steered).toHaveLength(1);
     expect(readFileSync(file, "utf8")).toBe("PNG!!");
   });
 

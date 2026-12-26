@@ -6076,3 +6076,33 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
+
+## 2026-12-26 — Worker messages and file requests survive a turn's end and a dropped link (#781)
+
+This extends "A file for a worker lands outside its worktree, and a message waits for an absent machine" of 2026-11-17.
+
+- **Chosen** — A message counts as delivered only when a program has it.
+  A message the runner holds for the next turn is reported with `waiting`, the hub keeps it as undelivered, and the page marks it as not yet with the worker.
+  The runner reports it again without the mark when the program gets it.
+  A message refused because the turn just ended starts a new turn at once and voids the hand-back check in progress.
+  A message still held when the work ends, or when the runner restarts, comes again from the hub.
+  A message given to a program whose session turns out to be lost is repeated to the fresh session.
+- **Why** — The hub used to mark a held message as delivered, so every ending other than an unavailable provider lost it.
+  An optional field lets a runner and a hub of different versions keep working together during an update or a rollback.
+- **Other options** — Listing the unsent messages in every ending event, as the unavailable event does, which misses a runner that crashes.
+  A new event kind, which a hub that was rolled back would refuse.
+
+- **Chosen** — A file request waits through a disconnect and is sent again from its offset when the link is back.
+  It fails after 5 minutes without an answer on a working link, and time without a link does not count.
+  A stop, a newer attempt and a runner shutdown end it at once, and none of them counts as a failed preparation.
+- **Why** — A hub deployment must not fail an attempt, however long the hub is away, and a hub that never answers must not leave a ticket hanging.
+- **Other options** — Counting the time without a link, which fails attempts during a long outage.
+
+- **Chosen** — Messages keep their order, except that a message whose files take longer than 10 seconds lets later ones pass.
+- **Why** — A stuck file must not block a text message, and a photo followed by a question about it should normally arrive in that order.
+- **Other options** — Never letting a message pass, or fetching all files outside the order, which would put every text before a photo sent just ahead of it.
+
+- **Chosen** — When a runner starts, it removes an incomplete last line from a work's event file and continues the numbering from the line before.
+  When the hub already has later numbers than the file, the runner continues after the hub's.
+- **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
+- **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.

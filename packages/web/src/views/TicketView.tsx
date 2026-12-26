@@ -62,6 +62,7 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
           <span className="work-msg-who">
             <strong>{text(`timeline.from.${item.from}`)}</strong>
             <span className="num">{clockOf(item.at)}</span>
+            {item.waiting ? <span>{text("timeline.messageWaiting")}</span> : null}
           </span>
           {item.text === "" ? null : <div className="msg-text work-msg-text"><Markdown text={item.text} preserveBreaks /></div>}
           <SentAttachments attachments={item.attachments} />

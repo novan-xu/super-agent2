@@ -11,7 +11,7 @@ export type LogItem =
       readonly output: string;
       readonly state: ToolState;
     }
-  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[] }
+  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[]; readonly waiting: boolean }
   | { readonly kind: "finished"; readonly key: string; readonly at: number; readonly pullRequest: number; readonly url: string; readonly report: GeneratedText }
   | {
       readonly kind: "delivered";
@@ -141,7 +141,12 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
         const found = items[index];
         if (found?.kind === "adoption") return replaced(items, index, { ...found, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
       }
-      return [...items, { kind: "message", key: `${attempt}:message:${event.id}`, at, from: event.from, text: event.text, attachments: event.attachments ?? [] }];
+      const key = `${attempt}:message:${event.id}`;
+      const waiting = event.waiting === true;
+      const index = findFromEnd(items, key);
+      const found = items[index];
+      if (found?.kind === "message") return replaced(items, index, { ...found, waiting });
+      return [...items, { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting }];
     }
     case "finished":
       return [...items, { kind: "finished", key: `${attempt}:end:${stored.seq}`, at, pullRequest: event.pullRequest, url: event.url, report: event.report }];
@@ -171,7 +176,17 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
 
 const endings = new Set(["finished", "delivered", "failed", "stopped", "settled"]);
 
-function fold(attempts: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+function withoutMoved(attempts: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+  const event = stored.event;
+  if (event.kind !== "message") return attempts;
+  return attempts.map((entry) => {
+    const moved = (item: LogItem) => item.kind === "message" && item.waiting && item.key === `${entry.attempt}:message:${event.id}`;
+    return entry.attempt < stored.attempt && entry.items.some(moved) ? { ...entry, items: entry.items.filter((item) => !moved(item)) } : entry;
+  });
+}
+
+function fold(known: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+  const attempts = withoutMoved(known, stored);
   const position = attempts.findIndex((entry) => entry.attempt === stored.attempt);
   const current: AttemptLog = attempts[position] ?? { attempt: stored.attempt, first: stored.at, items: [], ended: false };
   const items = foldItems(current.items, stored);
