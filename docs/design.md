@@ -428,6 +428,7 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
   A new or reopened session gets a board snapshot in its seed.
   A topic can read more of the board at any time.
 - Every topic can read another topic's recent messages or summary and search across topic history through hub tools.
+  The search scans the history on a worker thread with its own read-only connection, so the hub keeps serving other requests meanwhile.
   If the owner asks to combine work from two topics, either session can read what it needs.
 
 ### Ticket changes

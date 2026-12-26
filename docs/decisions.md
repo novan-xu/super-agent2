@@ -5932,3 +5932,18 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
+
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  A query with a quote, a backslash or a control character is stored escaped, so it skips that shortcut and is scanned in full.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  On 65 MB of synthetic history the desktop takes about 0.2 s for an absent word and 0.55 s for a query that needs the full scan, and about 0.3 to 0.6 s and 1.2 s on a single efficiency core.
+  On 216 MB the desktop takes 0.6 to 0.7 s and 1.7 s.
+  These times stay near the one-second mark that would justify an index, and the database does not grow.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
