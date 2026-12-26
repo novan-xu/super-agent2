@@ -5932,3 +5932,22 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Refusals between paired installations (#797)
+
+- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
+  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
+  Update requests are sent before all other queued messages.
+  An installation that predates refusals gets the acknowledgement alone.
+- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
+  Holding the message for an older sender would block everything behind it, including the update that would repair it.
+- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+
+## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+
+- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
+  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
+  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
+- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
+  A retry limit would turn a long outage into a refusal.
+- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.

@@ -401,7 +401,7 @@ export type FlowTriggerInfo = z.infer<typeof FlowTriggerInfo>;
 export const FlowSummary = z.object({
   id: FlowId,
   project: ProjectName.nullable(),
-  sync: z.object({ enabled: z.boolean(), peer: z.string(), lastSynced: z.number().int().nullable(), unknownProject: z.boolean() }).optional(),
+  sync: z.object({ enabled: z.boolean(), peer: z.string(), lastSynced: z.number().int().nullable(), unknownProject: z.boolean(), refusal: z.string().optional() }).optional(),
   workstream: StoredWorkstream.nullable().optional(),
   title: z.string(),
   description: z.string(),

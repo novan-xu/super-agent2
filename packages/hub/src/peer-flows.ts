@@ -1,9 +1,10 @@
+import { text } from "@super-agent2/catalog";
 import { checkFlowDefinition, type FlowPeers, largestMessageBytes } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import { holdsCredential } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
-import type { PeerPayload, PeerQueue, PeerSource } from "./peer-exchange.js";
+import type { PeerOutcome, PeerPayload, PeerQueue, PeerSource } from "./peer-exchange.js";
 
 type FlowPayload = Extract<PeerPayload, { kind: "flow-copy" | "flow-unlink" | "flow-pull" }>;
 
@@ -22,8 +23,9 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
   const live = db.prepare("SELECT s.* FROM flow_sync s JOIN flows f ON f.id = s.flow WHERE s.state = 'on' AND s.target = ? AND f.deleted = 0");
   const exists = db.prepare("SELECT deleted FROM flows WHERE id = ?");
   const setState = db.prepare("UPDATE flow_sync SET state = ?, generation = ? WHERE flow = ?");
-  const received = db.prepare("UPDATE flow_sync SET seen = ?, peer_seen = ?, applied = ?, synced_at = ? WHERE flow = ?");
-  const delivered = db.prepare("UPDATE flow_sync SET synced_at = ? WHERE flow = ? AND target = ? AND generation = ? AND state = 'on'");
+  const received = db.prepare("UPDATE flow_sync SET seen = ?, peer_seen = ?, applied = ?, synced_at = ?, refusal = CASE WHEN ? THEN NULL ELSE refusal END WHERE flow = ?");
+  const delivered = db.prepare("UPDATE flow_sync SET synced_at = ?, refusal = NULL WHERE flow = ? AND target = ? AND generation = ? AND state = 'on'");
+  const refused = db.prepare("UPDATE flow_sync SET refusal = ? WHERE flow = ? AND target = ? AND generation = ? AND state = 'on'");
   const firstUnlink = db.prepare(`INSERT INTO peer_flow_unlinks (source, flow, generation) VALUES (?, ?, ?)
     ON CONFLICT (source, flow) DO UPDATE SET generation = max(generation, excluded.generation)`);
   const withdrawn = db.prepare("SELECT 1 FROM peer_flow_unlinks WHERE source = ? AND flow = ? AND generation >= ?");
@@ -69,14 +71,17 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     queue?.enqueue({ kind: "flow-unlink", flow, generation }, String(row.target));
   };
 
-  const receive = (source: PeerSource, payload: FlowPayload): (() => void) | undefined => {
+  const receive = (source: PeerSource, payload: FlowPayload): PeerOutcome => {
     if (payload.kind === "flow-pull") {
       send(source.id);
       return;
     }
     const { flow, generation } = payload;
     const row = linkOf.get(flow);
-    if (row && (row.target !== source.id || Number(row.generation) > generation)) return;
+    if (row && (row.target !== source.id || Number(row.generation) > generation)) {
+      if (payload.kind === "flow-unlink") return;
+      return { refused: text(row.target !== source.id ? "flows.sync.refused.otherPeer" : "flows.sync.refused.restarted") };
+    }
     if (payload.kind === "flow-unlink") {
       if (!row) {
         if (!exists.get(flow)) firstUnlink.run(source.id, flow, generation);
@@ -89,13 +94,18 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     if (!row && withdrawn.get(source.id, flow, generation)) return;
     if (row?.state === "off" || (row?.state === "peer-off" && row.generation === generation)) {
       queue?.enqueue({ kind: "flow-unlink", flow, generation }, source.id);
-      return;
+      return { refused: text("flows.sync.refused.off") };
     }
     const existing = exists.get(flow);
-    if (existing && (!row || existing.deleted === 1)) return;
+    if (existing?.deleted === 1) return { refused: text("flows.sync.refused.deleted") };
+    if (existing && !row) return { refused: text("flows.sync.refused.unlinked") };
     const detail = flows.get(flow);
-    if (detail && (detail.project ?? "").toLowerCase() !== (payload.project ?? "").toLowerCase()) return;
-    if (!checkFlowDefinition(payload.definition, { runnable: true }).ok || containsCredential(payload.definition, secrets())) return;
+    if (detail && (detail.project ?? "").toLowerCase() !== (payload.project ?? "").toLowerCase()) {
+      return { refused: text("flows.sync.refused.project", { project: detail.project ?? text("flows.sync.refused.noProject") }) };
+    }
+    const checked = checkFlowDefinition(payload.definition, { runnable: true });
+    if (!checked.ok) return { refused: text("flows.sync.refused.invalid", { detail: checked.problems.map((problem) => problem.message).slice(0, 3).join("; ") }) };
+    if (containsCredential(payload.definition, secrets())) return { refused: text("flows.sync.refused.credential") };
     if (row) setState.run("on", generation, flow);
     if (row && (Number(row.seen) > payload.revision || (row.seen === payload.revision && Number(row.peer_seen) >= payload.seen))) return () => flows.announce(flow);
     const current = detail?.confirmedRevision;
@@ -105,7 +115,7 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     const applied = !conflict || revision === current ? revision : row?.applied ?? null;
     if (!row) insert.run(flow, source.id, source.name, 1, generation);
     cancel.run(source.id, `flow:${flow}`);
-    received.run(payload.revision, payload.seen, applied, clock.now(), flow);
+    received.run(payload.revision, payload.seen, applied, clock.now(), conflict ? 0 : 1, flow);
     return () => flows.announce(flow);
   };
 
@@ -123,7 +133,7 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
         if (!row) insert.run(flow, target.id, target.name, 0, 1);
         else if (row.state !== "on") {
           setState.run("on", Number(row.generation) + 1, flow);
-          db.prepare("UPDATE flow_sync SET applied = NULL WHERE flow = ?").run(flow);
+          db.prepare("UPDATE flow_sync SET applied = NULL, refusal = NULL WHERE flow = ?").run(flow);
         }
       });
       flows.announce(flow);
@@ -142,6 +152,11 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     delivered: (target: string, payload: PeerPayload) => {
       if (payload.kind !== "flow-copy") return;
       const changed = delivered.run(clock.now(), payload.flow, target, payload.generation).changes;
+      return changed ? () => flows.announce(payload.flow) : undefined;
+    },
+    refused: (target: string, payload: PeerPayload, reason: string) => {
+      if (payload.kind !== "flow-copy") return;
+      const changed = refused.run(reason, payload.flow, target, payload.generation).changes;
       return changed ? () => flows.announce(payload.flow) : undefined;
     },
   };
