@@ -158,7 +158,7 @@ export function createBatches(options: BatchOptions) {
       return !closed && latest?.state === "working" && latest.lane?.batch === batch.code && latest.work?.attempt === row.attempt;
     };
     const retry = (reason: string) => {
-      if (current() && !options.retry(id, `${reason} Resolve conflicts yourself, run the full local check again, push your lane and hand back its new HEAD. Do not open a pull request.`)) {
+      if (current() && !options.retry(id, `${reason} Resolve any conflicts yourself, run the lane check your brief describes, push your lane and hand back its new HEAD. Do not open a pull request.`)) {
         throw new Error("Cannot resume lane worker");
       }
     };

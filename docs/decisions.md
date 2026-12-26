@@ -5933,6 +5933,205 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — Refusals between paired installations (#797)
+
+- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
+  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
+  Update requests are sent before all other queued messages.
+  An installation that predates refusals gets the acknowledgement alone.
+- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
+  Holding the message for an older sender would block everything behind it, including the update that would repair it.
+- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+
+## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+
+- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
+  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
+  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
+- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
+  A retry limit would turn a long outage into a refusal.
+- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
+
+## 2026-12-25 — The seed's topic board keeps to current topics (#788)
+
+- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
+  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
+  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
+  Merging a topic that was already archived dates its archive from the merge.
+  The per-turn board changes are unfiltered.
+- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
+  A handover left an archived topic on it under the owner's whole sentence.
+  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
+- **Other options** — A count limit would drop active topics.
+  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
+  Deleting shells or adding a column for them needs a data change that a query condition avoids.
+
+## 2026-12-25 — Service requests to worker-run flows (#794)
+
+- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
+- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
+- **Other options** — Require the owner to add a port and connect it in each flow.
+
+- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
+  Changing or pausing the flow drops them, as it does for schedules.
+- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
+- **Other options** — One run per request, or a larger input that only updated runners accept.
+
+- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
+- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
+- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
+## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
+
+- **Chosen** — A dated code is a ticket reference anywhere.
+  A short code counts only after `ticket` or `工单` and only when a ticket has it.
+  A push is retried after 1, 5 and 25 seconds, and the cards already open when the hub first records notifications count as notified.
+  The stored machine chat reasons stay as the fixed English strings, and the page translates them.
+- **Why** — Codes run from `aa` upwards each day, so `AI`, `is` and `an` are real codes, and reading a bare `AI` as a ticket would send ordinary messages about AI into that ticket's topic.
+  Seeding the record avoids pushing every open card again after the upgrade.
+  Translating on the page also covers the turns already stored.
+- **Other options** — Accept a bare code without a prefix when a ticket has it, as the issue suggested, or only in capitals.
+  Push every open card once after the upgrade.
+  Store Chinese reasons in the hub, which leaves older turns in English.
+
+## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
+
+- **Chosen** — Antigravity's "empty conversation id" before any output is retried after 2, 4 and 8 seconds and then counts as an overload.
+  It was seen in production about 17 times and is in the program's own binary as "backend returned an empty conversation id".
+  Antigravity's exit text goes through the same classification as a turn's error, and a Go panic stays a failure.
+  Only a definite sign-in or refusal message counts as signed out.
+- **Why** — These are not the worker's mistakes, so they should not spend a guided round or a brain turn.
+- **Other options** — Retry in the runner for every program, or treat every unrecognised Antigravity error as unavailable.
+
+- **Chosen** — A used-up Codex quota is one reported at 100 percent, the latest of their reset times wins, and without one the provider is held for the short hold.
+  Codex's spend limits count as used-up quota, and its internal server error counts as an overload like a dropped stream.
+- **Why** — Codex does not name the quota that was reached, and returning at the other quota's reset fails again.
+- **Other options** — Take the reset of the fullest window, or read the limits again when a turn fails.
+
+- **Chosen** — The bridge to Antigravity removes every `pattern` with lookaround from tool schemas.
+- **Why** — Antigravity is a Go program, whose regular expressions have no lookaround, so this is the likely but unproven cause of the refused schemas.
+- **Other options** — Rewrite the patterns, or change them in the servers that offer the tools.
+
+- **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
+- **Why** — Probing every program that often would start many processes for no change.
+- **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
+
+- **Chosen** — On Windows a cache is busy only when its own program runs, judged by the executable name, or by the script, module or main class for node, Python, Java and other interpreters.
+  A folder also stays while a program runs from it.
+  Codex sessions are checked one file at a time by opening each old one for exclusive access, even while Codex runs.
+  Compressed sessions (`.jsonl.zst`) count as session logs on both desktop systems.
+  macOS keeps matching tool names against the whole process list.
+- **Why** — Matching words against every command line left npm, pnpm, pip, Electron, Chrome, Codex and Edge busy on every run.
+  npm, pnpm and pip mostly run inside node or Python, so executable names alone would delete a cache during an install.
+  The Codex desktop application keeps `codex.exe` running, and current Codex compresses old sessions, so a folder-wide check or the `.jsonl` suffix alone would free nothing.
+- **Other options** — Executable names alone, as the issue suggested, miss package managers that run inside interpreters.
+  Asking the Windows Restart Manager would name the process that holds a file, at the cost of native calls for every file.
+  Applying the narrower rule to macOS waits for evidence of the same problem there.
+
+## 2026-12-26 — Limits on runner preparation, and logs for what is dropped (#776)
+
+- **Chosen** — Each `git` and `gh` command of the runner has a fixed limit, and an HTTP transfer below one byte a second for 120 seconds is aborted, for the workers' own git commands too.
+  Stopping kills network commands at once and local git commands after 30 seconds.
+  A preparation stopped this way saves nothing unless the folder is already on the ticket's branch.
+- **Why** — A hung command held its ticket and every ticket of the same repository, while killing a local command at once could leave a half-written folder.
+- **Other options** — One limit for every command, limits the owner can set, or letting a stop wait for the limit.
+
+- **Chosen** — A damaged work record stays out of the runner's list of held work, so the hub still marks the attempt lost.
+  Removal deletes the ticket's folder and releases its local run lock, which the runner also keeps in `local-run.json`.
+  A worktree the ticket may have had stays, and so does a folder that holds the move log of an unfinished adoption.
+- **Why** — Without a readable record the runner cannot tell whether a worktree holds wanted work or which checkout it belongs to.
+- **Other options** — Report damaged records to the hub as held work, which needs a protocol change, or guess the worktree's path and delete it.
+
+## 2026-12-26 — Lanes run the quick check, and the batch's closing runs the full one (#808)
+
+- **Chosen** — A lane worker hands back after the quick check, and repeats only that after another lane is integrated.
+  The closing ticket keeps the full local check and the batch pull request keeps its verification.
+  This supersedes the full local check on lane heads in "Parallel lanes on a repository integration branch" (2026-12-15).
+  Every lane session gets `SUPERAGENT2_HUB_VERIFIES=1`, whether or not the repository declares a check.
+- **Why** — The owner requires that the full check run once per batch.
+  A full check of about 40 minutes per lane, repeated after every fast-forward, let a batch integrate about one lane per check and kept the machines full.
+  The closing worker runs the full check in every repository, so a lane needs no promise from the hub.
+- **Other options** — Keep the full check for lanes with conflicts, or have the hub merge clean divergences itself.
+  The first breaks the owner's rule, and the second would integrate a combination that no worker has checked.
+
+- **Chosen** — The limit is enforced in code.
+  The runner marks lane sessions with `SUPERAGENT2_BATCH_LANE=1`, and under that marker this repository's check command refuses `--full` with a non-zero status, so `pnpm verify:checkout` fails too.
+  A single step such as `pnpm test` or `pnpm layout` stays available.
+- **Why** — The owner requires that a lane cannot run the full check.
+  A refusal cannot be mistaken for a passed full check, and single steps are how a lane runs targeted checks.
+- **Other options** — Fall back to the quick mode silently, which would let a caller report a full check that never ran.
+  Block the unfiltered test run too, which needs a second guard in the test configuration.
+
+- **Chosen** — The hand-back file states `check` as `quick` or `targeted`, and a new runner takes no `fullCheck` claim.
+  The event the runner sends the hub is unchanged, so the hub accepts lanes from runners that have not updated, which still ask for `fullCheck: true`.
+  The hub's retry note asks for the check the lane's brief describes.
+- **Why** — Runners update only when idle.
+  A note asking for the quick check would contradict the brief of a runner that has not updated.
+- **Other options** — Send the check level to the hub and record it, or keep reading the earlier form on new runners.
+
+- **Chosen** — A lane's quick check compares against the integration branch, through `SUPERAGENT2_CHECK_BASE`.
+  Conflicts and changes of wide reach get whatever further targeted tests the worker judges necessary.
+- **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
+  Tests that only other lanes' changes affect are left to the closing check.
+- **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
+
+## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
+
+- **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
+  A worker message takes the send id as its message id.
+  A transfer entry stores it in `transfer_entries.send_id`.
+  The hub answers a known id with the same content with the first result and refuses it with different content, before it checks whether the ticket still has a worker or the files are still free.
+  The content of a worker message is its ticket, sender, text and files, and that of a transfer entry is its text and files.
+  Both requests wait at most 20 seconds for an answer.
+- **Why** — A retry after a lost reply must not instruct a worker twice or make a second entry, and it must succeed even if the ticket or the files have moved on since the first send.
+- **Other options** — A separate table of send ids would outlive a deleted transfer entry, but would then answer a later send with an entry the owner can no longer see.
+  Keeping attachments across a reload would let a send with files be retried after one, and belongs to the composer's draft handling.
+
+## 2026-12-26 — Rolling back a failed program update, and retrying a failed runner update (#784)
+
+- **Chosen** — Before an npm update the runner renames the installed package aside, and npm installs into the empty place.
+  A failure renames it back.
+  When Windows refuses the rename, the package is left as it is and that pass reports a failure.
+- **Why** — A rename either moves the whole folder or nothing, and it works while an executable inside is running.
+  Deleting and copying back removed part of the package and then failed.
+- **Other options** — Copy a backup and repair the package file by file, or kill the processes that hold it, which could end the owner's own sessions.
+
+- **Chosen** — A newly installed npm package must answer `--version`, or the previous one is restored.
+  Vendor launchers were already checked this way.
+- **Why** — An npm run can succeed and leave a program that does not start, for instance when its platform package is missing.
+- **Other options** — Trust npm's exit code, as before.
+
+- **Chosen** — The runner waits up to 30 seconds for its own probes and allowance readings of a program to exit, and skips that update when one is still running.
+  Worker and brain sessions are not tracked.
+- **Why** — Updates already start only while no worker runs, and the rename tolerates a running executable.
+- **Other options** — Track every process the adapters start.
+
+- **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
+- **Why** — An hour is the interval the updater already used to accept another attempt.
+- **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
+
+## 2026-12-26 — Brain program updates run beside turns (#790)
+
+- **Chosen** — The version check and the install run in the background, and renaming a link activates each install without any pause in scheduling.
+  This replaces the queueing of new turns in the 2026-11-18 entry on brain program updates.
+  Running programs keep their install folder.
+  The brain removes folders that no link uses only when it starts, and applies the image version floor then, before it starts any program.
+- **Why** — The owner requires that checking and downloading never stop topics from starting turns, and the pause also delayed restart continuations after each deployment.
+  Every turn opens its own program process and an install never changes another install's files, so the switch needs no quiet moment.
+  A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
+- **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
+  Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
+
 ## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
 
 - **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.

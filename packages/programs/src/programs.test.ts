@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { systemProber } from "./discovery.js";
 import type { OpenOptions, ProgramHandle } from "./program.js";
 import { EventLog, fakeClaudeSource, fakeCodexSource, fakeDshSource, readLog, writeFake } from "./testing/programs.js";
 import { claudeAdapter, claudeEnvironment } from "./claude.js";
-import { classifyCodexError, codexAdapter } from "./codex.js";
+import { classifyCodexError, codexAdapter, codexResetTime } from "./codex.js";
 import { dshAdapter, dshControlPath, dshControlPlugin, dshPatch, dshTurnEnd } from "./dsh.js";
 import type { ProgramSettings } from "./settings.js";
 
@@ -266,12 +267,39 @@ describe("Codex through its app server", () => {
     expect(log.events.at(-1)).toEqual({ type: "unavailable", reason: "You've hit your usage limit.", until: 1_800_000_000_000, category: "limit" });
   });
 
+  it("waits for the used-up quota to reset, however later updates leave it out", async () => {
+    const adapter = codexAdapter(settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-astra", "high"));
+    const log = new EventLog();
+    track(adapter.open(options(null), log.listener)).start("weekly limit");
+    await log.ended();
+    expect(log.events.at(-1)).toMatchObject({ type: "unavailable", until: 1_800_500_000_000, category: "limit" });
+  });
+
+  it("takes the later reset when both quotas are used up, and none it cannot know", () => {
+    expect(codexResetTime([{ usedPercent: 100, resetsAt: 20 }, { usedPercent: 101, resetsAt: 10 }])).toBe(20_000);
+    expect(codexResetTime([{ usedPercent: 100, resetsAt: 20 }, { usedPercent: 100 }])).toBeNull();
+    expect(codexResetTime([{ usedPercent: 99, resetsAt: 20 }])).toBeNull();
+  });
+
+  it("reports a dropped stream as an overload", async () => {
+    const adapter = codexAdapter(settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-astra", "high"));
+    const log = new EventLog();
+    track(adapter.open(options(null), log.listener)).start("drop");
+    await log.ended();
+    expect(log.events.at(-1)).toEqual({ type: "unavailable", reason: "stream disconnected before completion", until: null, category: "overload" });
+  });
+
   it("tells allowance and outages from other failures by what Codex reports", () => {
+    expect(classifyCodexError({ message: "m", codexErrorInfo: "projectSpendLimitExceeded" }).kind).toBe("limit");
+    expect(classifyCodexError({ message: "m", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: null } } }).kind).toBe("overload");
+    expect(classifyCodexError({ message: "m", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 502 } } }).kind).toBe("overload");
+    expect(classifyCodexError({ message: "stream disconnected before completion", codexErrorInfo: "other" }).kind).toBe("overload");
+    expect(classifyCodexError({ message: "m", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 400 } } }).kind).toBe("failed");
     expect(classifyCodexError({ message: "m", codexErrorInfo: "usageLimitExceeded" }).kind).toBe("limit");
     expect(classifyCodexError({ message: "m", codexErrorInfo: "rateLimitExceeded" }).kind).toBe("limit");
     expect(classifyCodexError({ message: "m", codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } } }).kind).toBe("limit");
     expect(classifyCodexError({ message: "m", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } }).kind).toBe("unavailable");
-    expect(classifyCodexError({ message: "m", codexErrorInfo: "serverOverloaded" }).kind).toBe("unavailable");
+    expect(classifyCodexError({ message: "m", codexErrorInfo: "serverOverloaded" }).kind).toBe("overload");
     expect(classifyCodexError({ message: "m", codexErrorInfo: "contextWindowExceeded" }).kind).toBe("failed");
     expect(classifyCodexError(null)).toEqual({ kind: "failed", reason: "Codex reported a failed turn" });
   });
@@ -543,4 +571,16 @@ describe("Claude Code through stream-json", () => {
     expect(Object.keys(environment)).not.toContain("ANTHROPIC_BASE_URL");
     expect(Object.keys(environment)).not.toContain("MCP_TIMEOUT");
   });
+});
+
+it("waits until the processes it started have exited", async () => {
+  const prober = systemProber({ cwd: directory, environment: process.env });
+  const output = await prober.capture(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},1000)"], { until: () => true });
+  await prober.settled?.(process.execPath);
+  expect(() => process.kill(Number(output.trim()), 0)).toThrow();
+  let finished = false;
+  const slow = prober.capture(process.execPath, ["-e", "process.stdin.resume();process.stdin.on('end',()=>console.log('done'))"]).then(() => { finished = true; });
+  await prober.settled?.(process.execPath);
+  await slow;
+  expect(finished).toBe(true);
 });

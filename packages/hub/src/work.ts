@@ -200,7 +200,7 @@ export interface WorkService extends TicketWork {
   reassign(ticket: Ticket): void;
   again(ticket: number, note: string, reason?: GeneratedText, round?: GuidedRound, turn?: TicketTurn): WorkOutcome;
   onward(ticket: number, merged: MergedPiece): WorkOutcome;
-  message(ticket: number, text: string, from: WorkSender, attachments?: readonly Attachment[], turn?: TicketTurn): MessageOutcome;
+  message(ticket: number, text: string, from: WorkSender, attachments?: readonly Attachment[], turn?: TicketTurn, sendId?: string): MessageOutcome;
   queueWorkerAnswer(ticket: number, text: string): (() => void) | undefined;
   answerWorkerQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
   events(ticket: number, after?: number, limit?: number): StoredWorkEvent[];
@@ -2208,7 +2208,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     },
   });
 
-  const message = (id: number, body: string, from: WorkSender, attachments: readonly Attachment[] = [], turn?: TicketTurn, record?: () => void): MessageOutcome => {
+  const message = (id: number, body: string, from: WorkSender, attachments: readonly Attachment[] = [], turn?: TicketTurn, sendId?: string, record?: () => void): MessageOutcome => {
+    const sent = sendId === undefined ? undefined : messages.find(sendId);
+    if (sent !== undefined) {
+      const stored = sent.message.attachments ?? [];
+      const same = sent.message.ticket === id && sent.message.from === from && sent.message.text === body
+        && stored.length === attachments.length && stored.every((attachment, index) => attachment.id === attachments[index]?.id);
+      return same ? { ok: true, id: sent.message.id, delivered: sent.delivered } : { ok: false, reason: "This send id already belongs to a different message" };
+    }
     const latest = latestOf(id);
     const state = tickets.get(id)?.state;
     const active = latest !== undefined && isActive(latest.state);
@@ -2216,7 +2223,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (latest === undefined || (!active && !between)) {
       return { ok: false, reason: `Ticket ${tickets.reference(id) ?? "(unavailable)"} has no running worker` };
     }
-    const message: WorkMessageToRunner = { type: "work.message", ticket: id, attempt: latest.attempt, id: randomUUID(), from, text: body, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }) };
+    const message: WorkMessageToRunner = { type: "work.message", ticket: id, attempt: latest.attempt, id: sendId ?? randomUUID(), from, text: body, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }) };
     tickets.change(() => {
       options.attachments?.grant(id, attachments);
       messages.add(message);
@@ -2333,7 +2340,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       const answer = options.workerQuestions?.answer(id, turn);
       if (answer === undefined) return { ok: false, reason: "There is no unanswered question for this ticket with a newer owner answer in this topic turn." };
       tickets.versions.seen(turn, id);
-      const result = message(id, answer.text, "owner", answer.attachments, turn, answer.record);
+      const result = message(id, answer.text, "owner", answer.attachments, turn, undefined, answer.record);
       if (result.ok) options.announceQuestion?.(answer.entry);
       return result;
     },

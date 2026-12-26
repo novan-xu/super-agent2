@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
+import { endProcess, limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import {
   expandPatterns,
   type LocalCheckFile as LocalCheckFileType,
@@ -46,19 +46,24 @@ export interface CommandOutcome {
   readonly output: string;
 }
 
-export type CommandRunner = (command: string, cwd: string, env: Readonly<Record<string, string>>) => Promise<CommandOutcome>;
+export type CommandRunner = (command: string, cwd: string, env: Readonly<Record<string, string>>, signal?: AbortSignal) => Promise<CommandOutcome>;
 
 export interface CheckOptions {
   readonly environment: Environment;
   readonly platform: NodeJS.Platform;
   readonly runCommand?: CommandRunner;
+  readonly signal?: AbortSignal;
 }
 
 const outputLimit = 12_000;
 const outputLines = 40;
 
-export const defaultCommandRunner: CommandRunner = (command, cwd, env) =>
+export const defaultCommandRunner: CommandRunner = (command, cwd, env, signal) =>
   new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ code: null, output: "The command was stopped before it started" });
+      return;
+    }
     const { file, args, shell } = shellInvocation(command, process.platform === "win32" ? windowsPowerShell(env) : undefined);
     let output = "";
     const keep = (chunk: Buffer) => {
@@ -74,8 +79,24 @@ export const defaultCommandRunner: CommandRunner = (command, cwd, env) =>
     lowerPriority(child.pid);
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    child.once("error", (error) => resolve({ code: null, output: `${output}${error.message}` }));
-    child.once("close", (code) => resolve({ code, output }));
+    let ended: () => void = () => undefined;
+    const gone = new Promise<void>((done) => {
+      ended = done;
+    });
+    const finish = (code: number | null, extra = "") => {
+      ended();
+      signal?.removeEventListener("abort", abort);
+      resolve({ code, output: `${output}${extra}` });
+    };
+    const abort = () => {
+      if (child.pid === undefined) return;
+      void endProcess(child.pid, gone).then((killed) => {
+        finish(null, killed ? "\nThe command was stopped" : `\nThe command was stopped, and process ${child.pid} survived`);
+      });
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    child.once("error", (error) => finish(null, error.message));
+    child.once("close", (code) => finish(signal?.aborted ? null : code, signal?.aborted ? "\nThe command was stopped" : ""));
   });
 
 
@@ -310,7 +331,7 @@ function commandEnvironment(options: CheckOptions, extra: Readonly<Record<string
 async function commandResult(name: string, command: string, platform: string | undefined, root: string, options: CheckOptions, extra: Readonly<Record<string, string>>): Promise<LocalCheckResult> {
   const wanted = platform === undefined || platform === "any" ? undefined : platformNames[platform];
   if (wanted !== undefined && wanted !== options.platform) return result(name, [], `Skipped: it runs on ${platform} only.`);
-  const outcome = await (options.runCommand ?? defaultCommandRunner)(command, root, commandEnvironment(options, { SUPERAGENT2_PROJECT_ROOT: root, ...extra }));
+  const outcome = await (options.runCommand ?? defaultCommandRunner)(command, root, commandEnvironment(options, { SUPERAGENT2_PROJECT_ROOT: root, ...extra }), options.signal);
   if (outcome.code === 0) return result(name, []);
   const tail = outcome.output.trimEnd().split(/\r?\n/).slice(-outputLines).filter((line) => line.trim() !== "");
   return result(name, [`${command} exited with ${outcome.code ?? "no exit code"}`, ...tail]);

@@ -1,15 +1,17 @@
-import { cp, lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { selfUpdateFor } from "./program-update-self.js";
+import { repairExecutable, selfUpdateFolders, selfUpdateFor, selfUpdateLeftovers } from "./program-update-self.js";
+import { repairPackage, replacePackage, sweepLeftovers } from "./program-update-npm.js";
+import { failureReason, RestoreFailed, shortError } from "./program-restore.js";
 import { gt, valid } from "semver";
 import { defaultProgramAutoUpdate, type ProgramAutoUpdate, programCheckHours, type ProgramId, type ProgramReport, type ProgramUpdateChange, type ProgramUpdated, type ProgramUpdateEntry, type ProgramUpdates } from "@super-agent2/protocol";
 import { type Attendance, unknownAttendance } from "./attendance.js";
 import { AppReopened, type DesktopApp, type DesktopApps, newerVersion, unnamedRelease } from "./desktop-apps.js";
 import type { ProgramHistoryStore } from "./program-history.js";
-import type { Prober } from "./programs.js";
+import { CaptureError, type Prober } from "./programs.js";
 
-export { newerVersion };
+export { newerVersion, shortError };
 
 const packages: Partial<Record<ProgramId, string>> = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", dsh: "@deepseek-ai/dsh" };
 
@@ -38,17 +40,24 @@ export async function npmPackageFor(path: string, root: string, name: string): P
 
 export interface ProgramUpdateSteps {
   check(program: ProgramReport): Promise<{ latest: string | null; channel?: string; install(): Promise<void> } | undefined>;
+  repair?(programs: readonly ProgramReport[]): Promise<{ lines: readonly string[]; changed: boolean }>;
 }
 
-export function systemProgramUpdateSteps(prober: Prober): ProgramUpdateSteps {
+export function systemProgramUpdateSteps(prober: Prober, home = homedir()): ProgramUpdateSteps {
+  const verify = async (executable: string) => {
+    const output = await prober.capture(executable, ["--version"]);
+    if (!/\b\d+\.\d+\.\d+\b/.test(output)) throw new Error("The updated program did not report a version");
+  };
+  const runs = (executable: string) => verify(executable).then(() => true, () => false);
   return {
     check: async (program) => {
       const name = packages[program.id];
       const npm = prober.find("npm");
       if (program.path === null) return undefined;
-      if (name === undefined || npm === undefined) return selfUpdateFor(program, prober);
+      if (name === undefined || npm === undefined) return selfUpdateFor(program, prober, home);
       const defaultRoot = (await prober.capture(npm, ["root", "--global"]).catch(() => "")).trim();
       let root = defaultRoot;
+      if (root !== "") await repairPackage(resolve(root, name), runs);
       let folder = await npmPackageFor(program.path, root, name);
       if (folder === undefined) {
         const target = await realpath(program.path).catch(() => "");
@@ -59,51 +68,74 @@ export function systemProgramUpdateSteps(prober: Prober): ProgramUpdateSteps {
           folder = await npmPackageFor(program.path, root, name);
         }
       }
-      if (folder === undefined) return selfUpdateFor(program, prober);
+      if (folder === undefined) return selfUpdateFor(program, prober, home);
+      await repairPackage(folder, runs);
       const latest = (await prober.capture(npm, ["view", `${name}@latest`, "version"])).trim();
       const packageFolder = folder;
       const prefix = process.platform === "win32" ? dirname(root) : dirname(dirname(root));
       return {
         latest,
         install: async () => {
-          const backup = await mkdtemp(join(tmpdir(), "sa2-program-"));
-          try {
-            await cp(packageFolder, join(backup, "package"), { recursive: true, dereference: false });
-            const executable = program.path;
-            if (executable === null) throw new Error("program path is missing");
-            const shims = /\.cmd$/i.test(executable)
-              ? [executable, executable.slice(0, -4), `${executable.slice(0, -4)}.ps1`]
-              : [executable];
-            const present: boolean[] = [];
-            for (const [index, shim] of shims.entries()) {
-              let exists = true;
+          const executable = program.path;
+          if (executable === null) throw new Error("program path is missing");
+          await prober.settled?.(executable);
+          await replacePackage({
+            folder: packageFolder, executable, runs,
+            install: async () => {
               try {
-                await lstat(shim);
+                await prober.capture(npm, ["install", "--global", "--prefix", prefix, `${name}@${latest}`], { stderr: true });
+                await verify(executable);
               } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-                exists = false;
+                await Promise.allSettled([prober.settled?.(npm), prober.settled?.(executable)]);
+                throw installFailure(error);
               }
-              present.push(exists);
-              if (exists) await cp(shim, join(backup, `executable-${index}`), { dereference: false, verbatimSymlinks: true });
-            }
-            try {
-              await prober.capture(npm, ["install", "--global", "--prefix", prefix, `${name}@${latest}`]);
-            } catch (error) {
-              await rm(packageFolder, { recursive: true, force: true });
-              await cp(join(backup, "package"), packageFolder, { recursive: true, dereference: false });
-              for (const [index, shim] of shims.entries()) {
-                await rm(shim, { force: true });
-                if (present[index]) await cp(join(backup, `executable-${index}`), shim, { dereference: false, verbatimSymlinks: true });
-              }
-              throw error;
-            }
-          } finally {
-            await rm(backup, { recursive: true, force: true });
-          }
+            },
+          });
         },
       };
     },
+    repair: async (programs) => {
+      const lines: string[] = [];
+      let changed = false;
+      const attempt = async (what: string, repair: () => Promise<"restored" | "discarded" | undefined>) => {
+        try {
+          if (await repair() !== "restored") return;
+          changed = true;
+          lines.push(`Restored the previous version of ${what} after an update that did not finish`);
+        } catch (error) {
+          lines.push(`Could not restore ${what}: ${String(error)}`);
+        }
+      };
+      const npm = prober.find("npm");
+      const roots = new Set(programs.flatMap((program) => program.path === null ? [] : [
+        resolve(dirname(program.path), "node_modules"),
+        resolve(dirname(program.path), "..", "lib", "node_modules"),
+      ]));
+      const root = npm === undefined ? "" : (await prober.capture(npm, ["root", "--global"]).catch(() => "")).trim();
+      if (root !== "") roots.add(resolve(root));
+      for (const folder of roots) {
+        for (const name of Object.values(packages)) {
+          const installed = resolve(folder, name);
+          await attempt(name, () => repairPackage(installed, runs));
+          for (const removed of await sweepLeftovers(installed).catch(() => [])) lines.push(`Removed the leftover folder ${removed}`);
+        }
+      }
+      for (const folder of selfUpdateFolders(programs, home)) {
+        for (const executable of await selfUpdateLeftovers(folder)) await attempt(executable, () => repairExecutable(executable, runs));
+      }
+      return { lines, changed };
+    },
   };
+}
+
+function installFailure(error: unknown): unknown {
+  if (!(error instanceof CaptureError)) return error;
+  const output = error.output
+    .replaceAll(/(:\/\/)[^\s/@]+@/g, "$1***@")
+    .replaceAll(/(_authToken|_auth|_password)=\S+/g, "$1=***")
+    .trim().slice(-6_000);
+  const code = /^npm (?:error|ERR!) code (\S+)/m.exec(output)?.[1];
+  return new Error(`${code === undefined ? "" : `npm failed with ${code}: `}${error.message}${output === "" ? "" : `\n${output}`}`);
 }
 
 const engineNames: Record<ProgramId, string> = { codex: "Codex", claude: "Claude Code", dsh: "dsh", antigravity: "Antigravity CLI" };
@@ -116,12 +148,6 @@ async function bundledHarnessPath(apps: readonly DesktopApp[], programs: readonl
   const target = await realpath(path).catch(() => undefined);
   const bundle = await realpath(harness.location).catch(() => undefined);
   return bundle && target === join(bundle, "Contents", "Resources", "runtime", "cli", "bin", "dsh") ? path : undefined;
-}
-
-export function shortError(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  const line = text.split(/\r?\n/).map((part) => part.trim()).find((part) => part !== "") ?? "unknown error";
-  return line.length > 300 ? `${line.slice(0, 299)}…` : line;
 }
 
 export function unrecognisedNote(program: ProgramReport): string {
@@ -170,6 +196,7 @@ export function createProgramUpdater(options: {
   let settings: ProgramAutoUpdate | null = options.settings === undefined ? defaultProgramAutoUpdate : options.settings;
   let checkWhenConfigured = false;
   let held = false;
+  const pendingRecovery = new Set<ProgramId>();
   const askedToWait = new Set<ProgramId>();
   const refusedAt = new Map<ProgramId, number>();
   const past = options.history?.read();
@@ -209,8 +236,8 @@ export function createProgramUpdater(options: {
   const sync = () => {
     const seen = new Set<string>();
     for (const program of options.report()) {
-      if (!program.installed) continue;
       const key = keyOf("cli", program.id);
+      if (!program.installed && !pendingRecovery.has(program.id) && entries.get(key)?.state !== "updating") continue;
       seen.add(key);
       const existing = entries.get(key);
       const previous = existing?.route === harnessChannel && !bundled(program) ? undefined : existing;
@@ -294,6 +321,7 @@ export function createProgramUpdater(options: {
     settle("cli", program.id, { state: "updating", at: null });
     try {
       const update = await options.steps.check(program);
+      pendingRecovery.delete(program.id);
       if (update === undefined) {
         settle("cli", program.id, { state: "unsupported", reason: unrecognisedNote(program), route: null });
         return;
@@ -311,19 +339,21 @@ export function createProgramUpdater(options: {
       options.log(`Updating ${program.id} from ${program.version} to ${update.latest ?? "vendor stable"}`);
       try {
         await update.install();
-        await options.reprobe();
+        await options.reprobe().catch((error: unknown) => options.log(`Could not recheck ${program.id} after its update: ${shortError(error)}`));
         const version = options.report().find((entry) => entry.id === program.id)?.version ?? null;
         options.log(`Updated ${program.id} from ${program.version} to ${version ?? "unknown"}`);
         recordUpdate("cli", program.id, engineNames[program.id], program.version, version, automatic);
         settle("cli", program.id, { state: version === program.version ? "current" : "updated", version, route, available: update.latest ?? version });
       } catch (error) {
         options.log(`Updating ${program.id} from ${program.version} to ${update.latest ?? "vendor stable"} failed: ${String(error)}`);
+        if (error instanceof RestoreFailed) pendingRecovery.add(program.id);
         await options.reprobe().catch(() => undefined);
-        settle("cli", program.id, { state: "failed", reason: `${shortError(error)}; the previous version was kept`, route, available: update.latest });
+        settle("cli", program.id, { state: "failed", reason: failureReason(error), route, available: update.latest });
       }
     } catch (error) {
+      if (error instanceof RestoreFailed) pendingRecovery.add(program.id);
       options.log(`Checking ${program.id} for updates failed: ${String(error)}`);
-      settle("cli", program.id, { state: "failed", reason: `Could not check for an update: ${shortError(error)}` });
+      settle("cli", program.id, { state: "failed", reason: error instanceof RestoreFailed ? failureReason(error) : `Could not check for an update: ${shortError(error)}` });
     }
   };
   const refusal = (app: DesktopApp) => `${app.name} did not quit and was left running`;
@@ -390,7 +420,7 @@ export function createProgramUpdater(options: {
         return false;
       }
       options.log(`Updating ${app.name} failed: ${String(error)}`);
-      settle("app", app.program, { state: "failed", available: latest, reason: `${shortError(error)}; the previous version was kept` });
+      settle("app", app.program, { state: "failed", available: latest, reason: failureReason(error) });
       return false;
     } finally {
       if (reopen) await apps.start(app).catch((error: unknown) => options.log(`Could not reopen ${app.name}: ${shortError(error)}`));
@@ -451,6 +481,14 @@ export function createProgramUpdater(options: {
       const { cli, apps } = combined(active);
       if (options.apps !== undefined && (apps === "all" || apps.length > 0 || options.report().some((entry) => entry.id === "dsh" && entry.installed))) await refreshApps();
       else sync();
+      if (cli === "installed" && options.steps.repair !== undefined) {
+        const repaired = await options.steps.repair(options.report()).catch((error: unknown) => ({ lines: [`Could not repair an earlier program update: ${shortError(error)}`], changed: false }));
+        for (const line of repaired.lines) options.log(line);
+        if (repaired.changed) {
+          await options.reprobe().catch((error: unknown) => options.log(`Could not recheck the programs after the repair: ${shortError(error)}`));
+          sync();
+        }
+      }
       if (!held && taken.some((job) => job.scheduled)) changes = [];
       for (const job of requested) markQueued(job);
       const chosen = targets({ cli, apps });
