@@ -5,7 +5,7 @@ import {
   ModuleLibraryChange, ModulePromote, programAutoUpdatePath, ProgramAutoUpdateChange, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
-  TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
+  TodoListEdit, TodoReminderChange, TodoReorder, RetryWaiting, TopicMerge, TopicMove, TopicRename, TopicScope,
   WorkerMessage, hiddenLevelsPath, HiddenLevelsChange, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
@@ -595,6 +595,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
       return explained(409, `The machine ${chat.name} does not offer ${engine} now. It offers: ${chat.engines.join(", ") || "no program"}.`);
     }
     return explained(409, "A reply is running in this machine chat; change the program after it ends.");
+  }, topicAccess);
+  add("topic_action", "retry_waiting", "POST", "/api/conversations/:topic/retry", RetryWaiting, ({ topic }, input) => {
+    if (conversations?.get(topic) === undefined) return unknownTopic();
+    const conversation = conversations.retryWaiting(topic, input.brainChoice);
+    return conversation ? ok({ conversation }, 202) : conflict();
   }, topicAccess);
   add("topic_action", "interrupt", "POST", "/api/conversations/:topic/interrupt", empty, ({ topic }) => {
     const conversation = conversations?.interrupt(topic);

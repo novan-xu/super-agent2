@@ -2168,6 +2168,7 @@ export const migrations: readonly Migration[] = [
       DROP TABLE schedule_proposals;
     `,
   },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
