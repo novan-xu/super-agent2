@@ -2145,6 +2145,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 124,
     sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 125,
+    sql: `
       ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
       ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
       ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;

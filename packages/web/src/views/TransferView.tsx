@@ -9,6 +9,8 @@ import { Spinner } from "../ui/Button.js";
 import { useComposerRows } from "./composer-rows.js";
 import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
+import { defaultSendLimit } from "../hub/controller.js";
+import { loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
 import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
@@ -64,6 +66,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
   const [draft, setDraft] = useState(() => { try { return remoteName() === undefined ? localStorage.getItem("transfer.draft") ?? "" : ""; } catch { return ""; } });
+  const [attempt, setAttempt] = useState(() => loadComposerDraft("transfer").attempt);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const rows = useComposerRows("transfer");
@@ -98,14 +101,22 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     } catch { setError(t("transfer.loadFailed")); }
   }, []);
   useEffect(() => { void load(); const refresh = () => { void load(); }; window.addEventListener("transfer.changed", refresh); return () => window.removeEventListener("transfer.changed", refresh); }, [load]);
+  const keepAttempt = (next: typeof attempt) => { setAttempt(next); saveComposerDraft("transfer", { text: "", attempt: next }); };
   const send = async (event: FormEvent) => {
     event.preventDefault(); if (sending || (draft.length === 0 && attaching.items.length === 0)) return;
     setSending(true);
     try {
       const files = await attaching.settle();
       if (files === undefined) throw new Error();
-      const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }) });
-      if (!response.ok) throw new Error();
+      const current = sendAttempt(attempt, JSON.stringify([draft, files]));
+      keepAttempt(current);
+      const abort = new AbortController();
+      const limit = window.setTimeout(() => abort.abort(), defaultSendLimit);
+      try {
+        const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: current.id, text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }), signal: abort.signal });
+        if (!response.ok) throw new Error();
+      } finally { window.clearTimeout(limit); }
+      keepAttempt(undefined);
       setDraft(""); try { if (remoteName() === undefined) localStorage.removeItem("transfer.draft"); } catch {}
       attaching.clear(); following.current = true; await load();
     } catch { setError(t("transfer.sendFailed")); }

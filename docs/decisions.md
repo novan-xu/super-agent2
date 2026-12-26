@@ -6093,3 +6093,15 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Treating blocked and declined pipelines as failures could stop a ticket at the round cap.
   Restarting the clock on each error change could hide alternating outages indefinitely.
   Requiring identical messages could hide repeated returns as commit hashes or missing screenshots change.
+
+## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
+
+- **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
+  A worker message takes the send id as its message id.
+  A transfer entry stores it in `transfer_entries.send_id`.
+  The hub answers a known id with the same content with the first result and refuses it with different content, before it checks whether the ticket still has a worker or the files are still free.
+  The content of a worker message is its ticket, sender, text and files, and that of a transfer entry is its text and files.
+  Both requests wait at most 20 seconds for an answer.
+- **Why** — A retry after a lost reply must not instruct a worker twice or make a second entry, and it must succeed even if the ticket or the files have moved on since the first send.
+- **Other options** — A separate table of send ids would outlive a deleted transfer entry, but would then answer a later send with an entry the owner can no longer see.
+  Keeping attachments across a reload would let a send with files be retried after one, and belongs to the composer's draft handling.
