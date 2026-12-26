@@ -3,9 +3,6 @@
 .desktop-outside { display: grid; min-width: 0; min-height: 0; padding: 0 var(--space-1) var(--space-1) 0; }
 .desktop-outside > .body, .workspace-pane > .workspace-content { position: relative; isolation: isolate; overflow: hidden; border-end-start-radius: var(--radius-card); border-end-end-radius: var(--radius-card); }
 .desktop-outside > .body > .top { min-height: var(--shell-header); padding-block: 0; border-bottom: 0; }
-.desktop-outside .settings-page { grid-template-rows: var(--shell-header) minmax(0, 1fr); }
-.desktop-outside .settings-page > .settings-page-nav { grid-row: 2; }
-.desktop-outside .settings-page > .settings-page-path-row { padding-block: 0; }
 .desktop-outside > .body::before, .workspace-pane > .workspace-content::before {
   content: "";
   position: absolute;
@@ -36,28 +33,19 @@
 .workspace-divider--columns:is(:hover, :active, :focus-visible)::after { inset-inline: calc(50% - 1px); }
 .workspace-divider:is(:hover, :active, :focus-visible)::after { background: var(--accent); }
 @container workspace-pane (max-width: 900px) {
-  .workspace-content .conv--transfer { grid-template-columns: minmax(0, 1fr); }
-  .workspace-content .transfer-files-button { display: inline-flex; }
   .workspace-content .rail { display: none; }
   .workspace-content .detail, .workspace-content .plan-grid { grid-template-columns: minmax(0, 1fr); }
-  .workspace-content .detail-side, .workspace-content .plan-side { position: static; order: -1; }
   .workspace-content .ticket-jump { display: none; }
-  .workspace-content .panel-toggle { display: flex; }
-  .workspace-content .panel.is-collapsed .panel-sec:not(.panel-sec--summary) { display: none; }
 }
 @container workspace-pane (max-width: 570px) {
   .workspace-content :is(.top, .page, .conv-bar, .stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
   .workspace-content .top-title h1, .workspace-content .top-sub { font-size: var(--text-md); }
 }
 .workspace-content .body > .main { grid-row: 2; min-width: 0; overflow-x: hidden; }
-@container workspace-pane (max-width: 580px) {
-  .workspace-content .todo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-}
 @container workspace-pane (max-height: 240px) {
   .workspace-content .main.is-fill { overflow-y: auto; }
   .workspace-content .main.is-fill > :is(.conv, .flows, .todos-page) { min-height: 210px; }
 }
-
 
 .ticket-popup { position: fixed; inset: 0; width: min(1120px, calc(100vw - 48px)); height: calc(100dvh - 72px); max-width: none; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: var(--openbot-radius-xl); background: var(--panel); color: var(--openbot-text-primary); box-shadow: 0 0 0 1px var(--openbot-dialog-ring); }
 .ticket-popup[open] { animation: ui-confirm-dialog-in var(--openbot-duration-slow) var(--openbot-ease-out); }
@@ -73,7 +61,6 @@
 .ticket-popup-content .page { padding-block-start: var(--space-2); }
 .media-popup .ticket-popup-content { grid-template-rows: minmax(0, 1fr); }
 @media (max-width: 767px) { .ticket-popup.media-popup { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; } }
-
 
 .preset-page { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
 .preset-header { grid-area: 1 / 1; }

@@ -83,6 +83,31 @@ describe("health", () => {
   });
 });
 
+describe("the page's connection", () => {
+  const link = async (heartbeatMilliseconds: number, autoPong: boolean) => {
+    hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, heartbeatMilliseconds });
+    return new WebSocket(`ws://127.0.0.1:${hub.address.port}/ws`, { headers: assertionHeaders(await owner()), autoPong });
+  };
+
+  it("announces that it answers a ping, and answers it", async () => {
+    const socket = await link(60_000, true);
+    const heard: string[] = [];
+    await new Promise<void>((resolve) => socket.on("message", (data) => {
+      const message = JSON.parse(String(data)) as { type: string; answersPing?: boolean };
+      heard.push(message.type);
+      if (message.type === "hello" && message.answersPing === true) socket.send(JSON.stringify({ type: "ping" }));
+      if (message.type === "pong") resolve();
+    }));
+    expect(heard[0]).toBe("hello");
+    socket.terminate();
+  });
+
+  it("is dropped when the page no longer answers", async () => {
+    const socket = await link(20, false);
+    expect(await new Promise((resolve) => socket.on("close", resolve))).toBe(1006);
+  });
+});
+
 describe("the front door", () => {
   it("serves the owner", async () => {
     const running = await start();
