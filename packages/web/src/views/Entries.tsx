@@ -197,7 +197,7 @@ function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonl
     <div className={`sysline sysline--note${entry.ticket !== undefined && entry.start !== true ? " sysline--progress" : ""}`}>
       <Icon name="swap" />
       {entry.merged !== undefined ? <span>
-        {text("notice.topicsMergedLead")}{mergedLink(entry.merged.source)}{text("notice.topicsMergedInto")}{mergedLink(entry.merged.destination)}{text("notice.topicsMergedEnd")}
+        {text("notice.topicsMergedLead")}{" "}{mergedLink(entry.merged.source)}{" "}{text("notice.topicsMergedInto")}{" "}{mergedLink(entry.merged.destination)}
       </span> : entry.destination === undefined ? <span>{entry.text}</span> : <a href={topicHref(entry.destination, entry.destinationRepository)}>{entry.text}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={ticketAddress(entry.ticket)}>{text("notice.taskOpen")}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={cardAddress(`start:${entry.ticket}`)}>{text("notice.taskStart")}</a>}

@@ -1065,9 +1065,8 @@ export const messages = {
   "notice.waitingForProvider": "工单 {ticket} 在等可用的供应商，到时会自己再试",
   "notice.ticketBeforeStopped": "工单 {before} 停止了，排在它后面的工单 {ticket} 由大脑决定是否继续",
   "notice.topicsMerged": "话题「{source}」已合并到「{destination}」",
-  "notice.topicsMergedLead": "话题「",
-  "notice.topicsMergedInto": "」已合并到「",
-  "notice.topicsMergedEnd": "」",
+  "notice.topicsMergedLead": "话题",
+  "notice.topicsMergedInto": "已合并到",
   "notice.chainClosed": "工单 {ticket} 的问题已全部在 GitHub 关闭，工单已停止",
   "notice.chainClosedReason": "所有问题均已在 GitHub 关闭，本工单没有合并拉取请求",
 

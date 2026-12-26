@@ -39,6 +39,7 @@ import { type ConfirmationLock, createConfirmationLock } from "./lock.js";
 import { localOwnerEmail, loopbackHost, verifyLoopbackOwner } from "./loopback.js";
 import { pageFiles } from "./page.js";
 import { createPushService, type PushService } from "./push-service.js";
+import type { PushWait } from "./push.js";
 import { flowRunPayload, lightPayload, questionPayload, schedulePayload, ticketPayload, topicAddress } from "./push-payloads.js";
 import { gitHubRelease } from "./release.js";
 import { createHubServer, type HubServer, ownerStopReason } from "./server.js";
@@ -108,6 +109,7 @@ export interface HubOptions {
   readonly credentials?: CredentialSource;
   readonly gate?: CommandGate;
   readonly pushFetch?: typeof fetch;
+  readonly pushWait?: PushWait;
   readonly machinePollMilliseconds?: number;
   readonly heartbeatMilliseconds?: number;
   readonly issueHost?: IssueHost;
@@ -904,7 +906,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     push =
       config.vapid === undefined
         ? undefined
-        : createPushService({ database, clock, settings: config.vapid, fetch: options.pushFetch ?? fetch, waiting, allowed: (category) => current.pushCategories()[category] });
+        : createPushService({ database, clock, settings: config.vapid, fetch: options.pushFetch ?? fetch, ...(options.pushWait === undefined ? {} : { wait: options.pushWait }), waiting, allowed: (category) => current.pushCategories()[category] });
     if (appGateway !== undefined && mailEnabled) {
       const report = options.report ?? ((line: string) => process.stderr.write(`${line}\n`));
       mailTriage = createMailTriage({ inbox: environment.HUB_LARK_INBOX, database, clock, conversations, push, filter: options.mailFilter ?? codexMailFilter(process.cwd(), environment), memory: () => memories.list().map(({ text }) => text).join("\n"), ticker: options.mailTriageTicker, report });
