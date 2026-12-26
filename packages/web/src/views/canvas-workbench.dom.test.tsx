@@ -11,6 +11,7 @@ const noop = () => undefined;
 const first = ticket(1, { repository: "org/one", state: "working", work: workStatus() });
 const second = ticket(2, { repository: "org/one", waits: [{ ticket: 1, deployment: false, waived: false }], waitsFor: [1] });
 const props: CanvasWorkbenchProps = {
+  now: Date.UTC(2026, 11, 25),
   tickets: [first, second], waiting: { ...initialWaiting, known: true },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,

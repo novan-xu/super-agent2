@@ -95,7 +95,7 @@ import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorkt
 import { createRemovals } from "./removals.js";
 import { withFlowBuiltins } from "./distillation.js";
 import { expandModules } from "./modules.js";
-import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
+import { advanceFlow, decideApproval, type FlowNodeChange, type FlowPlace, FlowRunState, flowExpectedOutputs, handbackPath, initialFlowState } from "./flow-engine.js";
 import { compareWithInventory, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
 import { type AdoptionPlace, antigravityTaskPaths, checkTaskHandback, clearOutput, inputFolder, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
@@ -321,6 +321,7 @@ interface Work {
   assignment: TaskAssignment | undefined;
   deployment?: DeploymentFile;
   buildAbort?: AbortController;
+  advancing?: Promise<unknown>;
   penAbort?: AbortController;
   pen?: PenLease;
   handle: ProgramHandle | undefined;
@@ -952,9 +953,8 @@ export function createWorks(options: WorksOptions): Works {
     return { SUPERAGENT2_PROJECT_ROOT: local.root, ...(local.workstream === null ? {} : { SUPERAGENT2_WORKSTREAM: local.workstream.id, SUPERAGENT2_WORKSTREAM_ROOT: join(local.root, local.workstream.path) }) };
   };
 
-  const flowNudges = new Map<number, { node: string; count: number }>();
-
   const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan, waited: Waited | undefined) => {
+    if (work.advancing) return;
     const generation = work.generation;
     const where = flowPlace(work, assignment);
     mkdirSync(where.artifacts, { recursive: true });
@@ -969,29 +969,34 @@ export function createWorks(options: WorksOptions): Works {
       state = initialFlowState(plan, where);
       emit(work, { kind: "flow.artifacts", folder: where.artifacts });
     }
+    const missing = state.current !== null && !existsSync(handbackPath(where, state.current));
+    if (missing && waitForBackground(work)) return;
     emit(work, { kind: "phase", phase: "checking", detail: "Advancing the flow" });
+    const { signal } = work.abort;
+    const checkpoint = (flow: FlowRunState, changes: readonly FlowNodeChange[]) => {
+      signal.throwIfAborted();
+      work.record = { ...work.record, flow };
+      save(work);
+      for (const change of changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+    };
     let advanced;
     try {
-      advanced = await advanceFlow(plan, state, where, withFlowBuiltins(checkOptions.runCommand ?? defaultCommandRunner, () => new Date(now())), { ...Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), ...localFlowEnvironment(work) }, randomUUID);
+      const run = withFlowBuiltins(checkOptions.runCommand ?? defaultCommandRunner, () => new Date(now()));
+      const environment = Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined));
+      const advancing = advanceFlow(plan, state, where, run, { ...environment, ...localFlowEnvironment(work) }, randomUUID, { signal, checkpoint, waitedForBackground: waited !== undefined });
+      work.advancing = advancing;
+      advanced = await advancing;
     } catch (error) {
+      if (signal.aborted) return;
       await end(work, { kind: "failed", failure: "task-failed", reason: `The flow could not advance: ${messageOf(error)}` });
       return;
+    } finally {
+      delete work.advancing;
     }
     if (generation !== work.generation || work.record.ended || work.stopping) return;
-    work.record = { ...work.record, flow: advanced.state };
-    save(work);
-    for (const change of advanced.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+    checkpoint(advanced.state, advanced.changes);
     const step = advanced.step;
     if (step.kind === "agent") {
-      const missing = step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`);
-      if (missing && waitForBackground(work)) return;
-      const previous = flowNudges.get(work.record.ticket);
-      const count = previous?.node === step.node && missing ? previous.count + (waited === undefined ? 1 : 0) : 0;
-      flowNudges.set(work.record.ticket, { node: step.node, count });
-      if (count >= emptyTurnLimit) {
-        await end(work, { kind: "failed", failure: "no-pull-request", reason: `Step ${step.node} was not handed back after ${count} turns.` });
-        return;
-      }
       const separate = work.record.flow?.separate ?? null;
       if (step.separate && separate?.node !== step.node) {
         const main = separate?.main ?? work.record.session;
@@ -1016,7 +1021,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     if (step.kind === "waiting") return;
     if (step.kind === "failed") {
-      await end(work, { kind: "failed", failure: "task-failed", reason: step.reason });
+      await end(work, { kind: "failed", failure: "task-failed", reason: step.reason, ...(advanced.state.limitReached ? { flowLimitReached: true } : {}) });
       return;
     }
     const local = work.record.local;
@@ -1805,6 +1810,7 @@ ${output}` },
       existing.generation += 1;
       abandonParts(existing, "A newer attempt replaced this one");
       await closeHandle(existing);
+      await existing.advancing?.catch(() => undefined);
       await existing.preparing?.catch(() => undefined);
       existing.pen?.release();
       existing.live = false;
@@ -2202,6 +2208,7 @@ ${output}` },
     work.generation += 1;
     abandonParts(work, "The work was stopped");
     await closeHandle(work);
+    await work.advancing?.catch(() => undefined);
     await work.preparing?.catch(() => undefined);
     work.pen?.release();
     work.live = false;

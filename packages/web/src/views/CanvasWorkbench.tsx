@@ -6,7 +6,7 @@ import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBo
 import { BoardWork, Files } from "./BoardWork.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
-import { ticketPhase } from "../live/phase.js";
+import { ticketPhase, ticketProblem } from "../live/phase.js";
 import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
@@ -16,12 +16,13 @@ import { HoldCard } from "./HoldCard.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
-import { TicketCodeLabel } from "./TicketParts.js";
+import { problemLines, TicketCodeLabel } from "./TicketParts.js";
 import type { CardActions } from "./WorkbenchView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
 
 export interface CanvasWorkbenchProps {
+  readonly now: number;
   readonly board?: BoardUpdate | undefined;
   readonly streamName?: (project: string, stream: string) => string;
   readonly history?: () => void;
@@ -64,6 +65,15 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     for (const card of waiting.cards) if (card.kind !== "hold") map.set(card.ticket.id, card.ticket);
     return [...map.values()];
   }, [tickets, waiting.cards]);
+  const queueNotes = new Map<number, string>();
+  const known = new Map(all.map((ticket) => [ticket.id, ticket]));
+  for (const ticket of all) {
+    if (ticket.work?.state !== "queued") continue;
+    const problem = ticketProblem(ticket, known);
+    if (problem?.kind === "queued" && (problem.offlineSince !== undefined || (ticket.phone && problem.reason))) {
+      queueNotes.set(ticket.id, problemLines(problem, props.now).join(""));
+    }
+  }
   const [wide, setWide] = useState(false);
   const [chosen, choose] = useState<string>();
   const [expanded, expand] = useState(false);
@@ -152,7 +162,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (card) openStart(card, source);
     else openTicket({ id }, true);
   };
-  const work = (items: typeof chains) => <BoardWork work={props.board?.work} chains={items} starts={starts} selected={selected}
+  const work = (items: typeof chains) => <BoardWork queueNotes={queueNotes} work={props.board?.work} chains={items} starts={starts} selected={selected}
     select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
   const needs: { key: string; title: string; note: string; action: string; kind: string; form?: ReactNode; execute?: (source: HTMLElement) => void }[] = [];
   for (const { entry, topic } of questionCards) {
@@ -239,7 +249,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           <h2>{text("board.batches")}</h2>
           {current.map((batch) => <div key={batch.code}>
             <BatchRow batch={batch} label={label(batch.repository)} active={active === batch} select={() => choose(!wide && active === batch ? undefined : batch.code)} />
-            {!wide && active === batch && <BatchDetail batch={batch} selected={selected} open={open} />}
+            {!wide && active === batch && <BatchDetail queueNotes={queueNotes} batch={batch} selected={selected} open={open} />}
           </div>)}
         </section>}
         {[...locals].map(([project, tickets]) => <section className="board-panel local-work" key={project}>
@@ -259,7 +269,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           })}
         </section>)}
       </div>
-      {wide && active && <BatchDetail key={active.code} batch={active} selected={selected} open={open} />}
+      {wide && active && <BatchDetail queueNotes={queueNotes} key={active.code} batch={active} selected={selected} open={open} />}
     </div>
     {[...groups].map(([project, group]) => <section className="wb-section" key={project ?? ""}>
       <h2>{label(project)}</h2>{work(group)}
