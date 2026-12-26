@@ -59,22 +59,28 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
       `[hub] Quoted message ${quote.id}\n${describeHistory([quote.item], attachments)}\n[hub] End of quoted message.`),
     quote,
   }));
-  const summary = prepared.seed?.summary ? make("summary", prepared.seed.summary) : undefined;
-  const history = (prepared.seed?.turns ?? [prepared.history])
+  const context = prepared.seed ?? prepared.changes;
+  const summary = context?.summary ? make("summary", context.summary) : undefined;
+  const history = (context?.turns ?? [prepared.history])
     .filter((items) => items.length > 0)
     .map((items) => make("history", describeHistory(items, attachments, budget.history)));
   const memory = prepared.memory === null ? undefined : make("memory", memoryPrompt(prepared.memory));
-  const tickets = (prepared.seed?.tickets ?? []).map(({ own, line }) => make(own ? "ticket" : "otherTicket", line));
+  const tickets = (context?.tickets ?? []).map(({ own, line }) => make(own ? "ticket" : "otherTicket", line));
   const board = (prepared.board ?? []).map((entry) => ({
     title: make("board", boardTitle(entry)),
     status: entry.status === "" ? undefined : make("status", ` — ${entry.status}`),
   }));
 
-  const headings = {
+  const headings = prepared.seed === undefined ? {
+    history: `[hub] New in this topic since you last took part (${conversation})`,
+    summary: "[hub] Summary of the earliest new turns in this topic",
+    tickets: "[hub] Ticket changes since you last took part",
+    board: "[hub] Topic board changes",
+  } : {
     history: `[hub] Topic history (${conversation})`,
     summary: "[hub] Topic summary",
     tickets: "[hub] Open tickets",
-    board: prepared.seed === undefined ? "[hub] Topic board changes" : "[hub] Topic board",
+    board: "[hub] Topic board",
   };
   const input = inputText(inputs, attachments, options.continuing);
   const continuation = options.continuing
@@ -95,7 +101,7 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
   }
   let remaining = parts.reduce((total, part) => total + part.tokens, 0);
   const omitted = new Map<Section, number>();
-  omitted.set("history", prepared.seed?.olderTurns ?? 0);
+  omitted.set("history", context?.olderTurns ?? 0);
   const omit = (part: Part) => {
     if (part.visible) {
       part.visible = false;
