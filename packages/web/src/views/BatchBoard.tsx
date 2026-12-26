@@ -73,6 +73,7 @@ function LaneRow({ queueNotes, lane, batch, open, selected }: DetailProps & { la
       })}
       {(batch.stage === "pending" || batch.stage === "running") && lane.state !== "merged" && lane.state !== "stopped" && <MoveLane batch={batch} lane={lane} />}
     </div>
+    {lane.waitingBatches?.map((code) => <div key={code} className="batch-note">{text("board.waitBatch", { batch: code })}</div>)}
     <div className="batch-line batch-note"><span className="board-cut" title={note ?? undefined}>{note ?? wait}</span><span>{where}</span></div>
   </section>;
 }

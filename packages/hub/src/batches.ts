@@ -123,9 +123,14 @@ export function createBatches(options: BatchOptions) {
     if (!ticket || ticket.state === "stopped") return [];
     const batch = ticket.lane && get(ticket.lane.batch);
     if (node.startsWith("d:")) return ticket.deployedAt !== null ? [] : [batch ? `b:${batch.code}` : `t:${ticket.id}`];
+    if (node.startsWith("m:")) return batch && !ticket.lane?.batchMerged ? [`b:${batch.code}`] : [];
     if (ended(ticket)) return [];
-    const next = ticket.waits.filter((wait) => !wait.waived)
-      .map((wait) => `${wait.deployment || writes.get(wait.ticket)?.localBuild ? "d" : "t"}:${wait.ticket}`);
+    const next: string[] = ticket.waits.filter((wait) => !wait.waived).map((wait) => {
+      const before = writes.get(wait.ticket);
+      if (wait.deployment || before?.localBuild) return `d:${wait.ticket}`;
+      if (before?.lane && before.lane.batch !== batch?.code) return `m:${wait.ticket}`;
+      return `t:${wait.ticket}`;
+    });
     if (batch?.state === "queued") next.push(`b:${(find.get(batch.repository, batch.urgent, "open") as Batch | undefined)!.code}`);
     if (starts && batch?.state === "open" && unstarted(ticket)) {
       const held = starts.get(batch.code) ?? heldStart(writes, batch.code);
@@ -171,6 +176,8 @@ export function createBatches(options: BatchOptions) {
     const steps = cycle.slice(1).map((to, index) => {
       const from = cycle[index]!;
       if (from.startsWith("b:")) return `${label(from)} closes after ${label(to)}`;
+      if (from.startsWith("m:")) return `${label(from)} reaches the default branch after ${label(to)} closes`;
+      if (to.startsWith("m:")) return `${label(from)} waits for the batch of ${label(to)} to merge`;
       if (to.startsWith("b:")) return from.startsWith("d:") ? `${label(from)} deploys after ${label(to)} closes` : `${label(from)} is in the next batch, which opens after ${label(to)} closes`;
       if (from.startsWith("d:")) return `${label(from)} deploys after it merges`;
       if (to.startsWith("d:")) return `${label(from)} waits for ${label(to)} to deploy`;
@@ -197,7 +204,7 @@ export function createBatches(options: BatchOptions) {
         const ticket = batch?.state === "open" ? writes.get(nodeId(cycle[index + 1]!)) : undefined;
         if (!batch || ticket?.state !== "pending" || deferred.includes(ticket.id)) return [];
         const before = cycle.at(index === 0 ? -2 : index - 1);
-        return before === `d:${ticket.id}` ? [] : [{ batch, ticket }];
+        return before === `d:${ticket.id}` || before === `m:${ticket.id}` ? [] : [{ batch, ticket }];
       })[0];
       if (!blocked) throw cycleError(writes, cycle, name);
       const { batch, ticket } = blocked;
@@ -289,7 +296,7 @@ export function createBatches(options: BatchOptions) {
   function standing(ticket: Ticket): string {
     if (ticket.state === "stuck") return "stuck and waiting for the owner";
     if (ticket.state !== "working") {
-      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket))).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
+      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket), ticket)).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
       return [ticket.state, before.length ? "after ticket " + before.join(", ") : null, ticket.startBlock?.en].filter(Boolean).join(", ");
     }
     const latest = ticket.work;
@@ -485,6 +492,12 @@ export function createBatches(options: BatchOptions) {
     }
   }
 
+  function canUseBranch(id: number) {
+    const lane = tickets.get(id);
+    return lane && (lane.state === "waiting" || lane.state === "working") &&
+      lane.waits.every((wait) => waitMet(wait, tickets.get(wait.ticket), lane));
+  }
+
   async function drain(code: string) {
     const failures = new Map<number, unknown>();
     do {
@@ -495,12 +508,14 @@ export function createBatches(options: BatchOptions) {
       if (batch.state !== "open") return;
       const branch = `batch/${code}`;
       if (!batch.ready) {
+        if (!members(code).some(canUseBranch)) return;
         await prepare(batch, options.forge(batch.repository), branch);
         if (closed) return;
         ready();
         continue;
       }
-      const row = (pending.all(code) as unknown as Submission[]).find((submission) => !failures.has(submission.ticket_id));
+      const row = (pending.all(code) as unknown as Submission[]).find((submission) =>
+        !failures.has(submission.ticket_id) && canUseBranch(submission.ticket_id));
       if (!row) break;
       try {
         await integrate(batch, options.forge(batch.repository), branch, row);
@@ -554,7 +569,10 @@ export function createBatches(options: BatchOptions) {
   }
 
   const unsubscribe = tickets.subscribe((ticket) => {
-    if (ticket.closingBatch) wake(ticket.closingBatch.code);
+    if (ticket.closingBatch) {
+      wake(ticket.closingBatch.code);
+      if (ticket.state === "merged") resume();
+    }
     if (!ticket.lane) return;
     const code = ticket.lane.batch;
     if (ticket.state === "stopped") {
@@ -567,7 +585,7 @@ export function createBatches(options: BatchOptions) {
   timer.unref();
 
   return {
-    attach, settle, start, resume, moveToNext, get, members,
+    attach, settle, start, resume, moveToNext, get, members, wake,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

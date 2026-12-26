@@ -755,7 +755,11 @@ The issue is what the owner manages; the brain decides how issues are arranged i
   The issues after the cut are a ticket of their own that waits for the earlier ticket.
 - The owner authorizes a batch or a direct chain with 开始 on its card.
   The brain arranges and proposes; it has no way to start one.
-- Starting starts everything arranged: tickets with nothing before them begin, and each waiting ticket begins by itself when the tickets before it have merged, which for lanes means their checked commits reached the integration branch.
+- Starting authorizes the arranged work and each ticket begins as soon as its dependencies and execution requirements are met.
+  An `after` dependency on a lane in the same batch is satisfied when its checked commit reaches the integration branch.
+  All other consumers of that lane, including direct repairs and tickets in other repositories, wait for its batch's closing pull request to merge into the default branch.
+  The waiting card names the batch while that merge is outstanding.
+  An `after_deployment` dependency still requires deployment.
 - A started chain is closed.
   Later work gets its own ticket and joins the open batch when eligible.
   To drop an issue, close it on GitHub as not planned with a comment and record the decision.
@@ -779,9 +783,12 @@ Already running chains continue with their existing hand-in protocol.
 Contributor waves, repairs, follow-ups of merged pull requests, scheduled runs and chains supplying a deployment's requested pull request merge commit keep their existing flows.
 
 One owner start authorizes the lanes in that batch.
-The hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
+When the first authorized lane has its dependencies met, the hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
 Independent lanes start in parallel subject to the usual machine constraints.
-An `after` wait releases when the preceding lane reaches the integration branch, so the next worktree fetches that result.
+Each new lane worktree starts from the integration branch.
+If a lane depends on code merged into the same repository outside its batch, the runner also merges the current default branch into the fresh lane branch before the worker starts.
+This covers a batch whose integration branch was created earlier for independent work.
+The worker resolves any conflicts on its lane.
 A lane added after start carries a late flag and starts automatically once its defaults and dependencies are ready.
 
 Inside a batch the full check runs once, on the closing ticket.
@@ -805,6 +812,7 @@ GitHub issues stay open for the final batch pull request.
 Once a batch has merged changes and only stuck lanes and their blocked dependents remain, the hub names them to the brain and suggests `move_lane_to_next_batch`.
 If the remaining lanes are queued, unreachable or waiting on other dependencies, it allows the worker silence interval without progress before sending that notice.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
+The hub evaluates each wait against current batch membership, so a dependent moved away from an integrated lane waits for the earlier batch's closing merge.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
 It keeps an inherited start only while it holds unfinished lanes of that start.
@@ -812,7 +820,7 @@ If all its lanes have stopped, it stops too.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
 
 The hub checks for circular waits across repositories after each arrangement, choice of defaults and move.
-It follows ticket and deployment dependencies as well as the order in which batches can start and close.
+It follows ticket, cross-batch merge and deployment dependencies as well as the order in which batches can start and close.
 When a pending lane needs a result from a deferred lane, the hub places it in the next batch too.
 It keeps its automatic start only if that batch still has unfinished work the owner started.
 If a cycle remains or a manual move would create one, the hub refuses the change and describes the cycle.
@@ -823,7 +831,7 @@ A batch with no remaining work or merged changes stops.
 The hub opens one closing ticket on the existing integration branch with the issues of every integrated lane.
 It prefers the last integrated lane's session and starts a fresh worker when that session or machine is unavailable.
 The worker brings in the latest default branch, resolves conflicts, runs the full local check and opens or updates a single pull request.
-The next batch can already run from the current default branch.
+Independent work in the next batch can already run from the current default branch.
 
 The closing ticket owns the verification and guided round count.
 The brain sees the failure evidence and lane list in the closing topic.
@@ -1387,6 +1395,30 @@ Other binaries return metadata.
 The brain can pass the returned attachment ID to a worker through the existing material or message mechanisms.
 The tools leave the kept deliveries unchanged and treat their names and contents as untrusted data.
 
+### Log archives
+
+The hub moves old logs out of its database into compressed files beside it, and never deletes those files.
+Conversations, attachments, delivered files, decisions and memory are not touched.
+
+- When a ticket has ended, the streamed pieces of each text block that follow one another are merged into one row with the time of the first piece.
+  A page that already holds some of the pieces replaces them with the merged text.
+- When a ticket ended at least 14 days ago, its whole work log is written to `archive/tickets/<ticket>/` in the hub's data folder as gzip-compressed JSON lines, in files of up to 5,000 rows or about 2 MB of text.
+  The database keeps every event except tool calls and tool output; of a finished tool call it keeps the status, and the row at each attempt’s last sequence number stays in the database.
+- A ticket that an unfinished repair or follow-up ticket refers to, directly or through other tickets, is not archived.
+- When a command ended at least 30 days ago and printed more than 16 KB, its output is written to `archive/commands/<command>/`, and the database keeps the first and last 4,096 characters.
+- A file is read back and checked for its row count and SHA-256 before the rows are deleted, and the record of the file is written in the same transaction as the deletion.
+  The file name contains the hash of its content, so archiving the same rows again, for example after a restored backup, ends at the same file.
+- The ticket page, `read_ticket`, a worker's takeover note and the readers of command output get the full text from the files.
+  If a file cannot be read, they get what the database keeps, and the hub's log names the file.
+- The database keeps the seed composition of the latest 100 brain turns and all usage numbers, and the delivery receipts of peers and the idempotency keys of inbox messages for 90 days.
+  Stored routing vectors of topics archived for 14 days are dropped and computed again when needed.
+
+The job looks for work every hour, starting ten minutes after the hub.
+It takes one small step at a time and pauses while a brain turn or a command runs; running workers do not hold it back.
+A database from before this mechanism is compacted once with `VACUUM`, at the first start after a complete run and before the hub answers, if the disk has twice the live size free.
+An attempt that fails or is cut short leaves the database as it was, and only the next complete run allows another, so a slow disk cannot hold up two starts in a row.
+From then on, and in a new database from the beginning, each run returns freed pages to the disk.
+
 ## Device transfer
 
 The transfer tab is a private store independent of topics.
@@ -1416,7 +1448,7 @@ One request body or live message is at most 64 MiB, and a request past it is ref
 A task worker's text result too long for one message reaches the owner whole, as a file.
 Delivered files go from the runner to the hub in parts the hub asks for, and are kept as files beside the hub's database.
 The owner's attachments go to the hub in parts the page sends, and from the hub to a runner in parts the runner asks for.
-Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays.
+Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays, partly in the hub's [log archives](#log-archives).
 
 The brain keeps at most `BRAIN_MAX_OPEN` topic programs open at once, four by default.
 

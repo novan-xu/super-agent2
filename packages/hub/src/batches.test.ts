@@ -105,9 +105,9 @@ function file(number: number, repo = repository) {
   });
 }
 
-function add(number: number, after: number[] = [], urgent = false) {
-  const ticket = file(number);
-  expect(hub.chains.arranger.arrange([{ repository, issues: [number], name: "lane", after, urgent }])).toMatchObject({ ok: true });
+function add(number: number, after: number[] = [], urgent = false, repo = repository) {
+  const ticket = file(number, repo);
+  expect(hub.chains.arranger.arrange([{ repository: repo, issues: [number], name: "lane", after, urgent }])).toMatchObject({ ok: true });
   expect(hub.chains.arranger.state([{
     ticket: ticket.id, kind: "feature", issues: [{ number, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
   }])).toMatchObject({ ok: true });
@@ -197,6 +197,114 @@ it("starts three independent lanes, serializes concurrent submissions and releas
   expect(requests.some((path) => /pulls|woodpecker|pipelines/.test(path))).toBe(false);
 });
 
+async function mergeBatch(first: number) {
+  const closer = hub.chains.batches!.get(batch(first))!.closing_ticket!;
+  forge.repository(repository).issues.set(1, "open");
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  await handIn(closer, sha(4), "success");
+  expect(read(closer).state).toBe("merged");
+  return `merge-of-${sha(4)}`;
+}
+
+it("bases a later batch on the closing merge even when started during closure", async () => {
+  const a = add(1);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  const b = add(2, [a]);
+  expect(batch(b)).not.toBe(batch(a));
+  expect(hub.chains.cards().find((card) => card.ticket.id === b)?.before).toMatchObject([{ id: a, waitingBatch: batch(a) }]);
+  await start(b);
+  expect(read(b).state).toBe("waiting");
+  expect(forge.repository(repository).refs.has(branch(b))).toBe(false);
+  const board = createBoard(hub.database, hub.tickets).snapshot();
+  expect(board.batches.find((item) => item.code === batch(b))?.lanes[0]?.waitingBatches).toEqual([batch(a)]);
+  const merge = await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(repository).refs.get(branch(b))).toBe(merge);
+});
+
+it("releases a dependent in another repository on merge without waiting for deployment", async () => {
+  const other = "novan-xu/other-sandbox";
+  forge.repository(other).mainline.push(sha(8));
+  const a = add(1);
+  const b = add(2, [a], false, other);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("waiting");
+  expect(starts.some(({ task }) => task.ticket === b)).toBe(false);
+  await mergeBatch(a);
+  expect(read(a).deployedAt).toBeNull();
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(other).refs.get(branch(b))).toBe(sha(8));
+  expect(starts.find(({ task }) => task.ticket === b)?.task.mergeDefault).toBeUndefined();
+});
+
+it("lets independent work start and brings the default branch into a later dependent's worktree", async () => {
+  const a = add(1);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  const b = add(2);
+  await start(b);
+  const c = add(3, [a]);
+  expect(read(b).state).toBe("working");
+  expect(read(c).state).toBe("waiting");
+  await mergeBatch(a);
+  expect(starts.find(({ task }) => task.ticket === c)?.task).toMatchObject({ integrationBranch: branch(b), mergeDefault: true });
+});
+
+it("keeps an authorized dependent waiting when moved away from its predecessor", async () => {
+  const a = add(1);
+  const b = add(2, [a]);
+  await start(a);
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/dependent lanes first/);
+  hub.chains.batches!.moveToNext(b);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("waiting");
+  const merge = await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(repository).refs.get(branch(b))).toBe(merge);
+});
+
+it("follows the new batch when a different repository's prerequisite moves", async () => {
+  const other = "novan-xu/other-sandbox";
+  forge.repository(other).mainline.push(sha(8));
+  const a = add(1);
+  const independent = add(2, [], false, other);
+  await start(independent);
+  const b = add(3, [a], false, other);
+  expect(read(b).state).toBe("waiting");
+  const next = hub.chains.batches!.moveToNext(a);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b)).toMatchObject({ state: "waiting", waits: [{ integrated: { batch: next, batchMerged: false } }] });
+  await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+});
+
+it("treats an inherited lane wait on a direct repair as a cross-batch wait", async () => {
+  const a = add(1);
+  const b = add(2, [a]);
+  await start(a);
+  expect(hub.tickets.stop(b, title).ok).toBe(true);
+  const repair = hub.tickets.repair(b, "owner", "Continue the dependent issue");
+  if (!repair.ok) throw new Error(repair.reason);
+  expect(hub.chains.arranger.state([{
+    ticket: repair.ticket.id, kind: "feature", issues: [{ number: 2, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
+  }])).toMatchObject({ ok: true });
+  submit(a, 1);
+  await hub.chains.idle();
+  await start(repair.ticket.id);
+  expect(read(repair.ticket.id).lane).toBeUndefined();
+  expect(read(repair.ticket.id).state).toBe("waiting");
+  await mergeBatch(a);
+  expect(read(repair.ticket.id).state).toBe("working");
+});
+
 it("leaves a deferred pending dependency out of its predecessor's start", async () => {
   const a = add(1);
   const b = add(2, [a]);
@@ -208,6 +316,8 @@ it("leaves a deferred pending dependency out of its predecessor's start", async 
   await hub.chains.idle();
   expect(hub.chains.batches!.get(next)).toMatchObject({ state: "open", started_at: null });
   await start(b);
+  expect(read(b).state).toBe("waiting");
+  await mergeBatch(a);
   expect(starts.at(-1)?.task.integrationBranch).toBe(`batch/${next}`);
 });
 
@@ -694,7 +804,7 @@ it("refuses an arrangement or a move that would make batches wait for each other
   expect(arrange(3, [task.id])).toMatchObject({ ok: true });
   expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/Move dependent lanes first/);
   hub.chains.batches!.moveToNext(c);
-  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/would wait for each other.*is in the next batch, which opens after the open batch/);
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/would wait for each other.*waits for the batch of ticket .* to merge/);
   expect(batch(c)).toBe(next);
   expect(batch(a)).not.toBe(next);
 });
@@ -736,7 +846,7 @@ it("rolls back a cross-repository deployment cycle when the consumer is already 
   expect(batches.get(batch(first))?.state).toBe("open");
 });
 
-it("refuses a move that would keep a batch from being started", () => {
+it("separates cross-repository merge waits and refuses a move that would restore the cycle", () => {
   const other = "novan-xu/other-sandbox";
   const ids = [file(1), file(2), file(3, other), file(4, other)];
   const [first, sibling, deferred, last] = ids.map((ticket) => ticket.id) as [number, number, number, number];
@@ -744,8 +854,25 @@ it("refuses a move that would keep a batch from being started", () => {
   expect(hub.chains.arranger.arrange([
     lane("first", repository, 1, ["deferred"]), lane("sibling", repository, 2), lane("deferred", other, 3), lane("last", other, 4, ["sibling"]),
   ])).toMatchObject({ ok: true });
-  expect(() => hub.chains.batches!.moveToNext(deferred)).toThrow(/starts together with its batch/);
-  expect([first, sibling, deferred, last].map((id) => read(id).lane?.batch)).toEqual([batch(first), batch(first), batch(deferred), batch(deferred)]);
+  const batches = hub.chains.batches!;
+  expect(batch(first)).toBe(batch(sibling));
+  expect(batches.get(batch(last))?.state).toBe("queued");
+  expect(() => batches.moveToNext(deferred)).toThrow(/waits for the batch of ticket .* to merge/);
+  expect(batches.get(batch(deferred))?.state).toBe("open");
+  expect(batches.members(batch(last))).toEqual([last]);
+});
+
+it("follows a cross-batch wait even after the prerequisite lane has integrated", async () => {
+  const api = add(1);
+  const active = add(2);
+  await start(api);
+  submit(api, 1);
+  await hub.chains.idle();
+  expect(read(api).state).toBe("merged");
+  const client = add(3, [api], false, "novan-xu/other-sandbox");
+  const consumer = add(4, [client]);
+  expect(batch(consumer)).not.toBe(batch(active));
+  expect(hub.chains.batches!.get(batch(consumer))?.state).toBe("queued");
 });
 
 it("closes an emptied queued batch so that unrelated work waits for 开始", async () => {
