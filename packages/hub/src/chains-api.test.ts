@@ -590,10 +590,20 @@ describe("start defaults", () => {
     expect((await cardOf(running, 1))).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] }, choice: { machine: null, missing: ["machine"] } });
   });
 
+  it("clears both device requirements when defaults explicitly opt out", async () => {
+    const running = await start();
+    expect(await callBrainTool(running, "open_task_ticket", { ...task, task: "Document adb shell and Pen.app", phone: true, pen: true })).toMatchObject({ isError: false });
+    expect(running.tickets.get(1)).toMatchObject({ phone: true, pen: true });
+    const spec = { ticket: "aa", kind: "operation", reason: task.summary, difficulty: "standard", platform: "any", phone: false, pen: false };
+    expect(await callBrainTool(running, "choose_defaults", { chains: [spec] })).toMatchObject({ isError: false });
+    expect(running.tickets.get(1)?.phone).toBeUndefined();
+    expect(running.tickets.get(1)?.pen).toBeUndefined();
+  });
+
   it.each(["open_task_ticket", "choose_defaults"])("queues a visible USB task marked by %s and starts on the next usable report", async (tool) => {
     const running = await start();
     expect(await callBrainTool(running, "open_task_ticket", { ...task, phone: tool === "open_task_ticket" })).toMatchObject({ isError: false });
-    const spec = { ticket: "aa", kind: "operation", reason: task.summary, difficulty: "standard", platform: "any", phone: tool === "choose_defaults" };
+    const spec = { ticket: "aa", kind: "operation", reason: task.summary, difficulty: "standard", platform: "any", ...(tool === "choose_defaults" ? { phone: true } : {}) };
     expect(await callBrainTool(running, "choose_defaults", { chains: [spec] })).toMatchObject({ isError: false });
     expect((await cardOf(running, 1)).choice).toMatchObject({ machine: null, missing: ["machine"] });
     expect((await choiceOnCard(running, 1)).status).toBe(202);
