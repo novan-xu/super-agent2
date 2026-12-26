@@ -781,6 +781,7 @@ The brain uses one `arrange_chains` entry per independent issue or dependent seq
 It applies `choose_defaults` to each lane, including machine and engine pins.
 The conversation card identifies the batch and shows the lanes a start authorizes.
 Late lanes receive an automatic start notice after defaults instead of a start button.
+A lane is late when it joins a batch that the owner started and that still has unfinished lanes of that start.
 The brain checks membership with `list_tickets` or `read_ticket` and defers unmerged work with `move_lane_to_next_batch`.
 When the batch manages deployment, the brain leaves deployment to the hub and uses `after_deployment` for consumers in other batches.
 Each batch has a separate code and takes its initial title from its first lane.
@@ -823,7 +824,16 @@ An unmerged lane can move to a queued successor before publication, with depende
 The hub evaluates each wait against current batch membership, so a dependent moved away from an integrated lane waits for the earlier batch's closing merge.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
+It keeps an inherited start only while it holds unfinished lanes of that start.
+If all its lanes have stopped, it stops too.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
+
+The hub checks for circular waits across repositories after each arrangement, choice of defaults and move.
+It follows ticket, cross-batch merge and deployment dependencies as well as the order in which batches can start and close.
+When a pending lane needs a result from a deferred lane, the hub places it in the next batch too.
+It keeps its automatic start only if that batch still has unfinished work the owner started.
+If a cycle remains or a manual move would create one, the hub refuses the change and describes the cycle.
+
 Changes already integrated are fixed forward.
 When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
 A batch with no remaining work or merged changes stops.
@@ -1024,6 +1034,8 @@ The owner starts the received update on the receiving installation.
 
 Super Agent lists `mac-mini`, `macbook-air` and `pc`, whose workers run `deploy/deploy.sh release` on the NAS over SSH.
 The hub and the brain restart underneath the ticket; the worker goes on, its hand-back reaches the new hub, and the runner then moves to the new hub's version.
+Before the script stops the brain, in a release, a rollback or a manual stop, the brain starts no new turn and the running ones get a bounded time to end, five minutes by default.
+Messages that arrive meanwhile stay queued in the hub and are delivered after the restart, and a turn that outlasts the wait is recorded as interrupted.
 A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
 It logs locked folders and tries to remove them again on a later connection.
 
