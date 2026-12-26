@@ -1636,7 +1636,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(source)).toMatchObject({ id: source, topicState: "archived" });
     expect(running.database.connection.prepare("SELECT archived_at FROM conversations WHERE id = ?").get(source)).toEqual({ archived_at: archivedAt });
     expect(service.entries(source)).toMatchObject([{ id: sourceEntry.id, seq: sourceEntry.seq }]);
-    expect(running.database.connection.prepare("SELECT id FROM turns WHERE conversation_id = ?").all(source)).toEqual([{ id: sourceTurn.turn }]);
+    expect(service.turns(source)).toMatchObject([{ id: sourceTurn.turn, conversation: source }]);
     expect(service.entries(destination)).toMatchObject([{ text: "Report after the merge" }, { id: later.id }]);
     expect(service.get(destination)?.mergedSources?.some(({ id }) => id === source)).not.toBe(true);
     expect(running.tickets.get(ticket.id)?.conversation).toBe(source);

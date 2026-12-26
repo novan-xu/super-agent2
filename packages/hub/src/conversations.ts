@@ -106,6 +106,7 @@ export interface ConversationService {
   topicPage(id: string, before: number, from?: string): TopicWindow | undefined;
   tool(conversation: string, id: string): ToolEntry | undefined;
   entries(id: string, after?: number): ConversationEntry[];
+  turns(id: string): Turn[];
   stream(before?: number, limit?: number, repository?: string | null | TopicScope): StreamPage;
   streamAfter(after: number, scope?: TopicScope): StreamPage;
   send(id: string, message: string, attachments?: readonly Attachment[], quotedMessage?: string): OwnerEntry | undefined;
@@ -2043,6 +2044,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       const entry = getEntry(id);
       return entry?.kind === "tool" && entry.conversation === corrections.resolve(conversation) ? entry : undefined;
     },
+    turns: (id) => selectTurns.all(corrections.resolve(id) ?? id).map(toTurn).filter((turn) => !isQuiet(turn.id)),
     entries: (id, after = 0) => {
       const topic = corrections.resolve(id);
       return topic === undefined ? [] : selectEntries.all(topic, after, topic).map((row) => toEntry(EntryRow.parse(row)));

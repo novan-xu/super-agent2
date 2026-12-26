@@ -1040,7 +1040,7 @@ describe("light tasks", () => {
     }
     expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "stopped", round: 3 });
     expect(entries(topic).filter((entry) => entry.kind === "notice")).toMatchObject([{ text: "任务「写一封邮件」未能完成。" }]);
-    expect(hub.conversations.detail(topic)?.turns).toEqual([]);
+    expect(hub.conversations.turns(topic)).toHaveLength(1);
     expect(hub.waiting.cards()).toEqual([]);
   });
 });
