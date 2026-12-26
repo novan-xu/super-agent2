@@ -4,6 +4,7 @@ import { machineChats, type ChatOptions } from "./machine-chat.js";
 import type { MachineEngine } from "@super-agent2/protocol";
 import { ticketReferences } from "./ticket-codes.js";
 import { rearrangePrefix, rearrangePrompt } from "./rearrange.js";
+import { authorizingTurns } from "./owner-confirmation.js";
 import { scheduleAccess } from "./schedule-access.js";
 import { createHash, randomUUID } from "node:crypto";
 import { brainRestartPrompt, text } from "@super-agent2/catalog";
@@ -343,6 +344,10 @@ const Body = z.looseObject({
 });
 
 const PendingInput = z.object({ id: z.string(), created_at: z.number().int(), body: z.string() });
+const PriorInput = z.object({
+  kind: z.enum(["owner", "notice", "delivery"]), prompt: z.string(), restart_of: z.string().nullable(), origin: z.string().nullable(), authorizes: z.number(),
+  carries: z.string().nullable().transform((value) => z.array(z.string()).parse(JSON.parse(value ?? "[]"))),
+});
 const PendingBody = z.object({ brainChoice: BrainChoice.nullable().optional(), delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
 
 const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int() });
@@ -655,13 +660,14 @@ export function createConversationService(options: ConversationServiceOptions): 
   const scheduledInput = connection.prepare(`SELECT id FROM schedule_runs WHERE state = 'pending'
     AND ((entry = ? AND continuation_entry IS NULL) OR continuation_entry = ?)`);
   const continueSchedule = connection.prepare("UPDATE schedule_runs SET continuation_entry = ? WHERE id = ?");
-  const priorHubInputs = connection.prepare(`SELECT prompt, json_extract(body, '$.restartOf') AS restart_of
-    FROM conversation_entries WHERE turn_id = ? AND taken = 1 AND (kind IN ('notice', 'delivery') OR (kind = 'owner' AND json_extract(body, '$.origin') = 'todo')) AND prompt IS NOT NULL ORDER BY seq`);
+  const priorInputs = connection.prepare(`SELECT kind, prompt, json_extract(body, '$.restartOf') AS restart_of, json_extract(body, '$.carries') AS carries, json_extract(body, '$.origin') AS origin,
+    kind = 'owner' AND hidden = 0 AND json_extract(body, '$.delegated') IS NOT 1 AS authorizes
+    FROM conversation_entries WHERE turn_id = ? AND taken = 1 AND kind IN ('owner', 'notice', 'delivery') AND prompt IS NOT NULL ORDER BY seq`);
   const ownerAppInput = connection.prepare(`SELECT json_extract(body, '$.ownerSession') AS session FROM conversation_entries
-    WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' AND hidden = 0
+    WHERE conversation_id = ?1 AND turn_id IN ${authorizingTurns} AND taken = 1 AND kind = 'owner' AND hidden = 0
       AND json_extract(body, '$.delegated') IS NOT 1 ORDER BY stream_seq DESC LIMIT 1`);
   const flowFocusInput = connection.prepare(`SELECT json_extract(body, '$.flowFocus') AS focus FROM conversation_entries
-    WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' ORDER BY stream_seq DESC LIMIT 1`);
+    WHERE conversation_id = ?1 AND turn_id IN ${authorizingTurns} AND taken = 1 AND kind = 'owner' ORDER BY stream_seq DESC LIMIT 1`);
   const findMailReview = connection.prepare(`SELECT id FROM conversation_entries
     WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND hidden = 1 AND json_extract(body, '$.mailReview') = 1 LIMIT 1`);
   const mailReviewOf = (conversation: string, turn: string): string | undefined =>
@@ -1083,15 +1089,22 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const writeRestartNotice = (turn: Turn): string | undefined => {
     if (mailReviewOf(turn.conversation, turn.id) !== undefined) return undefined;
-    const inputs = z.array(z.object({ prompt: z.string(), restart_of: z.string().nullable() })).parse(priorHubInputs.all(turn.id));
-    if (turn.waitingUntil === undefined && inputs.some((input) => input.restart_of !== null)) return undefined;
+    const inputs = z.array(PriorInput).parse(priorInputs.all(turn.id));
+    const waited = turn.waitingUntil !== undefined;
+    const remaining = waited ? inputs : inputs.filter((input) => input.restart_of === null);
+    const partial = remaining.length < inputs.length;
+    if (partial && remaining.length === 0) return undefined;
+    const carries = waited ? inputs.flatMap((input) => input.restart_of === null ? [] : [input.restart_of, ...input.carries]) : [];
     const run = schedules.forTurn({ id: turn.id, conversation: turn.conversation });
     if (run !== undefined && !run.authorized) return undefined;
-    const priorPrompts = inputs.map((input) => input.prompt);
+    const hubPrompts = remaining.filter((input) => input.kind !== "owner" || input.origin === "todo").map((input) => input.prompt);
     const id = writeEntry({
       conversation: turn.conversation, kind: "notice", turn: null,
-      body: { text: text("notice.brainRestartContinuation"), restartOf: turn.id, ...(priorPrompts.some((prior) => prior.startsWith(rearrangePrefix)) ? { rearrange: true } : {}) },
-      prompt: brainRestartPrompt(turn.id, priorPrompts),
+      body: { text: text("notice.brainRestartContinuation"), restartOf: turn.id, ...(carries.length === 0 ? {} : { carries }), ...(hubPrompts.some((prior) => prior.startsWith(rearrangePrefix)) ? { rearrange: true } : {}) },
+      prompt: brainRestartPrompt(turn.id, {
+        ownerAuthorized: partial ? remaining.some((input) => input.authorizes === 1) : ownerAppInput.get(turn.conversation, turn.id) !== undefined,
+        ...(partial ? { remaining: remaining.map(({ kind, prompt }) => ({ owner: kind === "owner", prompt })) } : { hubInputs: hubPrompts }),
+      }),
       ...(isQuiet(turn.id) ? { hidden: true } : {}),
     });
     if (run !== undefined) continueSchedule.run(id, run.id);

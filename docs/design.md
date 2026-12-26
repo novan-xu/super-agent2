@@ -399,6 +399,11 @@ The repository rule is an instruction to the full-access program, not a filesyst
   When a program reports the session lost, the topic starts a replacement with the seed.
   A provider taking over gets the same seed and uses its own saved session for that topic when available.
   The program still compacts its own context as it grows.
+- When a brain restart cuts off a turn, the hub interrupts it and sends one notice that has the brain check what already took effect and finish the rest.
+  If the interrupted turn took the owner's own message, the turn that resumes it has the same owner authorization.
+  Each input is resumed at most once.
+  When a second restart cuts off a resume that also took newer inputs, only those newer inputs are resumed.
+  A resume that a restart cuts off while it waits for a provider to recover is the exception: it is resumed again in full, with the same authorization.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
 The check and the install run in the background while topics start and answer turns.
@@ -500,6 +505,10 @@ Anything done on a machine, a deployment included, is a task ticket for a worker
 
 Shortcuts for frequent operations (file an issue, open a task ticket, arrange chains, merge) are built on that same path.
 They are conveniences and never the boundary: anything without a shortcut is still possible through a command.
+
+Every active topic turn lists the owner tools, whoever started it, because a program reads the list once and an owner message can join a running turn.
+The hub checks authorization at each call, so a turn without the owner's own message is refused.
+Mail review turns keep their own short list.
 
 Two things follow:
 
@@ -1188,6 +1197,8 @@ This is the complete list.
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
     The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
+    An owner turn is one that has taken the owner's own message, or the single resume of such a turn after a brain restart.
+    Any other hub notice grants nothing.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.

@@ -375,7 +375,7 @@ describe("inbox MCP transfers", () => {
       const { result } = await response.json() as { result: { tools: { name: string }[] } };
       return result.tools.map(({ name }) => name);
     };
-    expect(await list(background.turn)).not.toContain("transfer_read");
+    expect(await list(background.turn)).toContain("transfer_read");
     expect(await requestBrainTool(hub, "transfer_lookup", lookup)).toHaveProperty("isError", true);
     expect(await requestBrainTool(hub, "transfer_read", read, background)).toHaveProperty("isError", true);
     brain.receive({ type: "turn.finished", ...background, outcome: "completed", reason: null });

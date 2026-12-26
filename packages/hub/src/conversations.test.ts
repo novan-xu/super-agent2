@@ -235,6 +235,87 @@ describe("continuing after a brain restart", () => {
     expect(secondHub.conversations.entries(conversation).filter((entry) => entry.kind === "notice")).toHaveLength(1);
   });
 
+  it("resumes each input at most once and authorizes only what the interrupted turn took from the owner", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const resumeOf = (messages: HubToBrain[]) => messages.flatMap((message) => message.type === "input" && message.input.source === "hub" ? [message.input] : []);
+    const begin = (brain: ReturnType<typeof connect>, turn: string, inputs: string[]) =>
+      brain.link.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs });
+
+    const first = connect(hub);
+    const original = service.send(conversation, "Check the deployment status")!;
+    begin(first, "original", [original.id]);
+
+    const second = connect(hub);
+    const [resume] = resumeOf(second.messages);
+    expect(resume!.text).toContain("keeps the authorization");
+    const later = service.send(conversation, "Also rename this topic")!;
+    begin(second, "resume", [resume!.id, later.id]);
+    expect(service.ownerAppTurn(conversation, "resume")).toBe(true);
+
+    const third = connect(hub);
+    const [next, ...others] = resumeOf(third.messages);
+    expect(others).toEqual([]);
+    expect(next!.text).toContain("Owner message:\nAlso rename this topic");
+    expect(next!.text).toContain("has had its one resume");
+    expect(next!.text).not.toContain(original.text);
+    const ticket = openTicket(hub, conversation);
+    service.tell(ticket.id, "A result arrived", "Read the ticket result.");
+    const result = resumeOf(third.messages).at(-1)!;
+    begin(third, "second-resume", [next!.id, result.id]);
+    expect(service.ownerAppTurn(conversation, "second-resume")).toBe(true);
+
+    const fourth = connect(hub);
+    const [hubOnly, ...rest] = resumeOf(fourth.messages);
+    expect(rest).toEqual([]);
+    expect(hubOnly!.text).toContain("Hub input:\nRead the ticket result.");
+    expect(hubOnly!.text).not.toContain("Also rename this topic");
+    expect(hubOnly!.text).not.toContain("keeps the authorization");
+    begin(fourth, "third-resume", [hubOnly!.id]);
+    expect(service.ownerAppTurn(conversation, "third-resume")).toBe(false);
+
+    expect(connect(hub).messages.filter((message) => message.type === "input")).toEqual([]);
+  });
+
+  it("resumes a waiting resume again with the owner's authorization", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const resume = (turn: string) => {
+      const brain = connect(hub);
+      const inputs = brain.messages.flatMap((message) => message.type === "input" ? [message.input] : []);
+      expect(inputs).toMatchObject([{ source: "hub", text: expect.stringContaining("keeps the authorization") }]);
+      brain.link.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs: [inputs[0]!.id] });
+      expect(service.ownerAppTurn(conversation, turn)).toBe(true);
+      brain.link.receive({ type: "text", conversation, turn, block: "reply", delta: "Working on it." });
+      return (until: number | null) => brain.link.receive({ type: "turn.waiting", conversation, turn, until });
+    };
+
+    const request = service.send(conversation, "Rename this topic")!;
+    connect(hub).link.receive({ type: "turn.started", conversation, turn: "original", provider: "gpt", model: "test", inputs: [request.id] });
+    resume("resume")(clock.now() + 3_600_000);
+    resume("waited")(clock.now() + 3_600_000);
+    resume("waited-again");
+    expect(connect(hub).messages.filter((message) => message.type === "input")).toEqual([]);
+  });
+
+  it("grants a resume nothing when the interrupted turn held only a relayed message", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const first = connect(hub);
+    const sent = await service.sendOwner({ conversation, text: "Refresh the allowance", attachments: [], delegated: true });
+    if (!sent.ok) throw new Error("The relayed message was not stored");
+    const relayed = sent.item.entry;
+    first.link.receive({ type: "turn.started", conversation, turn: "relayed", provider: "gpt", model: "test", inputs: [relayed.id] });
+    const second = connect(hub);
+    const resume = second.messages.find((message) => message.type === "input")!.input;
+    expect(resume.text).not.toContain("keeps the authorization");
+    second.link.receive({ type: "turn.started", conversation, turn: "resume", provider: "gpt", model: "test", inputs: [resume.id] });
+    expect(service.ownerAppTurn(conversation, "resume")).toBe(false);
+  });
+
   it.each(["acknowledged", "lost acknowledgment", "offline"] as const)("skips an owner stop when it is %s", async (stop) => {
     const hub = await start();
     const service = hub.conversations;

@@ -304,6 +304,83 @@ describe("classification of to-do hand-offs", () => {
   });
 });
 
+describe("owner requests in hub-started and resumed turns", () => {
+  const rename = (handle: { options: OpenOptions }, topic: string, title: string) =>
+    callTool(handle.options, "topic_action", { action: "rename", ownerRequested: true, topic, input: { title } });
+  const refused = "This tool requires an active owner turn.";
+
+  async function listTools({ tools }: OpenOptions): Promise<string[]> {
+    const response = await fetch(tools!.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${tools!.token}`, "content-type": "application/json", [conversationHeader]: tools!.conversation, [turnHeader]: tools!.turn },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    return ((await response.json()) as { result: { tools: { name: string }[] } }).result.tools.map(({ name }) => name);
+  }
+
+  it("runs an owner tool for a message injected into a turn the hub started", async () => {
+    const hub = await startHub();
+    startBrain();
+    const topic = hub.conversations.tell(null, "A notice", "Read this notice.");
+    const { handle } = await programs.gpt.next();
+    const before = await listTools(handle.options);
+    expect(before).toContain("topic_action");
+    expect(await rename(handle, topic, "Refused")).toBe(refused);
+
+    await say(topic, "Rename this topic.");
+    await programs.gpt.next("steer");
+    await until(() => detail(topic).entries.some((entry) => entry.kind === "owner" && entry.taken));
+    expect(await listTools(handle.options)).toEqual(before);
+    expect(await rename(handle, topic, "Renamed in the same turn")).toContain("Renamed in the same turn");
+    expect(detail(topic).turns).toHaveLength(1);
+    expect(detail(topic).conversation.title).toBe("Renamed in the same turn");
+  });
+
+  it("finishes an interrupted owner request with an owner tool and does not resume it twice", async () => {
+    await startHub();
+    startBrain();
+    const { id: topic } = await newConversation();
+    await say(topic, "Rename this topic.");
+    await programs.gpt.next();
+    await stopBrain();
+    startBrain();
+    const resume = await programs.gpt.next();
+    expect(resume.text).toContain("A brain restart cut off turn");
+    expect(await rename(resume.handle, topic, "Renamed by the resume")).toContain("Renamed by the resume");
+    await stopBrain();
+    startBrain();
+    await turnEnded(topic, 2);
+    await say(topic, "What happened?");
+    const next = await programs.gpt.next();
+    expect(next.text).not.toContain("A brain restart cut off turn");
+    expect(detail(topic).entries.filter((entry) => entry.kind === "notice")).toHaveLength(1);
+  });
+
+  it("answers a message that joined a resume when a second restart cuts that resume off", async () => {
+    await startHub();
+    startBrain();
+    const { id: topic } = await newConversation();
+    await say(topic, "Start the long task.");
+    await programs.gpt.next();
+    await stopBrain();
+    startBrain();
+    const resume = await programs.gpt.next();
+    await say(topic, "Rename this topic too.");
+    await programs.gpt.next("steer");
+    await until(() => detail(topic).entries.filter((entry) => entry.kind === "owner" && entry.taken).length === 2);
+    expect(detail(topic).turns).toHaveLength(2);
+    expect(resume.handle.steers).toHaveLength(1);
+    await stopBrain();
+    startBrain();
+    const answer = await programs.gpt.next();
+    expect(answer.text).toContain("Owner message:\nRename this topic too.");
+    expect(await rename(answer.handle, topic, "Renamed after two restarts")).toContain("Renamed after two restarts");
+    answer.handle.finish("Renamed.");
+    const turns = await turnEnded(topic, 3);
+    expect(turns.map(({ state }) => state)).toEqual(["interrupted", "interrupted", "completed"]);
+  });
+});
+
 describe("brain usage accounting", () => {
   it.each(["gpt", "claude"] as const)("stores real %s adapter events through the hub", async (provider) => {
     const hub = await startHub();

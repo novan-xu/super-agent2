@@ -144,7 +144,9 @@ it("registers each HTTP write once as an available brain tool or as an explicit 
       isError: true, text: expect.stringContaining("ownerRequested: true"),
     });
   }
-  expect(await toolNames(turn(hub.conversations.create().id))).not.toContain("flow_action");
+  const background = turn(hub.conversations.create().id);
+  expect(await toolNames(background)).toEqual(tools);
+  await refuse(background, "hub_settings", "refresh_allowance", {}, "active owner turn");
   expect((await owner("/api/settings", "PUT", {})).status).toBe(404);
 });
 

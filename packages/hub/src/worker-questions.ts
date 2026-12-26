@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { Attachment, ticketReference } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { HubDatabase } from "./database.js";
+import { authorizingTurns } from "./owner-confirmation.js";
 import type { TicketTurn } from "./ticket-versions.js";
 
 const QuestionRow = z.object({
@@ -22,11 +23,11 @@ export function createWorkerQuestions({ connection }: HubDatabase) {
   const forDismissal = connection.prepare(`SELECT q.ticket ${source} WHERE q.entry = ? AND ${active}`);
   const available = `${source}
     JOIN conversation_entries owner ON owner.conversation_id = e.conversation_id
-    WHERE e.conversation_id = ? AND owner.kind = 'owner' AND owner.stream_seq > e.stream_seq
+    WHERE e.conversation_id = ?1 AND owner.kind = 'owner' AND owner.stream_seq > e.stream_seq
       AND json_extract(owner.body, '$.questionResponse') IS NULL AND json_extract(owner.body, '$.delegated') IS NOT 1
       AND ${active}`;
   const forMessage = connection.prepare(`${questions} ${available} AND owner.id = ? ORDER BY e.stream_seq`);
-  const forTurn = connection.prepare(`${questions}, owner.id AS owner, owner.body ${available} AND t.id = ? AND owner.turn_id = ? AND owner.taken = 1
+  const forTurn = connection.prepare(`${questions}, owner.id AS owner, owner.body ${available} AND owner.turn_id IN ${authorizingTurns} AND owner.taken = 1 AND t.id = ?
     ORDER BY owner.stream_seq DESC, e.stream_seq DESC LIMIT 1`);
   const card = connection.prepare(`${questions} ${available} AND q.entry = ? AND owner.id = ?`);
   const close = connection.prepare("UPDATE conversation_entries SET body = json_set(body, '$.answer', json(?)) WHERE id = ? AND kind = 'question' AND json_extract(body, '$.answer') IS NULL");
@@ -79,7 +80,7 @@ export function createWorkerQuestions({ connection }: HubDatabase) {
       return entry;
     },
     answer: (ticket: number, turn: TicketTurn) => {
-      const row = AnswerRow.optional().parse(forTurn.get(turn.conversation, ticket, turn.id));
+      const row = AnswerRow.optional().parse(forTurn.get(turn.conversation, turn.id, ticket));
       if (row === undefined) return undefined;
       const body = OwnerBody.parse(JSON.parse(row.body));
       return { ...body, entry: row.entry, record: () => {

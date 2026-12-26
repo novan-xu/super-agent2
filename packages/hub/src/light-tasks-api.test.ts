@@ -1022,6 +1022,22 @@ describe("light tasks", () => {
     expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
   });
 
+  it("relays the owner's answer from the turn that resumes the one a brain restart cut off", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "Who receives the email?" });
+    turn(link, topic, [owner(topic, "To Maya")]);
+
+    const restarted = connectBrain();
+    const resume = turn(restarted.link, topic, [restarted.inputs.at(-1)!.id]);
+    const response = await resume.call("answer_worker", { ticket: ticketReference(ticket) });
+    expect(response.isError, response.text).toBe(false);
+    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ from: "owner", text: "To Maya" }]);
+  });
+
   it("delivers one instruction to the worker when the owner dismisses its question", async () => {
     const { link } = connectBrain();
     const run = connectRunner();
