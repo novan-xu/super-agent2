@@ -56,7 +56,7 @@ export interface LoopTicket {
   readonly round: number;
   readonly freeRetry: boolean;
   readonly work: Pick<WorkStatus, "state" | "failure" | "reason"> | null;
-  readonly verification: (Pick<TicketVerification, "state" | "reason"> & Partial<Pick<TicketVerification, "rule">>) | null;
+  readonly verification: (Pick<TicketVerification, "state" | "reason"> & Partial<Pick<TicketVerification, "rule" | "waiting">>) | null;
   readonly stuck: TicketStuck | null;
 }
 
@@ -85,7 +85,7 @@ export function loopFailureOf(ticket: LoopTicket): LoopFailure | null {
   }
   if (ticket.state === "verifying") {
     const verification = ticket.verification;
-    if (verification?.state === "failed") {
+    if (verification?.state === "failed" || verification?.waiting === "halted") {
       return { kind: verification.rule === "check" ? "check" : "workflow", detail: verification.reason ?? "" };
     }
   }

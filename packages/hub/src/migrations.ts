@@ -2133,6 +2133,15 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
     `,
   },
+  {
+    version: 123,
+    sql: `
+      ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

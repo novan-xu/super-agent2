@@ -407,7 +407,7 @@ function loopDefinitions() {
     {
       name: "guide_ticket",
       title: "Guide a failed ticket's worker into another round",
-      description: "Retry a failed ticket with guidance. Use message_worker while its worker is still running.",
+      description: "Retry a failed ticket, or one whose pipeline stopped without going green, with guidance. Use message_worker while its worker is still running.",
       inputSchema: {
         type: "object",
         properties: {
