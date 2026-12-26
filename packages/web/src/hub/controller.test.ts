@@ -1,9 +1,9 @@
-import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, QuestionEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, FlowRun, OwnerEntry, QuestionEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { Answer, Failure, HubApi } from "./api.js";
-import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
+import { adoptionCard, approvalCard, holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
 import { useOf } from "../live/waiting.js";
 import { PageController } from "./controller.js";
 import { PageCache } from "./page-cache.js";
@@ -53,6 +53,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     stopTicket: (id) => answer(`stop ${id}`, { ticket: ticket(id, { state: "stopped", updatedAt: 99_000 }) }),
     reviewDecision: (id, decision, review) => answer(`review ${id} ${decision} ${review.verdict}`, { ticket: ticket(id, { updatedAt: 99_000 }) }),
     decideAdoption: (id, plan, decision) => answer(`adoption ${id} ${plan} ${decision.approved}`, { decision: { id: plan, approved: decision.approved } }),
+    decideFlowApproval: (id, approval, decision) => answer(`approval ${id} ${approval} ${decision.approved} ${decision.comment ?? ""}`.trim(), { run: {} as FlowRun }),
     answerStuck: (id, request) => answer(`answer ${id} ${JSON.stringify(request)}`, { ticket: ticket(id, { state: request.answer === "resume" ? "working" : "stopped", updatedAt: 99_000 }) }),
     reassignOptions: (ticket) => answer(`reassignOptions ${ticket}`, { machines: [], choice: null }),
     waiting: () => answer("waiting", { cards: [] }),
@@ -108,6 +109,22 @@ function controller(hub: HubApi, failures: Failure[] = []): PageController {
 }
 
 describe("PageController", () => {
+  it("sends an approval decision to its flow run or adoption and removes the answered card", async () => {
+    const hub = api();
+    const page = controller(hub);
+    const flow = approvalCard(4), adoption = adoptionCard(5);
+    page.store.dispatch({ type: "server", message: { type: "waiting", cards: [flow, adoption] } });
+    expect(await page.answerApproval(flow.key, true, "ignored")).toBe(true);
+    expect(page.store.getState().waiting.cards).toEqual([adoption]);
+    expect(await page.answerApproval(adoption.key, false, " Keep it. ")).toBe(true);
+    expect(page.store.getState().waiting.cards).toEqual([]);
+    expect(hub.calls).toEqual([`approval 4 ${flow.request.id} true`, `adoption 5 ${adoption.request.id} false`]);
+    const refused = controller(api({ decideFlowApproval: () => Promise.resolve({ ok: false, error: "conflict" }) }));
+    refused.store.dispatch({ type: "server", message: { type: "waiting", cards: [flow] } });
+    expect(await refused.answerApproval(flow.key, true, "")).toBe(false);
+    expect(useOf(refused.store.getState().waiting, flow.key).failure).toBe("conflict");
+  });
+
   it("preserves a live brain model update that arrives during a list refresh", async () => {
     const pending = Promise.withResolvers<Answer<ConversationList>>();
     const page = controller(api({ conversations: () => pending.promise }));
@@ -948,6 +965,18 @@ describe("PageController", () => {
       expect(sent).toContainEqual({ type: "unwatch.ticket", ticket: 1 });
     });
 
+    it("says a ticket could not be read and reads it again when asked", async () => {
+      const source = api();
+      let down = true;
+      const { page, sent } = open(api({ ticket: (id) => down ? Promise.resolve({ ok: false, error: "network" }) : source.ticket(id) }));
+      await page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ failed: true, missing: false, ticket: null });
+      down = false;
+      await page.retryTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ failed: false, ticket: { id: 1 } });
+      expect(sent.at(-1)).toMatchObject({ type: "watch.ticket", ticket: 1 });
+    });
+
     it("sends the owner's message, 停止 and 改派 to the hub", async () => {
       const hub = api();
       const { page } = open(hub);
@@ -1121,7 +1150,7 @@ describe("PageController and the history", () => {
     expect(asked).toEqual([""]);
   });
 
-  it("asks the hub for the first page again when a ticket ends while a search is shown, and ignores one that was joined into another", async () => {
+  it("asks the hub for the first page again when a ticket ends while a search is shown, including a joined ticket", async () => {
     const asked: string[] = [];
     let answers = 0;
     const { page, deliver } = open(
@@ -1144,7 +1173,6 @@ describe("PageController and the history", () => {
       });
     });
     deliver({ type: "ticket", ticket: ended(3, 3000, { state: "stopped", joinedInto: 1 }) });
-    deliver({ type: "ticket", ticket: ended(2, 2000) });
     await changed;
     expect(ids(page)).toEqual([2, 1]);
     expect(asked).toEqual(["|", "日期|", "日期|"]);

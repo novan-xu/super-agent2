@@ -653,6 +653,15 @@ export class PageController {
     });
   }
 
+  retryTicket(ticket: number): Promise<void> {
+    if (ticket !== this.openedTicket) {
+      return Promise.resolve();
+    }
+    const detail = this.store.getState().detail;
+    this.store.dispatch({ type: "ticket.retry", ticket });
+    return detail?.paged === true || detail?.paging === "loading" ? this.readTicket(ticket) : this.loadTicket(ticket);
+  }
+
   private async loadTicket(ticket: number): Promise<void> {
     await Promise.all([this.readTicket(ticket), this.openWork(ticket)]);
   }
@@ -722,8 +731,8 @@ export class PageController {
     }
     if (detail.ok) {
       if (!isUnchanged(detail.value)) this.store.dispatch({ type: "ticket.detail", detail: detail.value });
-    } else if (detail.error === "not_found") {
-      this.store.dispatch({ type: "ticket.missing", ticket });
+    } else {
+      this.store.dispatch({ type: detail.error === "not_found" ? "ticket.missing" : "ticket.failed", ticket });
     }
   }
 
@@ -842,6 +851,24 @@ export class PageController {
     this.store.dispatch({ type: "waiting", action: { type: "sending", key, verdict } });
     const send = verdict === "release" ? this.options.api.release : this.options.api.refuse;
     const answer = await send(card.command.id, card.hold.fingerprint);
+    if (!answer.ok) {
+      this.store.dispatch({ type: "waiting", action: { type: "failed", key, failure: answer.error } });
+      return false;
+    }
+    this.store.dispatch({ type: "waiting", action: { type: "answered", key } });
+    return true;
+  }
+
+  async answerApproval(key: string, approved: boolean, comment: string): Promise<boolean> {
+    const waiting = this.store.getState().waiting;
+    const card = cardOf(waiting, key);
+    if (card === undefined || card.kind !== "approval" || !canAnswer(waiting, key)) {
+      return false;
+    }
+    this.store.dispatch({ type: "waiting", action: { type: "sending", key, verdict: approved ? "approve" : "return" } });
+    const trimmed = comment.trim();
+    const send = card.request.type === "flow" ? this.options.api.decideFlowApproval : this.options.api.decideAdoption;
+    const answer = await send(card.ticket.id, card.request.id, { approved, ...(approved || trimmed === "" ? {} : { comment: trimmed }) });
     if (!answer.ok) {
       this.store.dispatch({ type: "waiting", action: { type: "failed", key, failure: answer.error } });
       return false;

@@ -1,5 +1,5 @@
 import { providerNoteText, text } from "@super-agent2/catalog";
-import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type AdoptionDecision, cardKey, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { Component, type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, hasOlderWork, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
@@ -33,6 +33,7 @@ export interface TicketActions {
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
+  retry(ticket: number): void;
   loadOlder(): void;
 }
 
@@ -47,6 +48,7 @@ export interface TicketViewProps {
   readonly back: () => void;
   readonly ticketHref: (ticket: number) => string;
   readonly openTicket: (ticket: number) => void;
+  readonly openApproval?: (card: string) => void;
   readonly now: number;
 }
 
@@ -57,7 +59,7 @@ function githubRepository(repository: string): string {
 const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: { readonly item: Exclude<LogItem, { readonly kind: "tool" }>; readonly live: boolean; readonly last: boolean; readonly ticket: Ticket; readonly actions: TicketActions }) {
   switch (item.kind) {
     case "adoption":
-      return <AdoptionCard item={item} live={live} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
+      return <AdoptionCard item={item} live={ticket.approval?.id === item.id} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
     case "text":
       return <TextBody text={item.text} live={live && last} />;
     case "message":
@@ -500,7 +502,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
   );
 }
 
-function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
+function Panel({ ticket, known, actions, openApproval, now }: { readonly openApproval: () => void; readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
   const repository = ticketProject(ticket);
   const [open, setOpen] = useState(false);
   const phase = ticketPhase(ticket);
@@ -526,6 +528,7 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
           </button>
         </div>
         {problem === null ? null : <ProblemBox problem={problem} now={now} />}
+        {ticket.approval === undefined ? null : <button className="ui-button ui-button-variant-default ui-button-size-sm panel-approval" type="button" onClick={openApproval}><Icon name="check" />{text("ticket.openApproval")}</button>}
         <dl className="kv">
           {machine === null || engine === null ? null : (
             <>
@@ -777,7 +780,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
   );
 }
 
-export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, now }: TicketViewProps) {
+export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, openApproval, now }: TicketViewProps) {
   const entries = useMemo(() => (detail === null ? [] : timeline(detail)), [detail]);
   const following = useRef(false);
   const [ends, setEnds] = useState({ top: true, bottom: true });
@@ -890,6 +893,18 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
     setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
   };
 
+  const showApproval = () => {
+    const approval = ticket?.approval;
+    if (approval === undefined) return;
+    const plan = approval.kind === "adoption" && list.current?.querySelector('.adoption-card[data-state="pending"]');
+    if (plan) {
+      following.current = false;
+      plan.scrollIntoView({ block: "start" });
+    } else {
+      openApproval?.(cardKey("approval", approval.id));
+    }
+  };
+
   const send = useCallback(
     async (message: string, attachments: readonly string[], sendId: string) => {
       if (ticket === null) {
@@ -899,6 +914,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       return actions.message(ticket.id, message, attachments, sendId);
     },
     [actions, ticket],
+  );
+
+  const retry = detail?.failed !== true ? null : (
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => actions.retry(detail.id)}>
+      {text("read.retry")}
+    </button>
   );
 
   const backLink = popup ? null : (
@@ -916,7 +937,17 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           <div className="empty">
             <strong>{text("ticket.missing")}</strong>
           </div>
-        ) : null}
+        ) : retry === null ? (
+          <div className="empty" role="status">
+            <strong>{text("read.loading")}</strong>
+          </div>
+        ) : (
+          <div className="empty" role="alert">
+            <Icon name="alert" />
+            <strong>{text("read.failed")}</strong>
+            {retry}
+          </div>
+        )}
       </div>
     );
   }
@@ -956,6 +987,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       <div className="detail">
         <div className="detail-main">
           <HoldPlace before={detail.before} measure={holdPlace} />
+          {retry === null ? null : (
+            <div className="reason ticket-unread" role="alert">
+              <strong>{text("read.failed")}</strong>
+              {retry}
+            </div>
+          )}
           <Decisions ticket={ticket} review={actions.review} />
           <UiScreenshots reports={ticket.pullRequests.flatMap((pull) => pull.screenshots === undefined || pull.state === "closed" ? [] :
             [{ ticket: ticket.id, pullRequest: pull.number, images: pull.screenshots.images }])} />
@@ -976,7 +1013,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           {offers.reply ? <Reply key={ticket.id} ticket={ticket.id} send={send} /> : null}
         </div>
         <div className="detail-side">
-          <Panel ticket={ticket} known={known} actions={actions} now={now} />
+          <Panel ticket={ticket} known={known} actions={actions} openApproval={showApproval} now={now} />
           {ends.top && ends.bottom ? null : (
             <div className="ticket-jump" role="group" aria-label={text("ticket.timeline")}>
               <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" title={text("ticket.jumpTop")} disabled={ends.top} onClick={() => jump("top")}>

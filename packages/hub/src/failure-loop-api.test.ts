@@ -440,6 +440,20 @@ describe("the retry cap", () => {
     expect(running.tickets.moves(ticket.id).map((move) => [move.from, move.to])).toContainEqual(["stuck", "working"]);
   });
 
+  it("records a manual merge instead of opening a repair on give-up", async () => {
+    const started = await start();
+    const { running } = started;
+    const ticket = await failThreeRounds(started, 11);
+    const pull = forge.pull(repository, 17, "abc123", ["src/greet.ts"], ticket.branch ?? "work");
+    running.tickets.change((writes) => writes.setPullRequest(ticket.id, 17, { en: "Ready", zh: "已就绪" }));
+    pull.merged = true;
+    pull.open = false;
+    pull.mergeCommit = "by-hand";
+    const answered = await post(running, `/api/tickets/${ticket.id}/answer`, { at: ticket.stuck?.at ?? 0, answer: "give-up" });
+    expect(answered.status).toBe(202);
+    expect(current(running, ticket.id)).toMatchObject({ state: "merged", repairedBy: null, verification: { rule: "outside" } });
+  });
+
   it("ends the ticket when the owner gives it up, destroys nothing, and opens its repair", async () => {
     const started = await start();
     const { running, sent, conversation } = started;

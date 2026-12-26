@@ -1,7 +1,7 @@
 import type { ChoiceChange, StuckAnswer, WaitingCard } from "@super-agent2/protocol";
 import type { Failure } from "../hub/api.js";
 
-export type Verdict = "release" | "refuse" | "resume" | "give-up";
+export type Verdict = "release" | "refuse" | "resume" | "give-up" | "approve" | "return";
 
 export type CardStep = "idle" | "sending";
 
@@ -17,6 +17,7 @@ export interface CardActions {
   start(keys: readonly string[], fingerprints?: Readonly<Record<string, string>>): void;
   choose(key: string, change: ChoiceChange): void;
   answerStuck(key: string, answer: StuckAnswer, words: string): void;
+  readonly answerApproval: (key: string, approved: boolean, comment: string) => void;
 }
 
 export interface WaitingState {
@@ -73,6 +74,8 @@ function fingerprintOf(card: WaitingCard): string {
   switch (card.kind) {
     case "hold":
       return card.hold.fingerprint;
+    case "approval":
+      return card.request.id;
     case "start":
       return card.fingerprint;
     case "stuck":

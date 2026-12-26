@@ -4,12 +4,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DetailState, openDetail, receiveDetail, receiveDetailWork, receiveWorkPage } from "../live/detail.js";
-import { ticket, workEvent, workStatus } from "../live/fixtures.js";
+import { adoptionCard, approvalCard, ticket, workEvent, workStatus } from "../live/fixtures.js";
 import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.js";
 
 const actions: TicketActions = {
   stop: async () => true, reassign: async () => true, message: async () => true,
-  review: async () => true, decideAdoption: async () => true, reassignOptions: () => Promise.resolve(undefined),
+  review: async () => true, decideAdoption: async () => true, reassignOptions: () => Promise.resolve(undefined), retry: () => undefined,
   loadOlder: () => { loads += 1; },
 };
 let loads: number;
@@ -98,6 +98,35 @@ for (const origin of ["history", "tickets"] as const) {
     });
   });
 }
+
+it("names a waiting approval and leads to it", async () => {
+  const openApproval = vi.fn();
+  const waiting = approvalCard(1).ticket;
+  const detail = receiveDetail(openDetail(1), { ticket: waiting, moves: [], attempts: [], rounds: [], switches: [] });
+  await act(async () => root.render(<TicketView detail={detail} known={new Map()} actions={actions} origin="tickets" backHref="/tickets"
+    back={() => undefined} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} openApproval={openApproval} now={20_000} />));
+  expect(host.querySelector(".meta-row .status")?.textContent).toBe("等你审批");
+  await act(async () => host.querySelector<HTMLButtonElement>(".panel-approval")!.click());
+  expect(openApproval).toHaveBeenCalledExactlyOnceWith(approvalCard(1).key);
+});
+
+it("leads to the current adoption plan and closes superseded plans", async () => {
+  const { ticket, request } = adoptionCard(1);
+  if (request.type !== "adoption") throw new Error("Expected an adoption");
+  const plan = {
+    summary: request.summary, workstreams: [{ id: "beds", name: "Beds", path: "01_Beds" }],
+    moves: [], replaced: [], deletions: [], documents: [], sources: [], absolutePaths: [],
+  };
+  const detail = receiveDetailWork(receiveDetail(openDetail(1), { ticket, moves: [], attempts: [ticket.work!], rounds: [], switches: [] }),
+    [adoptionCard(2).request.id, request.id].map((id, index) => workEvent(index + 1, { kind: "adoption.plan", id, project: request.project, counts: request.counts, plan })));
+  await act(async () => root.render(<TicketView detail={detail} known={new Map()} actions={actions} origin="tickets" backHref="/tickets"
+    back={() => undefined} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={20_000} />));
+  const plans = host.querySelectorAll<HTMLElement>(".adoption-card");
+  expect([...plans].map((item) => item.dataset["state"])).toEqual(["closed", "pending"]);
+  const scroll = vi.spyOn(plans[1]!, "scrollIntoView");
+  await act(async () => host.querySelector<HTMLButtonElement>(".panel-approval")!.click());
+  expect(scroll).toHaveBeenCalledOnce();
+});
 
 describe("a long log read page by page", () => {
   const texts = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => workEvent(from + index, { kind: "text", block: `b${from + index}`, delta: `Line ${from + index}` }));

@@ -100,6 +100,7 @@
 .steer .reply .ui-button { align-self: flex-end; }
 .decisions .decision-list { display: grid; gap: var(--space-2); }
 .ticket-page .dhead h2 { font-weight: 500; }
+.ticket-page .ticket-unread { position: sticky; top: var(--space-2); z-index: 2; grid-auto-flow: column; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--surface); }
 .ticket-page .dhead .badge-mono { height: auto; min-height: 22px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ticket-page .panel-sec h3 { font-size: var(--text-sm); font-weight: 500; letter-spacing: normal; }
 .ticket-page .tl { grid-template-columns: var(--icon-md) minmax(0, 1fr); gap: var(--space-2); }
@@ -123,9 +124,8 @@
 .decisions .drow { min-width: 0; gap: var(--space-3); border: 1px solid transparent; border-radius: var(--radius-card); background: var(--surface); padding: var(--space-4); }
 .adoption-card { display: grid; gap: var(--space-2); min-width: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .adoption-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.panel-approval { justify-self: start; }
 .adoption-head h3 { margin: 0; font-size: var(--text-base); }
-.adoption-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
-.adoption-counts { display: grid; gap: 2px; margin: 0; padding-left: 1.2em; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .adoption-deletions { display: grid; gap: 4px; min-width: 0; font-size: var(--text-sm); }
 .adoption-deletions ul { display: grid; gap: 2px; margin: 0; padding-left: 1.2em; }
 .adoption-deletions li { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); overflow-wrap: anywhere; }
