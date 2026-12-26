@@ -92,21 +92,22 @@ export function createUpdater(options: UpdaterOptions): Updater {
   };
 
   const retryLater = (version: string, delay: number) => {
+    if (closed || wanted !== version) return;
     clearTimeout(retryTimer);
-    if (closed) return;
     retryTimer = setTimeout(() => {
-      if (wanted !== version || switched || preparing !== undefined) return;
+      if (wanted !== version || switched || closed) return;
       if (options.paused?.() === true) {
         retryLater(version, retry);
         return;
       }
-      startPrepare(version);
+      if (preparing === undefined) startPrepare(version);
+      else if (preparingVersion !== version) prepareAgain = version;
     }, delay);
     retryTimer.unref?.();
   };
 
   const trySwitch = () => {
-    if (ready === undefined || switched || ready.version !== wanted) {
+    if (closed || ready === undefined || switched || ready.version !== wanted) {
       return;
     }
     const busy = options.busy();
@@ -195,7 +196,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
       retryLater(version, retry);
       return;
     }
-    clearTimeout(retryTimer);
+    if (wanted === version) clearTimeout(retryTimer);
     ready = { version, main: mainIn(final) };
     trySwitch();
   };

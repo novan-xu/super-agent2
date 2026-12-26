@@ -142,7 +142,7 @@ describe("a failed program update", () => {
     await rm(shims[0]!);
     const leftover = join(modules, "@openai", ".codex-iJksdDYu");
     await mkdir(join(leftover, "node_modules"), { recursive: true });
-    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "" }, root);
+    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "codex-cli 1.0.0" }, root);
     const first = await steps.repair!([report]);
     expect(first.changed).toBe(true);
     expect(await readFile(join(folder, "cli.js"), "utf8")).toBe("old");
@@ -159,7 +159,7 @@ describe("a failed program update", () => {
     await writeFile(join(stash, "executable-0"), "old launcher");
     await writeFile(join(stash, "manifest.json"), JSON.stringify({ shims: [{ path: launcher, present: true }], done: false }));
     await rename(folder, join(stash, "package"));
-    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "" }, root);
+    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "codex-cli 1.0.0" }, root);
     expect((await steps.repair!([report])).changed).toBe(true);
     expect(await readFile(join(folder, "cli.js"), "utf8")).toBe("old");
     expect(await readFile(launcher, "utf8")).toBe("old launcher");
@@ -173,7 +173,7 @@ describe("a failed program update", () => {
     await writeFile(join(stash, "executable-0"), "older launcher");
     await writeFile(join(stash, "manifest.json"), JSON.stringify({ shims: [{ path: binary, present: true }], done: false }));
     const holder = await hold(process.execPath, join(kept, "bin"));
-    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "" }, root);
+    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "codex-cli 1.0.0" }, root);
     expect(await steps.repair!([report])).toEqual({ lines: [], changed: false });
     expect(await readdir(stash)).toContain("manifest.json");
     await stop(holder);
@@ -182,17 +182,17 @@ describe("a failed program update", () => {
     await expect(readdir(stash)).rejects.toThrow("ENOENT");
   });
 
-  it("restores the old package when the newly installed one does not run", async () => {
+  it.each(["Missing optional dependency", "The updated program did not report a version"])("restores the old package on verification failure: %s", async (reason) => {
     const { root, modules, folder, report } = await installation();
     const prober: Prober = { find: () => "npm", capture: async (_path, args) => {
       if (args[0] === "root") return modules;
       if (args[0] === "view") return "2.0.0";
-      if (args[0] === "--version") throw new Error("Missing optional dependency");
+      if (args[0] === "--version" && reason === "Missing optional dependency") throw new Error(reason);
       await mkdir(folder, { recursive: true });
       await writeFile(join(folder, "cli.js"), "broken");
       return "";
     } };
-    expect(await updating(prober, root, report).check()).toMatchObject({ state: "failed", reason: "Missing optional dependency; the previous version was kept" });
+    expect(await updating(prober, root, report).check()).toMatchObject({ state: "failed", reason: reason + "; the previous version was kept" });
     expect(await readFile(join(folder, "cli.js"), "utf8")).toBe("old");
   });
 
@@ -223,7 +223,7 @@ describe("a failed program update", () => {
         if (args[0] === "root") return modules;
         if (args[0] === "view") return "2.0.0";
         events.push(args[0]!);
-        return "";
+        return args[0] === "--version" ? "codex-cli 2.0.0" : "";
       },
     };
     const update = await systemProgramUpdateSteps(prober, root).check(report);

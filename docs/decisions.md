@@ -6099,4 +6099,3 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
 - **Why** — An hour is the interval the updater already used to accept another attempt.
 - **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
-

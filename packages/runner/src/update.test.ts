@@ -239,6 +239,20 @@ describe("a runner moving to the hub's version", () => {
     update.close();
   });
 
+  it("keeps the retry for the requested version when a different preparation finishes", async () => {
+    vi.useFakeTimers();
+    writeState(entryFiles(home), { current: oldMain, currentVersion: running, failed: { version: later, reason: "offline", at: now, permanent: false } });
+    const update = updater();
+    update.announced(next);
+    update.announced(later);
+    await update.settled();
+    expect(restarts).toBe(0);
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    await update.settled();
+    expect(readState(entryFiles(home))?.currentVersion).toBe(later);
+    update.close();
+  });
+
   it("times the next try after a failure that an earlier runner recorded, and stops when closed", async () => {
     vi.useFakeTimers();
     writeState(entryFiles(home), { current: oldMain, currentVersion: running, failed: { version: next, reason: "no network", at: now, permanent: false } });

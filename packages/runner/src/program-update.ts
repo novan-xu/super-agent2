@@ -44,7 +44,11 @@ export interface ProgramUpdateSteps {
 }
 
 export function systemProgramUpdateSteps(prober: Prober, home = homedir()): ProgramUpdateSteps {
-  const runs = (executable: string) => prober.capture(executable, ["--version"]).then(() => true, () => false);
+  const verify = async (executable: string) => {
+    const output = await prober.capture(executable, ["--version"]);
+    if (!/\b\d+\.\d+\.\d+\b/.test(output)) throw new Error("The updated program did not report a version");
+  };
+  const runs = (executable: string) => verify(executable).then(() => true, () => false);
   return {
     check: async (program) => {
       const name = packages[program.id];
@@ -80,7 +84,7 @@ export function systemProgramUpdateSteps(prober: Prober, home = homedir()): Prog
             install: async () => {
               try {
                 await prober.capture(npm, ["install", "--global", "--prefix", prefix, `${name}@${latest}`], { stderr: true });
-                await prober.capture(executable, ["--version"]);
+                await verify(executable);
               } catch (error) {
                 await Promise.allSettled([prober.settled?.(npm), prober.settled?.(executable)]);
                 throw installFailure(error);
