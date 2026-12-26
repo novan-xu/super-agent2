@@ -77,7 +77,7 @@ export function createInbox(options: { database: HubDatabase; clock: Clock; todo
       try {
         entry = options.conversations.inbox(source.topic, source.name, message);
         db.prepare("UPDATE inbox_sources SET topic = ? WHERE id = ?").run(entry.topic, source.id);
-        if (key !== undefined) db.prepare("INSERT INTO inbox_idempotency (source, key, body_hash, entry) VALUES (?, ?, ?, ?)").run(source.id, key, hash, entry.entry);
+        if (key !== undefined) db.prepare("INSERT INTO inbox_idempotency (source, key, body_hash, entry, received_at) VALUES (?, ?, ?, ?, ?)").run(source.id, key, hash, entry.entry, now);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");

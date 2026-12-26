@@ -211,12 +211,14 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   }
   fresh.sort((a, b) => a.id - b.id);
   const last = lastEventId(log);
-  if ((fresh[0]?.id ?? 0) > last) {
+  const merged = fresh.filter((event) => event.from !== undefined && event.from <= last);
+  const kept = merged.length === 0 ? log.events : log.events.filter((known) => !merged.some((event) => known.id >= (event.from ?? event.id) && known.id < event.id));
+  if ((fresh[0]?.id ?? 0) > last && kept.length === log.events.length) {
     let attempts = log.attempts;
     for (const event of fresh) {
       attempts = fold(attempts, event);
     }
     return { ticket: log.ticket, events: [...log.events, ...fresh], attempts };
   }
-  return rebuild(log.ticket, [...log.events, ...fresh].sort((a, b) => a.id - b.id));
+  return rebuild(log.ticket, [...kept, ...fresh].sort((a, b) => a.id - b.id));
 }

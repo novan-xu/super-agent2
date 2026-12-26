@@ -1,4 +1,4 @@
-import { adoptionDecisionText, type AdoptionPlan } from "@super-agent2/protocol";
+import { adoptionDecisionText, type AdoptionPlan, type StoredWorkEvent } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { workEvent } from "./fixtures.js";
 import { emptyLog, lastEventId, receiveWork } from "./work.js";
@@ -100,5 +100,16 @@ describe("a worker's log", () => {
     ]);
     const next = receiveWork(log, [workEvent(3, { kind: "text", block: "b", delta: "b" })]);
     expect(next.attempts[0]?.items[0]).toBe(log.attempts[0]?.items[0]);
+  });
+});
+
+describe("text the hub has merged", () => {
+  it("replaces the pieces a page already holds", () => {
+    const piece = (id: number, delta: string, from?: number): StoredWorkEvent => ({ id, ticket: 1, attempt: 1, seq: id, at: id, ...(from === undefined ? {} : { from }), event: { kind: "text", block: "a", delta } });
+    const partial = receiveWork(emptyLog(1), [piece(1, "one "), piece(2, "two ")]);
+    const merged = receiveWork(partial, [piece(4, "one two three four", 1)]);
+    expect(merged.events.map((event) => event.id)).toEqual([4]);
+    expect(merged.attempts[0]?.items).toEqual([{ kind: "text", key: "1:text:a", at: 4, text: "one two three four" }]);
+    expect(receiveWork(partial, [piece(3, "three")]).events.map((event) => event.id)).toEqual([1, 2, 3]);
   });
 });

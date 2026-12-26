@@ -3,6 +3,7 @@ import type { ClientHttp2Session, Http2Session, ServerHttp2Stream, OutgoingHttpH
 import type { Readable } from "node:stream";
 import { FlowDefinition, FlowId, largestMessageBytes, ProjectName, MemoryId, principleLimit, RepositoryName, Revision, sharedMemoryLimit } from "@super-agent2/protocol";
 import { z } from "zod";
+import { type Clock, systemClock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 
 export const peerExchangePath = "/peer/exchange";
@@ -80,7 +81,7 @@ export interface PeerQueue {
   receive(source: PeerSource, delivery: Delivery, apply: () => (() => void) | undefined): void;
 }
 
-export function createPeerQueue(database: HubDatabase, targets: () => readonly string[], delivered?: (target: string, payload: PeerPayload) => (() => void) | undefined): PeerQueue {
+export function createPeerQueue(database: HubDatabase, targets: () => readonly string[], delivered?: (target: string, payload: PeerPayload) => (() => void) | undefined, clock: Clock = systemClock): PeerQueue {
   const db = database.connection;
   const enqueue = db.prepare(`
     INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)
@@ -91,7 +92,7 @@ export function createPeerQueue(database: HubDatabase, targets: () => readonly s
     ORDER BY seq LIMIT 1
   `);
   const ack = db.prepare("DELETE FROM peer_outbox WHERE target = ? AND id = ? RETURNING payload");
-  const receipt = db.prepare("INSERT OR IGNORE INTO peer_receipts (source, id) VALUES (?, ?)");
+  const receipt = db.prepare("INSERT OR IGNORE INTO peer_receipts (source, id, received_at) VALUES (?, ?, ?)");
   const commit = (write: () => (() => void) | undefined) => {
     db.exec("BEGIN IMMEDIATE");
     let publish;
@@ -132,7 +133,7 @@ export function createPeerQueue(database: HubDatabase, targets: () => readonly s
       const row = ack.get(target, id);
       return row && delivered?.(target, Payload.parse(JSON.parse(String(row.payload))));
     }),
-    receive: (source, delivery, apply) => commit(() => receipt.run(source.id, delivery.id).changes > 0 ? apply() : undefined),
+    receive: (source, delivery, apply) => commit(() => receipt.run(source.id, delivery.id, clock.now()).changes > 0 ? apply() : undefined),
   };
 }
 

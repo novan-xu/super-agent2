@@ -345,6 +345,7 @@ export const StoredWorkEvent = z.object({
   attempt: Attempt,
   seq: Seq,
   at: z.number().int(),
+  from: z.number().int().positive().optional(),
   event: WorkEvent,
 });
 export type StoredWorkEvent = z.infer<typeof StoredWorkEvent>;

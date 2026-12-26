@@ -22,6 +22,7 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Docker client settings | `/share/Container/superagent2/.docker` |
 | Copies of `authorized_keys` taken before a change | `/share/Container/superagent2/backups` |
 | Hub database | volume `superagent2-hub-data` (`hub.sqlite`) |
+| Archived work logs and command output | volume `superagent2-hub-data`, folder `archive`; part of the hub's data, never pruned, and not part of a release's database backup, see [Log archives](design.md#log-archives) |
 | Brain's token to the hub | volume `superagent2-brain-link`, made by the hub at its first start |
 | The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, and not part of a release's database backup |
 | Hub's home folder (`known_hosts`, `gh` and `git` settings) | volume `superagent2-hub-home` |
@@ -82,6 +83,10 @@ It needs neither the hub nor the brain:
 4. switches: the old images become `previous`, the new ones `current`, `src` becomes `src.previous`, and the release's `deploy.sh` and `compose.yaml` are installed;
 5. starts the target release’s other default Compose services, then the hub and waits until `/health` answers with the new commit; starts the brain and waits until it is linked;
 6. on failure goes back: stops both, restores the database from the backup when the new hub left it at a higher migration than the previous hub knows (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
+
+The database points to the files in the `archive` folder, so copy or move the two together.
+Going back to an earlier database leaves the files in place, and the next archive run uses them again.
+The first start after the first complete archive run compacts the database before the hub answers its health check, which the hub's log reports.
 
 To go back to the version before the running one:
 
@@ -239,7 +244,7 @@ Steps, once, in the Cloudflare dashboard (Zero Trust):
    In 设置 › 连接, create a source and save the displayed command and credentials immediately; the secret is shown only once.
    To revoke a source, use its 撤销 button; if Cloudflare deletion fails, the hub still refuses it and the token must also be deleted in Cloudflare.
    Send JSON to `/inbox/message` with `text` (up to 16,000 characters) and optional `title` and HTTP or HTTPS `link`.
-   A caller may provide `Idempotency-Key` for safe retries, and each source is limited to 60 new messages per minute per hub process.
+   A caller may provide `Idempotency-Key` for safe retries within 90 days, and each source is limited to 60 new messages per minute per hub process.
    Verify that an unauthenticated request is refused at Cloudflare, then use the displayed command and check 日常 and push notifications.
 
 To check, from a machine with no credentials: `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/runner/install` must not print 200 (Cloudflare refuses it before the hub sees it), and the same address opened in the owner's signed-in browser must not show a script either.

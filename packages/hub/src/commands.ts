@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { CredentialSource } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
+import { type ArchiveSegment, createLogArchives } from "./log-archives.js";
 import { type Execution, type ExecutionEnd, fixedTargets, isTargetDirectory, type Target, type TargetDirectory } from "./targets.js";
 
 export type GateDecision = { readonly kind: "allow" } | { readonly kind: "drop"; readonly reason: string };
@@ -51,6 +52,7 @@ export interface CommandServiceOptions {
   readonly targets: readonly Target[] | TargetDirectory;
   readonly credentials: CredentialSource;
   readonly gate?: CommandGate;
+  readonly report?: (line: string) => void;
 }
 
 export const interruptedReason = text("command.reason.interrupted");
@@ -139,6 +141,17 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   const selectOutput = connection.prepare(
     "SELECT seq, stream, data, at FROM command_output WHERE command_id = ? AND seq > ? ORDER BY seq",
   );
+
+  const selectRange = connection.prepare("SELECT seq, stream, data, at FROM command_output WHERE command_id = ? AND seq BETWEEN ? AND ? ORDER BY seq");
+  const archives = createLogArchives(options.database);
+  const archivedOutput = (id: string, segment: ArchiveSegment): unknown[] => {
+    try {
+      return archives.read(segment);
+    } catch (error) {
+      options.report?.(`The archived output of command ${id} could not be read, so only its head and tail are shown: ${messageOf(error)}`);
+      return selectRange.all(id, segment.first_id, segment.last_id);
+    }
+  };
 
   const emit = (event: CommandEvent) => {
     for (const listener of listeners) {
@@ -320,11 +333,12 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     get,
     list: (limit = 50) => selectCommands.all(limit).map(toRecord),
     hasRunning: () => [...active.values()].some((entry) => entry.execution !== undefined),
-    output: (id, after = 0) =>
-      selectOutput.all(id, after).map((row) => {
-        const value = OutputRow.parse(row);
-        return OutputChunk.parse({ command: id, ...value });
-      }),
+    output: (id, after = 0) => {
+      const segments = archives.segments("command", id);
+      const rows = segments.filter((segment) => segment.last_id > after).flatMap((segment) => archivedOutput(id, segment));
+      rows.push(...selectOutput.all(id, Math.max(after, segments.at(-1)?.last_id ?? 0)));
+      return rows.map((row) => OutputChunk.parse({ command: id, ...OutputRow.parse(row) })).filter((chunk) => chunk.seq > after);
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
