@@ -613,13 +613,16 @@ describe("vendor self-updates", () => {
     const executable = join(bin, "codex");
     await symlink(join(folder, "cli.js"), executable);
     const calls: string[][] = [];
-    const prober: Prober = { find: () => "npm", capture: async (_path, args) => {
-      calls.push([...args]);
+    const prober: Prober = { find: () => "npm", capture: async (path, args) => {
+      calls.push([path, ...args]);
       return args[0] === "root" ? join(prefix, "elsewhere", "node_modules") : "2.0.0";
     } };
     const update = await systemProgramUpdateSteps(prober).check({ ...report, path: executable });
     await update?.install();
-    expect(calls.at(-1)).toEqual(["install", "--global", "--prefix", await realpath(prefix), "@openai/codex@2.0.0"]);
+    expect(calls.slice(-2)).toEqual([
+      ["npm", "install", "--global", "--prefix", await realpath(prefix), "@openai/codex@2.0.0"],
+      [executable, "--version"],
+    ]);
   });
 });
 
