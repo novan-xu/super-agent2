@@ -6573,3 +6573,21 @@ This changes when the release of "The NAS owns a release through recovery" backs
 - **Chosen** — After the upgrade, a session saved earlier keeps its position and gets the open ticket lines once more.
 - **Why** — The hub had not recorded which ticket lines it saw.
 - **Other options** — Drop the saved sessions and seed every topic again.
+
+## 2026-12-26 — Daily backup of the hub's data (#798)
+
+- **Chosen** — The hub copies its own database with SQLite's online backup API and its kept files into a separate Docker volume on the NAS's existing disk, unencrypted.
+- **Why** — The owner required the existing disk.
+  The hub already sees every file, has no way into the NAS host, and a volume needs nothing installed beside the Compose project.
+- **Other options** — Another disk or a Mac would survive the loss of the NAS disk, and copies that leave the NAS would need encryption.
+  A NAS share would let the owner browse the copies over the network, and needs a folder prepared with the hub's ownership.
+  `VACUUM INTO` would block the hub for the whole copy.
+
+- **Chosen** — Keep the database copies uncompressed and whole, and hard-link each file whose content matches the previous copy.
+- **Why** — Restoring is a plain file copy, and comparing content needs no trust in file times.
+- **Other options** — Compressed database copies would use much less disk and add a step to every run and restore.
+  Comparing size and modification time would read less and could miss a change.
+
+- **Chosen** — Files added, changed or removed during a run do not fail it.
+- **Why** — Uploads and log archiving go on while the hub runs, and each would otherwise raise a false alarm.
+- **Other options** — Pausing writes would give an exact copy and stop the hub's work for the length of the run.
