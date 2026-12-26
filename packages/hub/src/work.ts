@@ -1333,7 +1333,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     ((): void => {
       id = Number(insertEvent.run(attempt.ticket_id, attempt.attempt, message.seq, message.at, JSON.stringify(event), receivedAt).lastInsertRowid);
       updateSeq.run(message.seq, attempt.ticket_id, attempt.attempt);
-      if (event.kind === "message") {
+      if (event.kind === "message" && event.waiting !== true) {
         messages.delivered(attempt.ticket_id, event.id);
         if (event.from === "brain") options.workerQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
       }

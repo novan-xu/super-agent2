@@ -1344,6 +1344,7 @@ A message may be attachments alone.
   It hands a file on to a worker by its attachment id, as material of a task ticket or with a message.
 - A file sent to a worker travels to its machine over the runner's link, in parts the runner asks for, and lands in the ticket's folder outside the worktree, so it is never committed by accident.
   A message for a worker whose machine is away is kept by the hub and given again whenever the machine comes back, until the worker has it.
+  A message the runner holds for the worker's next turn is marked on the ticket page as not yet with the worker.
 - A download is always a download: served as an attachment, with `nosniff` and a sandbox, and an image is shown as an image only for the types every browser and program read as images.
 - Nothing is pruned.
 

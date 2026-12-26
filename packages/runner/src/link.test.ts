@@ -176,6 +176,7 @@ describe("the runner's link", () => {
       held: () => [],
       busy: () => 0,
       receive: (message: unknown) => void received.push(message),
+      connected: () => undefined,
       disconnected: () => undefined,
       idle: () => Promise.resolve(),
       close: () => Promise.resolve(),
@@ -234,11 +235,13 @@ describe("the runner's link", () => {
   it("lists its workers in its hello, hands work messages to them, and keeps them running when the link drops", async () => {
     const hub = fakeHub();
     const received: unknown[] = [];
+    const links: string[] = [];
     const works = {
       held: () => [{ ticket: 4, attempt: 2, last: 17, live: true, ended: false }],
       busy: () => 1,
       receive: (message: unknown) => void received.push(message),
-      disconnected: () => undefined,
+      connected: () => void links.push("connected"),
+      disconnected: () => void links.push("disconnected"),
       idle: () => Promise.resolve(),
       close: () => Promise.resolve(),
     };
@@ -247,6 +250,7 @@ describe("the runner's link", () => {
     const socket = await hub.until(() => hub.sockets[0]);
     socket.events.open();
     expect(socket.sent).toEqual([{ type: "hello", protocol: protocolVersion, machine: report, works: [{ ticket: 4, attempt: 2, last: 17, live: true, ended: false }] }]);
+    expect(links).toEqual([]);
     socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
     socket.events.message(JSON.stringify({ type: "work.sync", ticket: 4, attempt: 2, after: 10 }));
     socket.events.message(JSON.stringify({ type: "work.stop", ticket: 4, save: false, remove: true }));
@@ -258,6 +262,7 @@ describe("the runner's link", () => {
     expect(socket.sent.at(-1)).toMatchObject({ type: "work.event", seq: 18 });
     socket.events.close(1006, "");
     expect(received).toHaveLength(2);
+    expect(links).toEqual(["connected", "disconnected"]);
     await link.close();
   });
 
