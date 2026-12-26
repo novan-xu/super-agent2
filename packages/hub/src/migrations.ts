@@ -2128,6 +2128,14 @@ export const migrations: readonly Migration[] = [
   {
     version: 122,
     sql: `
+      ALTER TABLE peer_receipts ADD COLUMN refusal TEXT;
+      ALTER TABLE flow_sync ADD COLUMN refusal TEXT;
+      ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
+    `,
+  },
+  {
+    version: 123,
+    sql: `
       ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
       CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
     `,
