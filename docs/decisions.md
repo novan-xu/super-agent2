@@ -5951,3 +5951,17 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
   A retry limit would turn a long outage into a refusal.
 - **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
+
+## 2026-12-25 — The seed's topic board keeps to current topics (#788)
+
+- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
+  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
+  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
+  Merging a topic that was already archived dates its archive from the merge.
+  The per-turn board changes are unfiltered.
+- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
+  A handover left an archived topic on it under the owner's whole sentence.
+  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
+- **Other options** — A count limit would drop active topics.
+  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
+  Deleting shells or adding a column for them needs a data change that a query condition avoids.
