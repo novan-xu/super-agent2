@@ -1,17 +1,18 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { windowsPowerShell } from "@super-agent2/programs";
 import type { CleanupReport } from "@super-agent2/protocol";
+import type { WindowsProcess } from "./cleanup-processes.js";
 import type { Desktop } from "./cleanup-targets.js";
 import { findExecutable } from "./programs.js";
 import type { Removals } from "./removals.js";
 
 export interface Activity {
-  processes: string;
+  processes: string | readonly WindowsProcess[];
   open(path: string): boolean;
 }
 
@@ -28,13 +29,34 @@ export interface CleanupSystem {
 const execute = promisify(execFile);
 const probe = async (file: string, args: string[]) => (await execute(file, args, { timeout: 30000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 })).stdout;
 const privatePath = (path: string) => path.replace(/^\/var\//, "/private/var/");
+const exclusiveShare = 0x10000000;
+
+function heldOpen(path: string): boolean {
+  try {
+    if (process.platform !== "win32" || !lstatSync(path).isFile()) return false;
+    closeSync(openSync(path, constants.O_RDONLY | exclusiveShare));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+const processQuery = [
+  "$ErrorActionPreference='Stop'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Property ProcessId,Name,ExecutablePath,CommandLine | Select-Object ProcessId,Name,ExecutablePath,CommandLine)",
+].join("; ");
+
+function windowsProcesses(output: string): WindowsProcess[] {
+  const rows = JSON.parse(output) as { ProcessId: number; Name: string; ExecutablePath: string | null; CommandLine: string | null }[];
+  if (!Array.isArray(rows) || !rows.length || rows.some((row) => typeof row.Name !== "string")) throw new Error("No process list");
+  return rows.map((row) => ({ id: row.ProcessId, name: row.Name, path: row.ExecutablePath ?? undefined, command: row.CommandLine ?? undefined }));
+}
 
 export async function readActivity(platform: Desktop, read = probe): Promise<Activity> {
   if (platform === "win32") {
-    const processes = await read(windowsPowerShell(process.env), ["-NoProfile", "-NonInteractive", "-Command",
-      "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Property Name,CommandLine | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"]);
-    if (!processes.trim()) throw new Error("No process list");
-    return { processes, open: () => false };
+    const output = await read(windowsPowerShell(process.env), ["-NoProfile", "-NonInteractive", "-Command", processQuery]);
+    return { processes: windowsProcesses(output), open: heldOpen };
   }
   const processes = await read("/bin/ps", ["-axww", "-o", "comm=,args="]);
   const output = await read("/usr/sbin/lsof", ["-nP", "-F0n"]);
