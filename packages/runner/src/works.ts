@@ -702,7 +702,7 @@ export function createWorks(options: WorksOptions): Works {
           return { ok: false, problem: `Write the lane hand-back as valid JSON at ${work.paths.handback}.` };
         }
         const result = LaneHandback.safeParse(raw);
-        if (!result.success) return { ok: false, problem: `Give a checked lane head, fullCheck: true and a bilingual summary. ${result.error.message}` };
+        if (!result.success) return { ok: false, problem: `Give a checked lane head, check: \"quick\" or \"targeted\" and a bilingual summary. ${result.error.message}` };
         const lane = result.data;
         if (lane.outcome === "failed") return { ok: true, event: { kind: "failed", failure: "no-pull-request", reason: lane.report.en, report: lane.report } };
         const git = gitFor(task, work.paths.shared);
@@ -1229,8 +1229,10 @@ export function createWorks(options: WorksOptions): Works {
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
     if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
-    if ("repository" in task && task.hubVerifies && !task.integrationBranch && !task.batchClose && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
-    if ("repository" in task && (task.integrationBranch || task.batchClose)) delete environment.SUPERAGENT2_HUB_VERIFIES;
+    if ("repository" in task && task.integrationBranch) {
+      environment.SUPERAGENT2_HUB_VERIFIES = "1";
+      environment.SUPERAGENT2_CHECK_BASE = `refs/remotes/${trackingRemote(work.paths)}/${task.integrationBranch}`;
+    } else if ("repository" in task && task.hubVerifies && !task.batchClose && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
     const boundary = work.record.kind === "task" ? work.boundary : undefined;

@@ -534,7 +534,7 @@ The database, page routes, runner messages and folder paths use the stable inter
    A worker process that survives two kills is logged with its PID, kept for the next cleanup and no longer waited for.
    A `work.json` the runner cannot read is logged, the hub marks the attempt lost, and a later removal still deletes the ticket's folder and releases its local run lock.
    Before starting or resuming a code worker, the runner checks the issue state on GitHub and marks any issue already closed as requiring no work.
-   A lane worker integrates the latest batch head, resolves conflicts and runs the full local check before handing back its pushed commit.
+   A lane worker integrates the latest batch head, resolves conflicts and runs the quick check before handing back its pushed commit.
    The hub fast-forwards the integration branch and releases dependent lanes.
    The following pull request steps describe the existing direct path for chains outside batches.
    On that path the worker works through the chain's issues in order, runs the tests itself, and resolves conflicts with the default branch itself.
@@ -744,10 +744,13 @@ Independent lanes start in parallel subject to the usual machine constraints.
 An `after` wait releases when the preceding lane reaches the integration branch, so the next worktree fetches that result.
 A lane added after start carries a late flag and starts automatically once its defaults and dependencies are ready.
 
+Inside a batch the full check runs once, on the closing ticket.
 A lane worker pushes its own branch and reports its checked SHA and decisions.
-The runner checks the local branch and HEAD and requires confirmation of a full local check.
+Its hand-back states which check ran: the repository's quick mode, or the checks the worker picked for its change where there is no quick mode.
+The runner checks the local branch and HEAD, and still accepts the `fullCheck: true` hand-back of the earlier form.
+The runner sets `SUPERAGENT2_HUB_VERIFIES=1` for every lane session and names the integration branch's tracking ref in `SUPERAGENT2_CHECK_BASE`, so that a quick mode selects tests by the lane's own changes.
 The hub checks the pushed ref and serializes non-forced fast-forwards per batch.
-Divergence sends the same worker back to merge the latest integration head, resolve conflicts and repeat the full check without using a guided round.
+Divergence sends the same worker back to merge the latest integration head, resolve conflicts and run the lane check again without using a guided round.
 The database preserves branch creation, submissions and outstanding ref updates so a restart can reconcile a lost GitHub response before retrying.
 There is no per-lane pull request or Woodpecker verification.
 A merged lane records integration into the batch only.
@@ -1599,7 +1602,8 @@ The owner's branch, index, files, and repository config stay intact.
 Git identity and credentials are scoped to the worker session.
 For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow that allows pull requests without requiring a particular branch or path on the repository's default branch and records the promised branch with the attempt.
 Later attempts on the same branch must still satisfy that commitment.
-The runner sets `SUPERAGENT2_HUB_VERIFIES=1` only for a non-contributor code session with that commitment.
+The runner sets `SUPERAGENT2_HUB_VERIFIES=1` for a non-contributor code session with that commitment, and for every [batch](#batches) lane, whose full check is the closing worker's.
+A closing session runs without it.
 The worker's checks and Git hooks inherit it, while verification commands, contributor work, tasks, deployments and local projects run without it.
 
 The worker's brief and `SUPERAGENT2_ARTIFACTS_DIR` identify the directory for build outputs, test reports, and other large generated files.

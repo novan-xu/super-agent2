@@ -34,6 +34,21 @@ it("requires an explicit hub signal and lets the full flag override it", () => {
   });
 });
 
+it("measures a lane against its integration branch and falls back to the default branch", () => {
+  git("switch", "-qc", "integration");
+  writeFileSync(join(root, "ui/other-lane"), "");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "Other lane");
+  git("switch", "-qc", "lane");
+  writeFileSync(join(root, "own"), "");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "Own lane");
+  const plan = checkPlan(root, "1", [], "refs/heads/integration");
+  expect(plan.base).toBe(git("rev-parse", "integration"));
+  expect(plan.steps).not.toContain("layout");
+  expect(checkPlan(root, "1", [], "refs/heads/missing").base).toBe(git("rev-parse", "main"));
+});
+
 it("includes layout for untracked UI files and for a committed rename out of the UI", () => {
   writeFileSync(join(root, "ui/.added"), "");
   expect(checkPlan(root, "1", []).steps).toContain("layout");

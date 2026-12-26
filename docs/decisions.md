@@ -6043,3 +6043,28 @@ Assuming a valid account from the installed executable could route a job to a si
   A worktree the ticket may have had stays, and so does a folder that holds the move log of an unfinished adoption.
 - **Why** — Without a readable record the runner cannot tell whether a worktree holds wanted work or which checkout it belongs to.
 - **Other options** — Report damaged records to the hub as held work, which needs a protocol change, or guess the worktree's path and delete it.
+
+## 2026-12-26 — Lanes run the quick check, and the batch's closing runs the full one (#808)
+
+- **Chosen** — A lane worker hands back after the quick check, and repeats only that after another lane is integrated.
+  The closing ticket keeps the full local check and the batch pull request keeps its verification.
+  This supersedes the full local check on lane heads in "Parallel lanes on a repository integration branch" (2026-12-15).
+  Every lane session gets `SUPERAGENT2_HUB_VERIFIES=1`, whether or not the repository declares a check.
+- **Why** — The owner requires that the full check run once per batch.
+  A full check of about 40 minutes per lane, repeated after every fast-forward, let a batch integrate about one lane per check and kept the machines full.
+  The closing worker runs the full check in every repository, so a lane needs no promise from the hub.
+- **Other options** — Keep the full check for lanes with conflicts, or have the hub merge clean divergences itself.
+  The first breaks the owner's rule, and the second would integrate a combination that no worker has checked.
+
+- **Chosen** — The hand-back file states `check` as `quick`, `targeted` or `full`, and the runner reads the earlier `fullCheck: true` as `full`.
+  The event the runner sends the hub is unchanged.
+  The hub's retry note asks for the check the lane's brief describes.
+- **Why** — Runners update only when idle and lane sessions remember the earlier form.
+  A runner that has not updated still tells its lane to run the full check and refuses any other hand-back, so a note asking for the quick check would contradict it.
+- **Other options** — Send the check level to the hub and record it, or refuse the earlier form.
+
+- **Chosen** — A lane's quick check compares against the integration branch, through `SUPERAGENT2_CHECK_BASE`.
+  Conflicts and changes of wide reach get whatever further targeted tests the worker judges necessary.
+- **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
+  Tests that only other lanes' changes affect are left to the closing check.
+- **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.

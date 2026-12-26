@@ -11,10 +11,11 @@ function git(root, ...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-export function checkPlan(root, signal, args) {
+export function checkPlan(root, signal, args, laneBase) {
   if (signal !== "1" || args.includes("--full")) return { steps: fullSuite };
   let base;
-  for (const ref of ["refs/remotes/superagent2/HEAD", "refs/remotes/origin/HEAD", "refs/heads/main"]) {
+  const refs = ["refs/remotes/superagent2/HEAD", "refs/remotes/origin/HEAD", "refs/heads/main"];
+  for (const ref of laneBase ? [laneBase, ...refs] : refs) {
     try {
       base = git(root, "merge-base", ref, "HEAD").trim();
       break;
@@ -36,8 +37,8 @@ export function checkPlan(root, signal, args) {
 }
 
 if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  const plan = checkPlan(process.cwd(), process.env.SUPERAGENT2_HUB_VERIFIES, process.argv.slice(2));
-  if (plan.quick) console.log("Quick check: the hub runs the full check on the pull request head.");
+  const plan = checkPlan(process.cwd(), process.env.SUPERAGENT2_HUB_VERIFIES, process.argv.slice(2), process.env.SUPERAGENT2_CHECK_BASE);
+  if (plan.quick) console.log("Quick check: the full check runs later, on the head that is merged.");
   for (const step of plan.steps) {
     if (step === "affected-tests") {
       execFileSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--changed", plan.base, "--passWithNoTests"], { stdio: "inherit" });

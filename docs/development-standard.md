@@ -82,6 +82,7 @@ Contributor-mode repositories follow their project owner's rules alone.
 Declare the full command in `.superagent2/check.json` or configure Woodpecker to run the full check on the pull request head.
 The hub checks the default branch for a declaration or an active Woodpecker workflow before offering quick mode for a code ticket.
 The runner sets `SUPERAGENT2_HUB_VERIFIES=1` in that worker session and its child processes.
+It also sets it for every batch lane, because the batch's closing worker runs the full check once for all lanes, and names the integration branch's tracking ref in `SUPERAGENT2_CHECK_BASE` for the quick subset to compare against.
 The repository's check command then runs a quick subset covering the change unless the caller explicitly requests a full check.
 A pre-push hook seeing the signal skips its full check and still runs every fast content or secret guard.
 Without the signal the check command runs its usual full suite.
