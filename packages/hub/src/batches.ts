@@ -90,7 +90,7 @@ export function createBatches(options: BatchOptions) {
     });
   }
 
-  function blockers(writes: TicketWrites, node: string, starting: boolean): string[] {
+  function blockers(writes: TicketWrites, node: string, starts?: Map<string, string[]>): string[] {
     if (node.startsWith("b:")) {
       const code = node.slice(2);
       const state = get(code)?.state;
@@ -104,31 +104,37 @@ export function createBatches(options: BatchOptions) {
     const next = ticket.waits.filter((wait) => !wait.waived)
       .map((wait) => `${wait.deployment || writes.get(wait.ticket)?.localBuild ? "d" : "t"}:${wait.ticket}`);
     if (batch?.state === "queued") next.push(`b:${(find.get(batch.repository, batch.urgent, "open") as Batch | undefined)!.code}`);
-    if (starting && batch?.state === "open" && unstarted(ticket)) next.push(...heldStart(writes, batch.code));
+    if (starts && batch?.state === "open" && unstarted(ticket)) {
+      const held = starts.get(batch.code) ?? heldStart(writes, batch.code);
+      starts.set(batch.code, held);
+      next.push(...held);
+    }
     return next;
   }
 
   function waitingCycle(writes: TicketWrites, ids: readonly number[], starting: boolean): string[] | undefined {
-    const siblings = starting ? ids.flatMap((id) => {
-      const code = writes.get(id)?.lane?.batch;
-      return code ? members(code).filter((member) => unstarted(writes.get(member)!)) : [];
-    }) : [];
-    for (const start of new Set([...ids, ...siblings].flatMap((id) => [`t:${id}`, `d:${id}`]))) {
-      const from = new Map<string, string>();
-      const queue = [start];
-      for (const node of queue) {
-        for (const next of blockers(writes, node, starting)) {
-          if (next === start) {
-            const path = [node, start];
-            while (path[0] !== start) path.unshift(from.get(path[0]!)!);
-            return path;
-          }
-          if (!from.has(next)) {
-            from.set(next, node);
-            queue.push(next);
-          }
-        }
+    const starts = starting ? new Map<string, string[]>() : undefined;
+    const done = new Set<string>();
+    const path: string[] = [];
+    const positions = new Map<string, number>();
+    function visit(node: string): string[] | undefined {
+      if (done.has(node)) return;
+      const at = positions.get(node);
+      if (at !== undefined) return [...path.slice(at), node];
+      positions.set(node, path.length);
+      path.push(node);
+      for (const next of blockers(writes, node, starts)) {
+        const cycle = visit(next);
+        if (cycle) return cycle;
       }
+      path.pop();
+      positions.delete(node);
+      done.add(node);
+      return undefined;
+    }
+    for (const id of ids) {
+      const cycle = visit(`t:${id}`) ?? visit(`d:${id}`);
+      if (cycle) return cycle;
     }
     return undefined;
   }
@@ -163,10 +169,12 @@ export function createBatches(options: BatchOptions) {
     for (;;) {
       const cycle = waitingCycle(writes, [...ids, ...deferred], false);
       if (!cycle) break;
-      const blocked = cycle.flatMap((node, index) => {
+      const blocked = cycle.slice(0, -1).flatMap((node, index) => {
         const batch = node.startsWith("b:") ? get(node.slice(2)) : undefined;
         const ticket = batch?.state === "open" ? writes.get(nodeId(cycle[index + 1]!)) : undefined;
-        return batch && ticket?.state === "pending" ? [{ batch, ticket }] : [];
+        if (!batch || ticket?.state !== "pending" || deferred.includes(ticket.id)) return [];
+        const before = cycle.at(index === 0 ? -2 : index - 1);
+        return before === `d:${ticket.id}` ? [] : [{ batch, ticket }];
       })[0];
       if (!blocked) throw cycleError(writes, cycle, name);
       const { batch, ticket } = blocked;

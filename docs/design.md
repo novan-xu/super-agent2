@@ -763,14 +763,16 @@ GitHub issues stay open for the final batch pull request.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
-It keeps an inherited start only while it holds unfinished lanes of that start, and it stops when it holds no unfinished lane.
-
-Batches never wait for each other.
-The hub follows every wait, deployment wait and batch order across repositories after each arrangement, choice of defaults and move.
-A pending lane that depends on its own open batch closing goes to the next batch, and stays late only when that batch holds unfinished lanes of an owner's start.
-When no placement lets every batch finish or start, the hub refuses the change and names the waits in the cycle.
-A manual move is refused rather than moving further lanes.
+It keeps an inherited start only while it holds unfinished lanes of that start.
+If all its lanes have stopped, it stops too.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
+
+The hub checks for circular waits across repositories after each arrangement, choice of defaults and move.
+It follows ticket and deployment dependencies as well as the order in which batches can start and close.
+When a pending lane needs a result from a deferred lane, the hub places it in the next batch too.
+It keeps its automatic start only if that batch still has unfinished work the owner started.
+If a cycle remains or a manual move would create one, the hub refuses the change and describes the cycle.
+
 Changes already integrated are fixed forward.
 When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
 A batch with no remaining work or merged changes stops.

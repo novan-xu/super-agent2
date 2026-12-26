@@ -603,6 +603,43 @@ it("refuses an arrangement or a move that would make batches wait for each other
   expect(batch(a)).not.toBe(next);
 });
 
+it("breaks a deployment cycle across repositories by separating the consumer from its prerequisite", () => {
+  const other = "novan-xu/other-sandbox";
+  const api = file(1);
+  const client = file(2, other);
+  const consumer = file(3);
+  const result = hub.chains.arranger.arrange([
+    { name: "consumer", repository, issues: [3], after: ["client"], afterDeployment: true },
+    { name: "client", repository: other, issues: [2], after: ["api"], afterDeployment: true },
+    { name: "api", repository, issues: [1] },
+  ]);
+  expect(result).toMatchObject({ ok: true });
+  const batches = hub.chains.batches!;
+  expect(batches.get(batch(api.id))?.state).toBe("open");
+  expect(batches.get(batch(client.id))?.state).toBe("open");
+  expect(batches.get(batch(consumer.id))?.state).toBe("queued");
+});
+
+it("rolls back a cross-repository deployment cycle when the consumer is already queued", () => {
+  const other = "novan-xu/other-sandbox";
+  const first = add(1);
+  const api = add(2);
+  const consumer = add(3);
+  const client = file(4, other);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(api);
+  batches.moveToNext(consumer);
+  const result = hub.chains.arranger.arrange([
+    { name: "consumer", repository, issues: [3], after: ["client"], afterDeployment: true },
+    { name: "client", repository: other, issues: [4], after: [api], afterDeployment: true },
+  ]);
+  expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("chain consumer waits for chain client to deploy") });
+  expect(read(client.id).lane).toBeUndefined();
+  expect(read(consumer).waits).toEqual([]);
+  expect(batches.members(next)).toEqual([api, consumer]);
+  expect(batches.get(batch(first))?.state).toBe("open");
+});
+
 it("refuses a move that would keep a batch from being started", () => {
   const other = "novan-xu/other-sandbox";
   const ids = [file(1), file(2), file(3, other), file(4, other)];
