@@ -102,6 +102,9 @@ export const FlowToolGroup = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
 export const FlowPosition = z.strictObject({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) });
 export type FlowPosition = z.infer<typeof FlowPosition>;
 
+export const defaultFlowTimeoutMinutes = 30;
+export const FlowTimeoutMinutes = z.number().int().positive().max(Math.floor(2_147_483_647 / 60_000));
+
 function nodeSchema(sketch: boolean) {
   const kind = sketch ? FlowPortKind.default("untyped") : ConcretePortKind;
   const Inputs = z.array(FlowInputPort.extend({ kind })).max(16);
@@ -121,10 +124,10 @@ function nodeSchema(sketch: boolean) {
       executor: z.enum(["worker", "brain"]).optional(),
     }),
     z.strictObject({
-      ...Base, kind: z.literal("script"), command: content(4000), parameters: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4000)).optional(),
+      ...Base, kind: z.literal("script"), command: content(4000), timeoutMinutes: FlowTimeoutMinutes.optional(), parameters: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4000)).optional(),
       inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
     }),
-    z.strictObject({ ...Base, kind: z.literal("check"), command: content(4000), pass: z.strictObject({ exitCode: z.number().int().min(0).max(255) }), inputs: Inputs, outputs: Outputs.optional() }),
+    z.strictObject({ ...Base, kind: z.literal("check"), command: content(4000), timeoutMinutes: FlowTimeoutMinutes.optional(), pass: z.strictObject({ exitCode: z.number().int().min(0).max(255) }), inputs: Inputs, outputs: Outputs.optional() }),
     z.strictObject({ ...Base, kind: z.literal("approval"), summary: content(4000), images: FlowPortName.optional(), inputs: Inputs, outputs: Outputs.optional() }),
     z.strictObject({ ...Base, kind: z.literal("output"), destination: FlowOutputDestination, inputs: Inputs }),
     z.strictObject({

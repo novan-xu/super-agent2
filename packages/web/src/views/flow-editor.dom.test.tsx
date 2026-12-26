@@ -241,6 +241,17 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(host.querySelector(".flow-node[data-node='output-1']")?.classList.contains("has-problem")).toBe(true);
   expect(host.querySelector(".flows-problems--all")?.textContent).toContain(text("flows.rule.missing-input"));
 
+  for (const id of ["script-1", "check-1"]) {
+    await selectNode(id);
+    const chip = host.querySelector(`.flow-node[data-node='${id}'] [data-field=timeoutMinutes]`)!;
+    expect(chip.textContent).toContain("30");
+    await click(chip);
+    const input = host.querySelector<HTMLInputElement>("input[name=timeoutMinutes]")!;
+    await act(async () => {
+      input.value = "90";
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+  }
   await selectNode("agent-1");
   const inputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--input")!;
   const outputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--output")!;
@@ -266,6 +277,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
 
   await click(button(text("flows.save")));
   expect(fake.calls.at(-1)).toBe("propose 1");
+  for (const id of ["script-1", "check-1"]) expect(fake.revisions.at(-1)?.definition.graph.nodes.find((node) => node.id === id)).toMatchObject({ timeoutMinutes: 90 });
   expect(fake.revisions).toHaveLength(2);
   expect(host.textContent).not.toContain(text("flows.unsaved"));
   await click(button(text("flows.confirm", { revision: 2 })));

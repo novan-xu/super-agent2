@@ -47,6 +47,11 @@ export function createWorkerSilence(
     WHERE a.state = 'running' AND a.unreachable_since IS NULL AND t.state = 'working'
       AND a.attempt = (SELECT MAX(attempt) FROM ticket_attempts WHERE ticket_id = a.ticket_id)
       AND NOT EXISTS (SELECT 1 FROM light_task_questions WHERE ticket = a.ticket_id AND attempt = a.attempt AND answered_by IS NULL)
+      AND NOT EXISTS (
+        SELECT 1 FROM flow_runs r JOIN ticket_work_events p ON p.ticket_id = r.ticket AND p.attempt = a.attempt
+        WHERE r.ticket = a.ticket_id AND json_extract(p.event, '$.kind') = 'flow.approval'
+          AND NOT EXISTS (SELECT 1 FROM flow_approvals d WHERE d.id = json_extract(p.event, '$.id') AND d.ticket = r.ticket)
+      )
   `);
   const latest = connection.prepare("SELECT COALESCE(received_at, at) AS activity FROM ticket_work_events WHERE ticket_id = ? ORDER BY id DESC LIMIT 1");
   const lastEvent = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? AND seq = ?");

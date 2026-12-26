@@ -106,7 +106,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("lane"), head: HeadCommit, report: GeneratedText, decisions: z.array(Decision) }),
   z.object({ kind: z.literal("settled") }),
-  z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
+  z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional(), flowLimitReached: z.literal(true).optional() }),
   z.object({ kind: z.literal("stopped"), saved: z.boolean(), detail: z.string() }),
   z.object({ kind: z.literal("cleanup"), state: z.enum(["failed", "reused"]), path: z.string(), reason: z.string() }),
   FlowNodeEvent,

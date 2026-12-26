@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
+import { killTree, limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import {
   expandPatterns,
   type LocalCheckFile as LocalCheckFileType,
@@ -46,7 +46,7 @@ export interface CommandOutcome {
   readonly output: string;
 }
 
-export type CommandRunner = (command: string, cwd: string, env: Readonly<Record<string, string>>) => Promise<CommandOutcome>;
+export type CommandRunner = (command: string, cwd: string, env: Readonly<Record<string, string>>, signal?: AbortSignal) => Promise<CommandOutcome>;
 
 export interface CheckOptions {
   readonly environment: Environment;
@@ -57,8 +57,12 @@ export interface CheckOptions {
 const outputLimit = 12_000;
 const outputLines = 40;
 
-export const defaultCommandRunner: CommandRunner = (command, cwd, env) =>
+export const defaultCommandRunner: CommandRunner = (command, cwd, env, signal) =>
   new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ code: null, output: "" });
+      return;
+    }
     const { file, args, shell } = shellInvocation(command, process.platform === "win32" ? windowsPowerShell(env) : undefined);
     let output = "";
     const keep = (chunk: Buffer) => {
@@ -66,16 +70,26 @@ export const defaultCommandRunner: CommandRunner = (command, cwd, env) =>
     };
     let child;
     try {
-      child = spawn(file, args, { cwd, env: limitedEnvironment({ ...env }), shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(file, args, { cwd, env: limitedEnvironment({ ...env }), shell, detached: signal !== undefined && process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       resolve({ code: null, output: error instanceof Error ? error.message : String(error) });
       return;
     }
-    lowerPriority(child.pid);
+    const pid = child.pid;
+    lowerPriority(pid);
+    let killing: Promise<void> | undefined;
+    const abort = () => {
+      if (pid !== undefined) killing = killTree(pid);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    child.once("error", (error) => resolve({ code: null, output: `${output}${error.message}` }));
-    child.once("close", (code) => resolve({ code, output }));
+    child.once("error", (error) => { output += error.message; });
+    child.once("close", async (code) => {
+      signal?.removeEventListener("abort", abort);
+      await killing;
+      resolve({ code: pid === undefined || signal?.aborted ? null : code, output });
+    });
   });
 
 

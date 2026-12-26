@@ -78,6 +78,62 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the flow engine", () => {
+  it("shares the producer's return count across absent and invalid hand-backs and missing outputs", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    const absent = await advance(first.state);
+    writeFileSync(handbackPath(place, "design"), "not JSON");
+    const malformed = await advance(absent.state);
+    work(false);
+    const failed = await advance(FlowRunState.parse(JSON.parse(JSON.stringify(malformed.state))));
+    expect(failed.state.returns).toEqual({ design: 3 });
+    expect(failed.step).toMatchObject({ kind: "failed", reason: expect.stringContaining("Output design.model (file) is missing.") });
+    expect(failed.changes).toContainEqual(expect.objectContaining({ node: "design", state: "failed" }));
+  });
+
+  it("keeps completed text and file deliveries across advances and disambiguates equal basenames", async () => {
+    place = { ...place, local: false };
+    const port = { name: "brief", kind: "text" } as const;
+    const given = plan({ definition: { title: "Report", graph: {
+      nodes: [
+        ...graph.nodes.slice(0, 2),
+        ...["one", "two"].map((id) => ({ id, title: id, kind: "output" as const, inputs: [port], destination: { type: "project-path" as const, path: `${id}/report.txt` } })),
+        { id: "tell", title: "Tell", kind: "output", inputs: [port], destination: { type: "topic" } },
+        { id: "later", title: "Later", kind: "agent", prompt: "Edit the file.", inputs: [], outputs: [] },
+      ],
+      edges: ["one", "two", "tell"].map((node) => ({ from: { node: "brief", port: "brief" }, to: { node, port: "brief" } })),
+    } } });
+    const later = await advance(initialFlowState(given, place), given);
+    expect(later.step).toMatchObject({ kind: "agent", node: "later" });
+    writeFileSync(join(place.output, "report.txt"), "Modified later");
+    writeFileSync(handbackPath(place, "later"), JSON.stringify({ report: "Edited" }));
+    const done = await advance(FlowRunState.parse(JSON.parse(JSON.stringify(later.state))), given);
+    expect(done.step).toMatchObject({ kind: "finished", files: ["report.txt", "two-report.txt"], text: "Three floors." });
+    expect(readFileSync(join(place.output, "report.txt"), "utf8")).toBe("Modified later");
+    expect(readFileSync(join(place.output, "two-report.txt"), "utf8")).toBe("Three floors.");
+  });
+
+  it("redelivers an updated result after a failed check without rewriting an independent output", async () => {
+    const given = plan();
+    const { nodes, edges } = given.definition.graph;
+    nodes.splice(4, 0, ...["design", "site"].map((id) => ({
+      id: `copy-${id}`, title: "Copy", kind: "output" as const, inputs: [{ name: "file", kind: "file" as const }],
+      destination: { type: "project-path" as const, path: `${id}.txt` },
+    })));
+    for (const id of ["design", "site"]) edges.push({ from: { node: id, port: id === "site" ? "site" : "model" }, to: { node: `copy-${id}`, port: "file" } });
+    const first = await advance(initialFlowState(given, place), given);
+    work();
+    checkCode = 1;
+    const retry = await advance(first.state, given);
+    expect(readFileSync(join(root, "design.txt"), "utf8")).toBe("model");
+    writeFileSync(join(root, "site.txt"), "Leave this alone");
+    work();
+    writeFileSync(join(place.artifacts, "design", "model.3dm"), "Revised");
+    checkCode = 0;
+    await advance(retry.state, given);
+    expect(readFileSync(join(root, "design.txt"), "utf8")).toBe("Revised");
+    expect(readFileSync(join(root, "site.txt"), "utf8")).toBe("Leave this alone");
+  });
+
   it("sends full text to a Lark node without adding a topic message or attachment", async () => {
     const given = plan({ definition: { title: "Report", graph: {
       nodes: [...graph.nodes.slice(0, 2), { id: "send", kind: "output", title: "Send", destination: { type: "lark" }, inputs: [{ name: "brief", kind: "text" }] }],

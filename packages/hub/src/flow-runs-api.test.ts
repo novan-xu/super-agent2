@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, roundCap, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, readingBudget, Refusal, roundCap, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storeTopic } from "./conversations.js";
 import { handOffLark } from "./flow-lark.js";
@@ -12,6 +12,7 @@ import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestCl
 import { requestBrainTool } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 import { defaultTopicArchiveMilliseconds } from "./topic-corrections.js";
+import { createWorkerSilence } from "./worker-silence.js";
 
 const mac: MachineReport = {
   hostname: "mac", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 2, free: 2 },
@@ -191,6 +192,16 @@ describe("flow runs", () => {
     file(run.ticket, 1, "send-letter.txt", "copy");
     expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "delivered", report: stepReport });
     expect(conversationOf(run.ticket)).toEqual(before);
+  });
+
+  it("stops a run at the runner's limit without another guided round and shows the last check output", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });
+    show(run.ticket, 1, { kind: "failed", failure: "task-failed", flowLimitReached: true, reason: `Failed after 3 returns. ${"x".repeat(4000)} Missing heading.` });
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "stopped", round: 0 });
+    expect(conversationOf(run.ticket).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("Missing heading.") });
   });
 
   it("posts the failure reason and the completed steps when a run fails", async () => {
@@ -478,6 +489,28 @@ describe("flow runs", () => {
     expect(hub.conversations.get(topic)?.topicState).toBe("archived");
     expect(hub.flowRuns.list(flow)).toEqual([]);
     expect(hub.tickets.list()).toEqual([]);
+  });
+
+  it("excludes undecided approvals from silence notices even after another worker event", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    const notices: number[] = [];
+    const silence = createWorkerSilence(hub.database, clock, hub.tickets, (ticket) => notices.push(ticket), () => undefined, () => readingBudget("gpt"));
+    silence.connected("mac");
+    const id = "00000000-0000-4000-8000-0000000000aa";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id, node: "review", title: "Review", summary: "Read it.", images: [] });
+    show(run.ticket, 1, { kind: "session", session: "thread-a" });
+    clock.advance(21 * 60_000);
+    silence.check();
+    expect(notices).toEqual([]);
+    hub.flowRuns.decide(run.ticket, id, { approved: true });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "approved" });
+    clock.advance(21 * 60_000);
+    silence.check();
+    expect(notices).toEqual([run.ticket]);
   });
 
   it("records node states, pauses at an approval with a notice, and sends the owner's decision to the worker once", async () => {

@@ -26,6 +26,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import { clip } from "./reports.js";
 import type { TicketService } from "./tickets.js";
 
 const RunRow = z.object({ ticket: z.number().int(), flow: z.string(), revision: z.number().int(), inputs: z.string(), resume_of: z.number().int().nullable(), created_at: z.number().int() });
@@ -261,7 +262,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
         .map((node) => notes[node.id] === undefined ? node.id : `${node.id}: ${notes[node.id]!.slice(0, endedStepCharacters)}`);
       const reason = ticket.work?.state === "failed" ? ticket.work.reason : null;
       const lines = [
-        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: reason.slice(0, endedReasonCharacters) })]),
+        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: clip(reason, endedReasonCharacters) })]),
         ...(done.length === 0 ? [] : [text("flows.run.endedSteps"), ...done]),
       ];
       return lines.length === 0 ? null : lines.join("\n");
