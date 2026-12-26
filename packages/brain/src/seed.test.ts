@@ -18,6 +18,7 @@ const context: Prepared = {
   seed: {
     summary: "Earlier project history",
     olderTurns: 4,
+    boardOmitted: 0,
     turns: [
       [{ kind: "owner", text: `Oldest turn ${"A".repeat(800)}`, attachments: [] }],
       [{ kind: "text", provider: "claude", text: `Newest turn ${"B".repeat(160)}` }],
@@ -69,6 +70,13 @@ describe("the topic seed", () => {
     }
     expect(result).toContain("#11 This topic's ticket");
     expect(result).not.toMatch(/\[hub\] (Topic history|Open tickets|Topic board\n)/u);
+  });
+
+  it("states how many old archived topics the board leaves out and how to read them", () => {
+    const note = "[hub] 3 topic(s) archived or merged more than 7 days ago left off the topic board. Use read_topic_board.";
+    expect(build(12_000, { ...context, seed: { ...context.seed!, boardOmitted: 3 } })).toContain(note);
+    expect(build(12_000, { ...context, board: [], seed: { ...context.seed!, boardOmitted: 3 } })).toContain(note);
+    expect(build(12_000)).not.toContain("left off the topic board");
   });
 
   it.each([false, true])("puts the routing and candidate notes with their input (continuing: %s)", (continuing) => {
@@ -127,7 +135,7 @@ describe("the topic seed", () => {
       ...context,
       memory: null,
       board: [],
-      seed: { summary: "", olderTurns: 0, tickets: [], turns: [[{ kind: "tool", provider: "gpt", name: "build", input: "build all", output: log }]] },
+      seed: { summary: "", olderTurns: 0, boardOmitted: 0, tickets: [], turns: [[{ kind: "tool", provider: "gpt", name: "build", input: "build all", output: log }]] },
     };
     const result = build(25_000, prepared, input, 0.03);
     expect(result).toContain(log);

@@ -1,4 +1,4 @@
-import { asciiCharactersPerToken, type BrainAttachment, type BrainInput, type Prepared, type Provider, readingBudget, type TopicBoardEntry } from "@super-agent2/protocol";
+import { asciiCharactersPerToken, type BrainAttachment, type BrainInput, type Prepared, type Provider, readingBudget, seedBoardArchiveDays, type TopicBoardEntry } from "@super-agent2/protocol";
 import type { PromptImage } from "@super-agent2/programs";
 import { attachmentPath, previewNotice, describeHistory, inputText, memoryPrompt, promptImages } from "./prompt.js";
 
@@ -136,6 +136,10 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
     add("ticket", "this topic's ticket line(s)", 'read_seed_material with section="tickets"');
     add("status", "topic board status line(s)", "read_topic_board");
     add("board", "topic board entry/entries", "read_topic_board");
+    const archived = prepared.seed?.boardOmitted ?? 0;
+    if (archived > 0) {
+      lines.push(`[hub] ${archived} topic(s) archived or merged more than ${seedBoardArchiveDays} days ago left off the topic board. Use read_topic_board.`);
+    }
     return lines;
   };
 

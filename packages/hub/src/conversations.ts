@@ -1404,9 +1404,10 @@ export function createConversationService(options: ConversationServiceOptions): 
         const memorySeen = session === undefined || snapshot || (given === null && !message.steer) ? null
           : Math.max(session.memory_seen, message.steer ? session.memory_offered : 0);
         const brief = memory?.brief(message.conversation, memorySeen) ?? null;
-        const board = structured && !message.steer ? topics.board(snapshot ? 0 : (session?.board_seen ?? 0)) : [];
+        const board = !structured || message.steer ? undefined
+          : snapshot ? topics.seedBoard(clock.now()) : topics.boardChanges(session?.board_seen ?? 0);
         if (!message.steer && get(message.conversation) !== undefined) {
-          offerContext.run(message.conversation, message.provider, snapshot ? null : turnSeen, memoryRevision, board.at(-1)?.revision ?? session?.board_seen ?? 0,
+          offerContext.run(message.conversation, message.provider, snapshot ? null : turnSeen, memoryRevision, board?.revision ?? session?.board_seen ?? 0,
             SeqRow.parse(selectConsumedSeq.get(message.conversation)).seq, JSON.stringify(topics.openTicketLines()), clock.now());
         }
         const exclude = new Set(message.exclude);
@@ -1417,9 +1418,9 @@ export function createConversationService(options: ConversationServiceOptions): 
           ...(topic?.["needs_classification"] === 1 ? { classificationPrompt } : {}),
           history: structured || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude),
           memory: brief,
-          ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true) } : {}),
-          ...(seen === undefined ? {} : { changes: topics.seed(message.conversation, exclude, message.continuing === true, seen) }),
-          ...(structured && !message.steer ? { board: board.map(({ revision: _, ...entry }) => seen !== undefined && entry.id === message.conversation ? { ...entry, status: "" } : entry) } : {}),
+          ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true, board?.omitted ?? 0) } : {}),
+          ...(seen === undefined ? {} : { changes: topics.seed(message.conversation, exclude, message.continuing === true, 0, seen) }),
+          ...(board === undefined ? {} : { board: board.entries.map((entry) => seen !== undefined && entry.id === message.conversation ? { ...entry, status: "" } : entry) }),
           ...(!message.steer && topic?.["title_origin"] === "automatic" ? { automaticTitle: true as const } : {}),
           ...(message.steer ? { memoryRevision } : {}),
         };
