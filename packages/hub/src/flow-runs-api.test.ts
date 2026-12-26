@@ -199,8 +199,10 @@ describe("flow runs", () => {
     const run = await startRun(confirmedFlow());
     tickWork();
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "check", state: "failed", note: "Missing heading." });
     show(run.ticket, 1, { kind: "failed", failure: "task-failed", flowLimitReached: true, reason: `Failed after 3 returns. ${"x".repeat(4000)} Missing heading.` });
     expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "stopped", round: 0 });
+    expect(hub.flowRuns.failureNotice(run.ticket)).not.toBeNull();
     expect(conversationOf(run.ticket).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("Missing heading.") });
   });
 
@@ -215,8 +217,30 @@ describe("flow runs", () => {
     expect(hub.tickets.get(run.ticket)?.state).toBe("stopped");
     expect(conversationOf(run.ticket).at(-1)).toMatchObject({
       kind: "notice", ticket: run.ticket,
-      text: "任务「运行流程：Letter」未能完成。\n失败原因：Check check failed: No greeting.\n已完成的步骤：\ndraft: Drafted the letter.",
+      text: "任务「运行流程：Letter」未能完成。\n同一步骤因同一原因连续第 1 次失败。\n失败原因：Check check failed: No greeting.\n已完成的步骤：\ndraft: Drafted the letter.",
     });
+  });
+
+  it("counts consecutive failures by node and normalized reason across runs until success", async () => {
+    const flow = confirmedFlow();
+    const { show } = connectRunner();
+    const fail = async (node: string, note: string) => {
+      const run = await startRun(flow);
+      tickWork();
+      hub.database.connection.prepare("UPDATE tickets SET round = ? WHERE id = ?").run(roundCap, run.ticket);
+      show(run.ticket, 1, { kind: "flow.node", node, state: "failed", note });
+      show(run.ticket, 1, { kind: "failed", failure: "task-failed", reason: note });
+      return conversationOf(run.ticket).at(-1);
+    };
+    expect(await fail("draft", "STOP 1\nfirst")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    expect(await fail("draft", "stop 2\nsecond")).toMatchObject({ text: expect.stringContaining("连续第 2 次失败") });
+    expect(await fail("draft", "STOP 3")).toMatchObject({ text: expect.stringContaining("连续第 3 次失败。建议暂停") });
+    expect(await fail("draft", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    expect(await fail("check", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    const done = await startRun(flow);
+    tickWork();
+    show(done.ticket, 1, { kind: "delivered", text: "Done", files: [], report: { en: "Done", zh: "完成" } });
+    expect(await fail("check", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
   });
 
   it("hands off only explicit Lark nodes once, even if the bot removes the file before a retry", async () => {
