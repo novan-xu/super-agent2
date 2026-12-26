@@ -13,6 +13,7 @@ const actions: TicketActions = {
   review: () => Promise.resolve(true),
   decideAdoption: () => Promise.resolve(true),
   reassignOptions: () => Promise.resolve(undefined),
+  loadOlder: () => undefined,
 };
 
 function render(detail: DetailState | null, known: ReadonlyMap<number, Ticket> = new Map()): string {
