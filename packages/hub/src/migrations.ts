@@ -2121,6 +2121,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 121,
     sql: `
+      CREATE TABLE notified_cards (key TEXT PRIMARY KEY) STRICT;
+      INSERT INTO notified_cards (key) VALUES ('');
+    `,
+  },
+  {
+    version: 122,
+    sql: `
       ALTER TABLE program_sessions ADD COLUMN turn_seen TEXT;
       ALTER TABLE program_sessions ADD COLUMN entries_seen INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE program_sessions ADD COLUMN entries_offered INTEGER NOT NULL DEFAULT 0;
