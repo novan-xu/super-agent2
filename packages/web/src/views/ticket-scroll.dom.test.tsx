@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDetail, receiveDetail, receiveDetailWork } from "../live/detail.js";
-import { approvalCard, ticket, workEvent } from "../live/fixtures.js";
+import { adoptionCard, approvalCard, ticket, workEvent } from "../live/fixtures.js";
 import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.js";
 
 const actions: TicketActions = {
@@ -103,4 +103,22 @@ it("names a waiting approval and leads to it", async () => {
   expect(host.querySelector(".meta-row .status")?.textContent).toBe("等你审批");
   await act(async () => host.querySelector<HTMLButtonElement>(".panel-approval")!.click());
   expect(openApproval).toHaveBeenCalledExactlyOnceWith(approvalCard(1).key);
+});
+
+it("leads to the current adoption plan and closes superseded plans", async () => {
+  const { ticket, request } = adoptionCard(1);
+  if (request.type !== "adoption") throw new Error("Expected an adoption");
+  const plan = {
+    summary: request.summary, workstreams: [{ id: "beds", name: "Beds", path: "01_Beds" }],
+    moves: [], replaced: [], deletions: [], documents: [], sources: [], absolutePaths: [],
+  };
+  const detail = receiveDetailWork(receiveDetail(openDetail(1), { ticket, moves: [], attempts: [ticket.work!], rounds: [], switches: [] }),
+    [adoptionCard(2).request.id, request.id].map((id, index) => workEvent(index + 1, { kind: "adoption.plan", id, project: request.project, counts: request.counts, plan })));
+  await act(async () => root.render(<TicketView detail={detail} known={new Map()} actions={actions} origin="tickets" backHref="/tickets"
+    back={() => undefined} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={20_000} />));
+  const plans = host.querySelectorAll<HTMLElement>(".adoption-card");
+  expect([...plans].map((item) => item.dataset["state"])).toEqual(["closed", "pending"]);
+  const scroll = vi.spyOn(plans[1]!, "scrollIntoView");
+  await act(async () => host.querySelector<HTMLButtonElement>(".panel-approval")!.click());
+  expect(scroll).toHaveBeenCalledOnce();
 });

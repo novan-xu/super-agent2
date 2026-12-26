@@ -54,7 +54,7 @@ function githubRepository(repository: string): string {
 const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: { readonly item: Exclude<LogItem, { readonly kind: "tool" }>; readonly live: boolean; readonly last: boolean; readonly ticket: Ticket; readonly actions: TicketActions }) {
   switch (item.kind) {
     case "adoption":
-      return <AdoptionCard item={item} live={live} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
+      return <AdoptionCard item={item} live={ticket.approval?.id === item.id} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
     case "text":
       return <TextBody text={item.text} live={live && last} />;
     case "message":
@@ -803,12 +803,13 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   const showApproval = () => {
     const approval = ticket?.approval;
     if (approval === undefined) return;
-    if (approval.kind === "flow") {
+    const plan = approval.kind === "adoption" && list.current?.querySelector('.adoption-card[data-state="pending"]');
+    if (plan) {
+      following.current = false;
+      plan.scrollIntoView({ block: "start" });
+    } else {
       openApproval?.(cardKey("approval", approval.id));
-      return;
     }
-    following.current = false;
-    list.current?.querySelector('.adoption-card[data-state="pending"]')?.scrollIntoView({ block: "start" });
   };
 
   const send = useCallback(

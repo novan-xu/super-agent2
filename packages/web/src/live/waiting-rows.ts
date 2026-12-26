@@ -1,4 +1,5 @@
 import type { ApprovalCard, BoardBatch, Conversation, HoldCard, QuestionEntry, StartCard, StuckCard, Ticket } from "@super-agent2/protocol";
+import { useEffect, useMemo, useState } from "react";
 import { ticketPhase } from "./phase.js";
 import { openTickets } from "./repository-summary.js";
 import type { WaitingState } from "./waiting.js";
@@ -77,4 +78,16 @@ export function waitingRows({ waiting, tickets, topics = [], batches = [], submi
 
 export function waitingFlows(waiting: WaitingState): ReadonlySet<string> {
   return new Set(waiting.cards.flatMap((card) => card.kind === "approval" && card.request.type === "flow" ? [card.request.flow] : []));
+}
+
+export function useWaitingList({ waiting, tickets, topics, batches }: Omit<WaitingSources, "submitted">) {
+  const [submitted, setSubmitted] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (!submitted.size) return;
+    const pending = new Set(topics?.flatMap((topic) => topic.pendingQuestions?.map((entry) => entry.id) ?? []));
+    const retained = [...submitted].filter((id) => pending.has(id));
+    if (retained.length !== submitted.size) setSubmitted(new Set(retained));
+  }, [topics, submitted]);
+  const rows = useMemo(() => waitingRows({ waiting, tickets, topics, batches, submitted }), [waiting, tickets, topics, batches, submitted]);
+  return { rows, onSubmitted: (id: string) => setSubmitted((current) => new Set(current).add(id)) };
 }

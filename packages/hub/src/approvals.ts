@@ -50,7 +50,6 @@ export function createApprovals({ connection }: HubDatabase): Approvals {
   const selectEvent = connection.prepare("SELECT event FROM ticket_work_events WHERE id = ?");
   const selectFlow = connection.prepare("SELECT flow FROM flow_runs WHERE ticket = ?");
   const selectAsked = connection.prepare(`SELECT event FROM ticket_work_events WHERE ticket_id = ? AND ${asked} AND json_extract(event, '$.id') = ? LIMIT 1`);
-  const requests = new Map<number, { readonly row: number; readonly request: ApprovalRequest }>();
 
   const latest = (ticket: number): StoredApproval | undefined => {
     const found = Latest.optional().parse(selectLatest.get(ticket));
@@ -93,15 +92,9 @@ export function createApprovals({ connection }: HubDatabase): Approvals {
     },
     request: (ticket) => {
       const found = latest(ticket);
-      if (found === undefined || found.decided) {
-        requests.delete(ticket);
-        return undefined;
-      }
-      const known = requests.get(ticket);
-      const request = known?.row === found.row ? known.request : read(ticket, found.row);
-      if (request === undefined) return undefined;
-      requests.set(ticket, { row: found.row, request });
-      return { at: found.at, request };
+      if (found === undefined || found.decided) return undefined;
+      const request = read(ticket, found.row);
+      return request === undefined ? undefined : { at: found.at, request };
     },
     image: (ticket, approval, index) => {
       const row = selectAsked.get(ticket, approval);

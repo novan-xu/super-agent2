@@ -14,7 +14,7 @@ import { initialPage, type PageState } from "./live/page.js";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
-import { waitingFlows, waitingRows } from "./live/waiting-rows.js";
+import { useWaitingList, waitingFlows } from "./live/waiting-rows.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceDetails, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
@@ -149,6 +149,7 @@ type OpenAddress = ReturnType<typeof useNavigation>["open"];
 type OpenBoardTicket = ReturnType<typeof useNavigation>["openBoardTicket"];
 
 interface RoutedPageProps extends ReturnType<typeof useAppearance> {
+  readonly waitingList: ReturnType<typeof useWaitingList>;
   readonly address: Address;
   readonly controller: PageController;
   readonly page: PageState;
@@ -257,10 +258,9 @@ export function App() {
   const title = fullscreenPreview !== undefined ? `${fullscreenPreview.file.name} · ${text("app.name")}`
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
-  const waitingCount = useMemo(() => waitingRows({ waiting: page.waiting, tickets: page.tickets.open, topics: page.list, batches: page.board?.batches }).length,
-    [page.waiting, page.tickets.open, page.list, page.board]);
+  const waitingList = useWaitingList({ waiting: page.waiting, tickets: page.tickets.open, topics: page.list, batches: page.board?.batches });
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { ...appearance, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
+  const routed = { ...appearance, waitingList, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -300,7 +300,7 @@ export function App() {
       <Shell phone={!desktop} route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
         toast={toast}
-        waiting={waitingCount} flowsWaiting={waitingFlows(page.waiting).size} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
+        waiting={waitingList.rows.length} flowsWaiting={waitingFlows(page.waiting).size} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
         allowance={<AllowanceRings report={page.allowance} now={now} />}
         status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />}
         content={desktop ? contents : <><div className="phone-page" hidden={fullscreenPreview !== undefined}>{contents}</div>{previewPage}</>} />
@@ -315,7 +315,7 @@ export function App() {
   </AnnotationHost></HiddenLevelsContext.Provider></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, waitingList, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -678,6 +678,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       ) : inWorkbench ? (
         <>
           <CanvasWorkbench
+            waitingList={waitingList}
             history={() => navigate({ view: "settings", section: "history" })}
             streamName={(project, stream) => {
               const declared = page.settings?.machines.flatMap((machine) => machine.report?.localProjects ?? [])

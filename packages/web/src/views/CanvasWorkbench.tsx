@@ -9,7 +9,7 @@ import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
 import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
-import { rowMark, type WaitingRow, waitingRows } from "../live/waiting-rows.js";
+import { rowMark, type WaitingRow, type useWaitingList } from "../live/waiting-rows.js";
 import { openTickets } from "../live/repository-summary.js";
 import { pagePath } from "../parts/app-path.js";
 import { Icon } from "../parts/icons.js";
@@ -26,6 +26,7 @@ import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
 
 export interface CanvasWorkbenchProps {
+  readonly waitingList: ReturnType<typeof useWaitingList>;
   readonly board?: BoardUpdate | undefined;
   readonly streamName?: (project: string, stream: string) => string;
   readonly history?: () => void;
@@ -65,7 +66,6 @@ function belongs(repository: string | null | undefined, value: string | null): b
 export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const { tickets, waiting, repository, actions, openTicket, selected, focus, focused } = props;
   const [popup, setPopup] = useState<number | null>(null);
-  const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const canvasElement = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -160,7 +160,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   };
   const work = (items: typeof chains) => <BoardWork work={props.board?.work} chains={items} starts={starts} selected={selected}
     select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
-  const rows = waitingRows({ waiting, tickets, topics: props.topics, batches, submitted: submittedQuestions });
+  const { rows, onSubmitted } = props.waitingList;
   const batchTitle = (batch: BoardBatch) => `${label(batch.repository)} · ${batchName(batch)}`;
   const needOf = (row: WaitingRow): Need => {
     switch (row.kind) {
@@ -182,7 +182,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           form: <QuestionCard entry={entry} board focused={highlighted === row.key}
             topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
               <Icon name="chat" />{topic.title}
-            </a>} onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} /> };
+            </a>} onSubmitted={onSubmitted} /> };
       }
       case "stuck": {
         const { card, batch } = row;

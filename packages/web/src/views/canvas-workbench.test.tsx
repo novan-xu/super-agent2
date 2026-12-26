@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { holdCard, startCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialWaiting } from "../live/waiting.js";
-import { CanvasWorkbench, type CanvasWorkbenchProps } from "./CanvasWorkbench.js";
+import { TestBoard, type BoardProps } from "./canvas-workbench.fixture.js";
 
 const noop = () => undefined;
 const waits = (id: number) => [{ ticket: id, deployment: false, waived: false }];
@@ -10,7 +10,7 @@ const first = ticket(1, { repository: "org/one", state: "working", work: workSta
 const second = ticket(2, { repository: "org/one", waits: waits(1), waitsFor: [1] });
 const third = ticket(3, { repository: null, kind: "writing", form: "task", issues: [] });
 const start = startCard(2, { ticket: second, before: [{ id: 1, zh: "工作 1", state: "working" }] });
-const props: CanvasWorkbenchProps = {
+const props: BoardProps = {
   tickets: [first, second, third], waiting: { ...initialWaiting, known: true, cards: [start] },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop, answerApproval: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
@@ -20,7 +20,7 @@ const props: CanvasWorkbenchProps = {
 describe("workbench canvas", () => {
   it("shows why a queued code ticket is waiting for the phone", () => {
     const queued = { ...first, phone: true as const, work: workStatus({ state: "queued", machine: "mini", reason: "The phone is not attached to mini" }) };
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[queued]} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={[queued]} />);
     expect(html).toContain("手机未通过数据线连接到 mini");
   });
 
@@ -29,16 +29,16 @@ describe("workbench canvas", () => {
     const project = ticket(9, { directDelivery: "agent_wring", repository: null, project: "Org/One", state: "working", work: workStatus() });
     const finished = ticket(10, { directDelivery: "transfer", state: "delivered" });
     const tickets = [daily, project, finished];
-    const all = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} waiting={{ ...initialWaiting, known: true }} />);
+    const all = renderToStaticMarkup(<TestBoard {...props} tickets={tickets} waiting={{ ...initialWaiting, known: true }} />);
     expect(all).toContain("进行中");
     expect(all).toContain("等待机器");
     expect(all).toContain('data-ticket="9"');
     expect(all).toContain("工作 10");
     expect(all).toContain("wb-chain");
-    const scoped = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
+    const scoped = renderToStaticMarkup(<TestBoard {...props} tickets={tickets} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
     expect(scoped).toContain("工作 9");
     expect(scoped).not.toContain("工作 8");
-    const dailyView = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository={null} waiting={{ ...initialWaiting, known: true }} />);
+    const dailyView = renderToStaticMarkup(<TestBoard {...props} tickets={tickets} repository={null} waiting={{ ...initialWaiting, known: true }} />);
     expect(dailyView).toContain("工作 8");
     expect(dailyView).not.toContain("工作 9");
   });
@@ -50,7 +50,7 @@ describe("workbench canvas", () => {
     const recent = [ticket(8, { ...task, state: "delivered" })];
     const work = [{ id: 8, update: null, files: ["old.pdf"] }, { id: 9, update: null, files: ["draft.pdf"] }];
     const board = { type: "board" as const, batches: [], deliveries: [], work };
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} recent={recent} board={board} repository={project} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={tickets} recent={recent} board={board} repository={project} />);
     expect(html.match(/wb-stream/g)).toHaveLength(2);
     const [active, history] = html.split("<details");
     expect(active).toMatch(/local:garden.*beds.*工作 9.*工作 10.*draft.pdf.*data-state="working".*trees.*工作 11/);
@@ -64,7 +64,7 @@ describe("workbench canvas", () => {
     const deliveries = [ticket(8, { ...task, state: "delivered" })];
     const board = { type: "board" as const, batches: [], deliveries, work: [] };
     const recent = [ticket(9, { ...task, state: "stopped" })];
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} recent={recent} board={board} repository={project} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={[]} recent={recent} board={board} repository={project} />);
     expect(html).not.toMatch(/local-work|wb-stream/);
     expect(html).toMatch(/<details class="board-panel board-history">.*历史.*工作 8.*工作 9/);
   });
@@ -72,12 +72,12 @@ describe("workbench canvas", () => {
   it("scopes work to a repository or daily tickets", () => {
     const related = ticket(4, { project: "Org/One", repository: null, form: "task", kind: "operation", issues: [] });
     const tickets = [...props.tickets, related];
-    const project = renderToStaticMarkup(<CanvasWorkbench {...props} repository="org/one" tickets={tickets} />);
+    const project = renderToStaticMarkup(<TestBoard {...props} repository="org/one" tickets={tickets} />);
     expect(project).toContain("工作 1");
     expect(project).toContain("工作 2");
     expect(project).not.toContain("工作 3");
     expect(project).toContain("工作 4");
-    const daily = renderToStaticMarkup(<CanvasWorkbench {...props} repository={null} tickets={tickets} />);
+    const daily = renderToStaticMarkup(<TestBoard {...props} repository={null} tickets={tickets} />);
     expect(daily).not.toContain("wb-gutter");
     expect(daily).toContain("工作 3");
     expect(daily).not.toContain("工作 1");
@@ -87,7 +87,7 @@ describe("workbench canvas", () => {
   it("lists pending and working repository-less tasks in daily", () => {
     const pending = { ...third, state: "pending" as const };
     const working = ticket(4, { repository: null, kind: "writing", form: "task", issues: [], state: "working" });
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} repository={null} tickets={[pending, working]} waiting={{ ...initialWaiting, known: true, cards: [startCard(3, { ticket: pending })] }} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} repository={null} tickets={[pending, working]} waiting={{ ...initialWaiting, known: true, cards: [startCard(3, { ticket: pending })] }} />);
     expect(html).toContain("工作 3");
     expect(html).toContain("工作 4");
     expect(html).toContain("wb-card--pending");
@@ -95,7 +95,7 @@ describe("workbench canvas", () => {
 
   it("renders a started waiting card as queued in its predecessor's chain", () => {
     const queued = { ...second, state: "waiting" as const };
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[first, queued]} waiting={{ ...initialWaiting, known: true }} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={[first, queued]} waiting={{ ...initialWaiting, known: true }} />);
     expect(html.indexOf("工作 1")).toBeLessThan(html.indexOf("工作 2"));
     expect(html).toContain("已排队");
     expect(html).toContain("等工单 AA 合并");
@@ -104,7 +104,7 @@ describe("workbench canvas", () => {
   it("renders forks and merges in one timeline with accessible predecessor labels", () => {
     const branch = ticket(3, { repository: "org/one", waits: waits(1), waitsFor: [1] });
     const merge = ticket(4, { repository: "org/one", waits: [...waits(2), ...waits(3)], waitsFor: [2, 3] });
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[merge, branch, second, first]} waiting={{ ...initialWaiting, known: true }} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={[merge, branch, second, first]} waiting={{ ...initialWaiting, known: true }} />);
     expect(html).toContain('class="wb-chain wb-chain--linked"');
     expect(html).not.toContain("wb-gutter");
     expect(html.indexOf('data-ticket="1"')).toBeLessThan(html.indexOf('data-ticket="2"'));
@@ -117,14 +117,14 @@ describe("workbench canvas", () => {
 
   it("shows ticket codes on reference cards too", () => {
     const predecessor = ticket(1, { repository: "org/other", state: "working", work: workStatus() });
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[predecessor, second]} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
+    const html = renderToStaticMarkup(<TestBoard {...props} tickets={[predecessor, second]} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
     expect(html).toContain('class="wb-card wb-card--reference" aria-label="工作 1 AA"');
     expect(html).toContain('<span class="mono wb-ticket-code">AA</span>');
   });
 
   it("keeps all command confirmations available in every project", () => {
     const waiting = { ...initialWaiting, known: true, cards: [holdCard("met", { project: "local:met" }), holdCard("home")] };
-    const show = (repository: string | null | undefined) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} repository={repository} waiting={waiting} />);
+    const show = (repository: string | null | undefined) => renderToStaticMarkup(<TestBoard {...props} tickets={[]} repository={repository} waiting={waiting} />);
     const all = show(undefined);
     expect(all).toContain("card-hold:met");
     expect(all).toContain("card-hold:home");

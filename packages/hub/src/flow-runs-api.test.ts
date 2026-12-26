@@ -523,6 +523,22 @@ describe("flow runs", () => {
     expect(hub.waiting.cards()).toEqual([]);
   });
 
+  it("forwards approval to the runner and clears the row before the node continues", async () => {
+    const flow = confirmedFlow();
+    const { sent, show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    const id = "00000000-0000-4000-8000-0000000000ad";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id, node: "review", title: "Review", summary: "Read it.", images: [] });
+    expect(hub.waiting.cards()).toMatchObject([{ key: `approval:${id}` }]);
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${id}`, { approved: true })).status).toBe(200);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "work.message", text: `[flow-approval ${id}] approved` }));
+    expect(hub.waiting.cards()).toEqual([]);
+    expect(hub.tickets.get(run.ticket)?.approval).toBeUndefined();
+  });
+
   it("drops an approval that a later attempt no longer waits for", async () => {
     const flow = confirmedFlow();
     const { show } = connectRunner();

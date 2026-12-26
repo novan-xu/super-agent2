@@ -39,11 +39,18 @@ export function holdCards(options: WaitingOptions): HoldCard[] {
   return cards;
 }
 
-export function approvalCards(tickets: TicketService, approvals: Approvals): ApprovalCard[] {
-  return tickets.awaitingApproval().flatMap((ticket) => {
-    const found = approvals.request(ticket.id);
-    return found === undefined ? [] : [{ kind: "approval" as const, key: cardKey("approval", found.request.id), at: found.at, ticket, request: found.request }];
-  });
+export function approvalCards(tickets: TicketService, approvals: Approvals): () => ApprovalCard[] {
+  let previous = new Map<number, ApprovalCard>();
+  return () => {
+    const cards = tickets.awaitingApproval().flatMap((ticket) => {
+      const known = previous.get(ticket.id);
+      if (known && known.request.id === ticket.approval?.id) return [{ ...known, ticket }];
+      const found = approvals.request(ticket.id);
+      return found === undefined ? [] : [{ kind: "approval" as const, key: cardKey("approval", found.request.id), at: found.at, ticket, request: found.request }];
+    });
+    previous = new Map(cards.map((card) => [card.ticket.id, card]));
+    return cards;
+  };
 }
 
 export function allCards(options: WaitingOptions): WaitingCard[] {

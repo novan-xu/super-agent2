@@ -896,7 +896,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const approvals = createApprovals(database);
     waiting = createWaiting({
-      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(), approvals: () => approvalCards(tickets, approvals),
+      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(), approvals: approvalCards(tickets, approvals),
       project: (command) => conversations.commandProject(command),
       projects: (changed) => conversations.subscribe((event) => {
         if (event.type === "conversation" || (event.type === "entry" && event.entry.kind === "hold")) changed();

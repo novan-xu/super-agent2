@@ -117,7 +117,10 @@ describe("adopting a folder through the API", () => {
 
     const plan2 = "00000000-0000-4000-8000-0000000000a2";
     show(adoption.ticket, { kind: "adoption.plan", id: plan2, project: id, counts: { files: 2, bytes: 10, moved: 2, unchanged: 0, replaced: 0, deleted: 0, deletedBytes: 0, documents: 0 }, plan });
+    expect(hub.waiting.cards()).toMatchObject([{ key: `approval:${plan2}` }]);
     expect((await call("POST", `/api/tickets/${adoption.ticket}/adoption/${plan2}`, { approved: true })).status).toBe(202);
+    expect(hub.waiting.cards()).toEqual([]);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "work.message", text: adoptionDecisionText(plan2, { approved: true }) }));
     show(adoption.ticket, { kind: "adoption.adopted", project: id });
     show(adoption.ticket, { kind: "delivered", outcome: "done", text: null, files: [], report: { en: "Adopted.", zh: "已接管。" } });
     expect(hub.localProjects.get(id)).toMatchObject({ id, name: "MET facade", path, active: true });
