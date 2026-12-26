@@ -22,9 +22,10 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Docker client settings | `/share/Container/superagent2/.docker` |
 | Copies of `authorized_keys` taken before a change | `/share/Container/superagent2/backups` |
 | Hub database | volume `superagent2-hub-data` (`hub.sqlite`) |
-| Archived work logs and command output | volume `superagent2-hub-data`, folder `archive`; part of the hub's data, never pruned, and not part of a release's database backup, see [Log archives](design.md#log-archives) |
+| Archived work logs and command output | volume `superagent2-hub-data`, folder `archive`; part of the hub's data, never pruned, part of the [daily backup](#daily-hub-backups) but not of a release's database backup, see [Log archives](design.md#log-archives) |
+| Daily backups | volume `superagent2-hub-backups`, see [Daily hub backups](#daily-hub-backups) |
 | Brain's token to the hub | volume `superagent2-brain-link`, made by the hub at its first start |
-| The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, and not part of a release's database backup |
+| The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, part of the [daily backup](#daily-hub-backups) but not of a release's database backup |
 | Hub's home folder (`known_hosts`, `gh` and `git` settings) | volume `superagent2-hub-home` |
 | Codex, Claude Code and `dsh` logins and sessions | volumes `superagent2-brain-codex`, `superagent2-brain-claude`, `superagent2-brain-dsh` |
 | Personal app gateway login | shares `superagent2-brain-codex` with the brain, mounted at `/home/node/.codex` in both containers |
@@ -34,7 +35,7 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Topic routing decisions | table `routing_decisions` of `hub.sqlite` |
 | The hub on the NAS itself | `http://127.0.0.1:18180` (only `/health` answers without the front door; it names the running commit) |
 
-Compose treats all eight named volumes as external.
+Compose treats all nine named volumes as external.
 The script lists the instance volumes and creates only missing names before first use.
 Existing volumes keep their names, data and labels, and Compose no longer expects its own creation labels.
 
@@ -46,6 +47,80 @@ bash /share/Container/superagent2/deploy.sh status
 ```
 
 It lists the containers, the running and previous commits and the latest releases with how each ended.
+
+## Daily hub backups
+
+The hub backs up its database and the files it keeps once a day into the volume `superagent2-hub-backups`, mounted at `HUB_BACKUP_DIR`.
+The volume is on the same NAS disk as the live data.
+It protects against damaged or deleted live data, but not against the loss of that disk.
+The copies are not encrypted, so restrict access to them as to the live data.
+The deployment creates the volume and the compose file mounts it; there is no job to install on the NAS.
+A hub without `HUB_BACKUP_DIR` makes no backups.
+
+The hub checks at its start and every hour that the current UTC day has a finished copy, and makes it while it keeps running.
+A failed run is logged and tried again an hour later.
+The owner gets a notice in the System topic on the first failure of each day, so a backup that keeps failing is reported daily.
+
+Each copy is a folder named after its day.
+`hub/` holds `hub.sqlite` and the hub's data folder, including delivered files, transfer files and log archives, and `attachments/` holds the owner's attachments.
+The preview cache is left out.
+The database is taken first as one consistent snapshot, so a file written during the run can be in the copy without its record, and a file removed during the run can be missing.
+A copy gets its date only when it is finished; `.pending` is an unfinished one.
+
+The latest seven copies are kept, and behind them the newest copy of each of four earlier weeks, a week starting on Monday.
+A file that has not changed since the previous copy is a hard link to it, so never edit a file inside a copy.
+The database is copied whole every time.
+Allow twelve times the database's size, counting the copy in progress, plus the kept files once and whatever was removed or changed within the history.
+With the 828 MB database measured on 2026-12-25, before log archiving, that is about 10 GB for the database copies.
+
+To get back a single file, copy it out of a day's folder, for example with `docker cp superagent2-hub:/var/lib/superagent2/backups/<day>/attachments/<id> .`.
+
+### Restore a daily copy
+
+On the NAS, list the completed days and choose one that the installed hub version can open.
+
+```sh
+docker=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+"$docker" exec superagent2-hub ls /var/lib/superagent2/backups
+```
+
+Set `day` in the block below and run it on the NAS.
+It stops the hub and the brain, keeps the current data, including any WAL files, in a new recovery volume, and replaces the hub's data and the attachments with that day's copy.
+Make sure the disk has room for the extra volume.
+For another instance, use its container and volume names and its `deploy.sh`.
+
+```sh
+(
+  set -eu
+  day=2026-12-25
+  docker=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+  saved=superagent2-recovery-$(date +%s)
+  echo "$saved"
+  "$docker" stop superagent2-brain superagent2-hub
+  "$docker" run --rm --network none --user root \
+    -v superagent2-hub-backups:/copies:ro -v superagent2-hub-data:/data \
+    -v superagent2-brain-link:/link -v "$saved:/saved" \
+    --entrypoint sh superagent2-hub:current -ec '
+      cd "/copies/$1"
+      test -s hub/hub.sqlite
+      test -d attachments
+      mkdir /saved/hub
+      cp -a /data/. /saved/hub/
+      if test -d /link/attachments; then cp -a /link/attachments /saved/; fi
+      find /data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      rm -rf /link/attachments
+      cp -a hub/. /data/
+      cp -a attachments /link/
+      chown -R node:node /data /link/attachments
+    ' restore "$day"
+  "$docker" start superagent2-hub superagent2-brain
+  bash /share/Container/superagent2/deploy.sh health
+)
+```
+
+If the block stops on an error, leave both services stopped until the data is complete again, from the chosen copy or from the recovery volume.
+Afterwards check the hub's health, open an attachment and download a delivered file, and only then remove the recovery volume.
+The brain's token stays in place.
 
 ## How Super Agent is deployed
 

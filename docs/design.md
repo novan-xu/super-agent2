@@ -1039,6 +1039,14 @@ Messages that arrive meanwhile stay queued in the hub and are delivered after th
 A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
 It logs locked folders and tries to remove them again on a later connection.
 
+### Daily backups
+
+Once a day the hub copies its database, delivered files, transfer files, log archives and the owner's attachments into a backup folder while it keeps running.
+The owner requires the backup to stay on the NAS's existing disk, so it is a separate volume there and does not survive the loss of that disk.
+The hub makes the copy itself, because it has no way into the NAS host and the deployment installs nothing outside the Compose project.
+It tells the owner in the System topic on each day a backup fails.
+[Daily hub backups](deploy.md#daily-hub-backups) gives the history kept, the disk use and the restore steps.
+
 ## Worker silence
 
 The hub tells the brain privately in the ticket's topic when a preparing or running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
