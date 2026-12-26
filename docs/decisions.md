@@ -5932,3 +5932,14 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-26 — Start dependent lanes with the code they need (#769)
+
+- **Chosen** — The hub checks current batch membership and reads the closing ticket's merge state when evaluating a lane dependency.
+  It creates the integration branch when the first authorized lane can use it.
+  For a same-repository dependency outside the batch, the runner merges the default branch into the fresh lane branch before the worker begins.
+  The worker resolves any conflicts there.
+- **Why** — A later batch may already contain independent work when the earlier batch merges.
+  Waiting for the closing merge alone would leave a new worktree based on an older integration branch.
+- **Other options** — Delaying the entire batch would also delay unrelated work.
+  Updating the shared integration branch directly would affect every running lane and leave no worker responsible for resolving conflicts.

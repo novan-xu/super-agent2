@@ -1334,7 +1334,7 @@ export function createWorks(options: WorksOptions): Works {
     const git = gitFor(task, work.paths.shared);
     let prepared;
     try {
-      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, removals, task.integrationBranch));
+      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, removals, task.integrationBranch, task.mergeDefault));
     } catch (error) {
       await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;

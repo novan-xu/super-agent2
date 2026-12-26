@@ -1,6 +1,6 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
-import type { Ticket } from "@super-agent2/protocol";
+import { type Ticket, waitMet } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
@@ -55,7 +55,7 @@ export function createBatches(options: BatchOptions) {
     UNION SELECT t.id FROM tickets t JOIN sources s ON t.joined_into = s.id
   ) SELECT conversation_id, MIN(id) AS recipient FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL GROUP BY conversation_id`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
-    WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid LIMIT 1`);
+    WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid`);
   const listeners = new Set<() => void>();
   const running = new Map<string, Promise<void>>();
   const dirty = new Set<string>();
@@ -241,6 +241,12 @@ export function createBatches(options: BatchOptions) {
     }
   }
 
+  function canUseBranch(id: number) {
+    const lane = tickets.get(id);
+    return lane && (lane.state === "waiting" || lane.state === "working") &&
+      lane.waits.every((wait) => waitMet(wait, tickets.get(wait.ticket), lane));
+  }
+
   async function drain(code: string) {
     do {
       dirty.delete(code);
@@ -250,12 +256,13 @@ export function createBatches(options: BatchOptions) {
       if (batch.state !== "open") return;
       const branch = `batch/${code}`;
       if (!batch.ready) {
+        if (!members(code).some(canUseBranch)) return;
         await prepare(batch, options.forge(batch.repository), branch);
         if (closed) return;
         ready();
         continue;
       }
-      const row = pending.get(code) as Submission | undefined;
+      const row = pending.all(code).find((submission) => canUseBranch(Number(submission["ticket_id"]))) as Submission | undefined;
       if (!row) return;
       await integrate(batch, options.forge(batch.repository), branch, row);
     } while (!closed);
@@ -294,7 +301,10 @@ export function createBatches(options: BatchOptions) {
   }
 
   const unsubscribe = tickets.subscribe((ticket) => {
-    if (ticket.closingBatch) wake(ticket.closingBatch.code);
+    if (ticket.closingBatch) {
+      wake(ticket.closingBatch.code);
+      if (ticket.state === "merged") resume();
+    }
     if (!ticket.lane) return;
     const code = ticket.lane.batch;
     if (ticket.state === "stopped") {
@@ -307,7 +317,7 @@ export function createBatches(options: BatchOptions) {
   timer.unref();
 
   return {
-    attach, start, resume, moveToNext, get, members,
+    attach, start, resume, moveToNext, get, members, wake,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

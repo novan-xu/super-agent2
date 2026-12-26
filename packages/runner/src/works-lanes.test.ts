@@ -4,6 +4,28 @@ import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
 import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
 
+it("includes both an already running batch and a dependency merged later into the default branch before the first prompt", async () => {
+  const seed = join(scratch, "seed");
+  const integrationBranch = "batch/ongoing";
+  const repo = git(seed);
+  await repo.must(["switch", "-c", integrationBranch], seed);
+  writeFileSync(join(seed, "README.md"), "integration\n");
+  await repo.must(["commit", "-am", "Integrate another lane"], seed);
+  await repo.must(["push", "origin", integrationBranch], seed);
+  await repo.must(["switch", "main"], seed);
+  writeFileSync(join(seed, "dependency.txt"), "available");
+  await repo.must(["add", "dependency.txt"], seed);
+  await repo.must(["commit", "-m", "Close the preceding batch"], seed);
+  await repo.must(["push", "origin", "main"], seed);
+  start().receive({ type: "work.start", task: task(6, { integrationBranch, mergeDefault: true }) });
+  const handle = await programs.prompted(1);
+  const cwd = handle.options.workspace;
+  expect(readFileSync(join(cwd, "README.md"), "utf8").trim()).toBe("integration");
+  expect(readFileSync(join(cwd, "dependency.txt"), "utf8")).toBe("available");
+  await repo.must(["merge-base", "--is-ancestor", "origin/main", "HEAD"], cwd);
+  await repo.must(["merge-base", "--is-ancestor", `origin/${integrationBranch}`, "HEAD"], cwd);
+});
+
 it("checks out the batch head, resumes after restart and resolves overlapping edits before handing back a checked lane", async () => {
   const seed = join(scratch, "seed");
   const integrationBranch = "batch/example";
