@@ -755,7 +755,11 @@ The issue is what the owner manages; the brain decides how issues are arranged i
   The issues after the cut are a ticket of their own that waits for the earlier ticket.
 - The owner authorizes a batch or a direct chain with 开始 on its card.
   The brain arranges and proposes; it has no way to start one.
-- Starting starts everything arranged: tickets with nothing before them begin, and each waiting ticket begins by itself when the tickets before it have merged, which for lanes means their checked commits reached the integration branch.
+- Starting authorizes the arranged work and each ticket begins as soon as its dependencies and execution requirements are met.
+  An `after` dependency on a lane in the same batch is satisfied when its checked commit reaches the integration branch.
+  All other consumers of that lane, including direct repairs and tickets in other repositories, wait for its batch's closing pull request to merge into the default branch.
+  The waiting card names the batch while that merge is outstanding.
+  An `after_deployment` dependency still requires deployment.
 - A started chain is closed.
   Later work gets its own ticket and joins the open batch when eligible.
   To drop an issue, close it on GitHub as not planned with a comment and record the decision.
@@ -778,9 +782,12 @@ Already running chains continue with their existing hand-in protocol.
 Contributor waves, repairs, follow-ups of merged pull requests, scheduled runs and chains supplying a deployment's requested pull request merge commit keep their existing flows.
 
 One owner start authorizes the lanes in that batch.
-The hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
+When the first authorized lane has its dependencies met, the hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
 Independent lanes start in parallel subject to the usual machine constraints.
-An `after` wait releases when the preceding lane reaches the integration branch, so the next worktree fetches that result.
+Each new lane worktree starts from the integration branch.
+If a lane depends on code merged into the same repository outside its batch, the runner also merges the current default branch into the fresh lane branch before the worker starts.
+This covers a batch whose integration branch was created earlier for independent work.
+The worker resolves any conflicts on its lane.
 A lane added after start carries a late flag and starts automatically once its defaults and dependencies are ready.
 
 Inside a batch the full check runs once, on the closing ticket.
@@ -804,6 +811,7 @@ GitHub issues stay open for the final batch pull request.
 Once a batch has merged changes and only stuck lanes and their blocked dependents remain, the hub names them to the brain and suggests `move_lane_to_next_batch`.
 If the remaining lanes are queued, unreachable or waiting on other dependencies, it allows the worker silence interval without progress before sending that notice.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
+The hub evaluates each wait against current batch membership, so a dependent moved away from an integrated lane waits for the earlier batch's closing merge.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
@@ -813,7 +821,7 @@ A batch with no remaining work or merged changes stops.
 The hub opens one closing ticket on the existing integration branch with the issues of every integrated lane.
 It prefers the last integrated lane's session and starts a fresh worker when that session or machine is unavailable.
 The worker brings in the latest default branch, resolves conflicts, runs the full local check and opens or updates a single pull request.
-The next batch can already run from the current default branch.
+Independent work in the next batch can already run from the current default branch.
 
 The closing ticket owns the verification and guided round count.
 The brain sees the failure evidence and lane list in the closing topic.

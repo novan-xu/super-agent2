@@ -38,7 +38,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   const ready = rows.flatMap(({ valid, card }) => valid && card !== undefined ? [card] : []);
   const begin = (items: typeof ready) => start(items.map((card) => card.key), Object.fromEntries(items.map((card) => [card.key, card.fingerprint])));
   const details = (item: typeof cards[number]) => <>
-    {item.before.map((before) => <p key={before.id}>{text("conversation.chains.waits", { title: chineseOf(before.title) })}</p>)}
+    {item.before.map((before) => <p key={before.id}>{before.waitingBatch ? text("board.waitBatch", { batch: before.waitingBatch }) : text("conversation.chains.waits", { title: chineseOf(before.title) })}</p>)}
     <ProviderNote choice={item.choice} />
     <MissingChoices card={item} />
   </>;

@@ -42,6 +42,21 @@ describe("a wait", () => {
     expect(waitMet(wait, node(1, "merged", [], 5))).toBe(true);
   });
 
+  it("uses the current batch on both sides of a wait and preserves deployment and waiver rules", () => {
+    const wait = { ticket: 1, deployment: false, waived: false };
+    const before = { ...node(1, "merged"), lane: { batch: "first", batchMerged: false } };
+    const same = { ...node(2, "waiting", [1]), lane: { batch: "first" } };
+    const moved = { ...same, lane: { batch: "next" } };
+    expect(readyToBegin(same, indexOf([before]))).toBe(true);
+    expect(readyToBegin(moved, indexOf([before]))).toBe(false);
+    expect(waitMet(wait, before, node(3))).toBe(false);
+    expect(waitMet({ ...wait, waived: true }, before, moved)).toBe(true);
+    const merged = { ...before, lane: { ...before.lane, batchMerged: true } };
+    expect(waitMet(wait, merged, moved)).toBe(true);
+    expect(waitMet({ ...wait, deployment: true }, merged, moved)).toBe(false);
+    expect(waitMet({ ...wait, deployment: true }, { ...merged, deployedAt: 5 }, moved)).toBe(true);
+  });
+
   it("is met when it was waived, whatever came of the ticket before", () => {
     expect(waitMet({ ticket: 1, deployment: true, waived: true }, node(1, "stopped"))).toBe(true);
     expect(waitMet({ ticket: 1, deployment: false, waived: true }, undefined)).toBe(true);
