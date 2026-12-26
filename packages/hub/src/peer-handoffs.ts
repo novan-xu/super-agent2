@@ -143,6 +143,7 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
   const waitingReceived = db.prepare("SELECT * FROM peer_handoffs_received WHERE state = 'received' ORDER BY received_at");
   const decideReceived = db.prepare("UPDATE peer_handoffs_received SET state = ?, reason = ?, conversation = ? WHERE source = ? AND handoff = ? AND state = 'received'");
   const openTargets = db.prepare("SELECT id, target FROM peer_handoffs_sent WHERE state = 'sent'");
+  const cancelSent = db.prepare("DELETE FROM peer_outbox WHERE target = ? AND item = ?");
   const releaseSent = db.prepare("UPDATE peer_handoffs_sent SET state = 'refused', released = 1 WHERE id = ? AND state = 'sent'");
 
   const transaction = <T>(work: () => T): T => {
@@ -168,7 +169,14 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
   const release = (): number => {
     let released = 0;
     for (const raw of openTargets.all()) {
-      if (!paired(String(raw.target))) released += Number(releaseSent.run(String(raw.id)).changes);
+      const target = String(raw.target);
+      if (paired(target)) continue;
+      const id = String(raw.id);
+      released += transaction(() => {
+        const changed = Number(releaseSent.run(id).changes);
+        if (changed) cancelSent.run(target, `handoff:${id}`);
+        return changed;
+      });
     }
     for (const raw of waitingReceived.all()) {
       const row = Received.parse(raw);

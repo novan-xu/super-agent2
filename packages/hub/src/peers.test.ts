@@ -932,6 +932,8 @@ it("skips what the paired installation cannot read or drops, and reports it wher
     await post("/sync");
     const target = nasPeer(edge.url, clientId).id;
     local.database.connection.prepare("INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)")
+      .run(target, "future", randomUUID(), JSON.stringify({ kind: "future" }));
+    local.database.connection.prepare("INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)")
       .run(target, "newer", randomUUID(), JSON.stringify({ kind: "remember", item: 7, text: "From a newer version.", added: true }));
     expect(local.memories.add("你希望读不懂的消息不挡住后面的消息。", "general").ok).toBe(true);
     edge.setOnline(true);
@@ -942,7 +944,8 @@ it("skips what the paired installation cannot read or drops, and reports it wher
     expect(nas.memories.suggestions().map(({ text }) => text)).toEqual(["你希望读不懂的消息不挡住后面的消息。"]);
     expect(allNotices(local)).toContainEqual(expect.stringMatching(/NAS 没有处理一条记忆建议.*读不懂.*added/));
     const refusals = nas.database.connection.prepare("SELECT refusal FROM peer_receipts WHERE refusal IS NOT NULL").all();
-    expect(refusals).toHaveLength(2);
+    expect(refusals).toHaveLength(3);
+    expect(allNotices(local)).toContainEqual(expect.stringContaining("future"));
 
     edit("Safe again");
     await post("/sync");
@@ -996,6 +999,7 @@ it("retries a hand-off after a temporary GitHub failure and releases open hand-o
     expect(received()).toEqual(["received"]);
     expect(queuedMessages(nas)).toBe(0);
     await settled(() => { nasTicks[0]!(); return received(); }).toEqual(["accepted"]);
+    await settled(() => local.database.connection.prepare("SELECT state FROM peer_handoffs_sent").get()?.state).toBe("accepted");
 
     edge.setOnline(false);
     const title = { en: "Export", zh: "导出" };
@@ -1014,6 +1018,14 @@ it("retries a hand-off after a temporary GitHub failure and releases open hand-o
     store.add({ name: "work-laptop", clientId: "replacement.access", accessTokenId: "replacement-token" });
     const again = await handOff(nas, "work-laptop", [2]);
     expect(again.result.isError, again.result.text).toBe(false);
+    const db = local.database.connection;
+    const pending = await handOff(local, "NAS", [1]);
+    expect(pending.result.isError, pending.result.text).toBe(false);
+    db.exec("UPDATE peer_handoffs_sent SET target = 'previous-hub' WHERE state = 'sent'; UPDATE peer_outbox SET target = 'previous-hub' WHERE item LIKE 'handoff:%'");
+    const previous = () => db.prepare("SELECT item FROM peer_outbox WHERE target = 'previous-hub'").all();
+    expect(previous()).toHaveLength(1);
+    retries[0]!();
+    await settled(previous).toHaveLength(0);
   } finally {
     await close();
   }

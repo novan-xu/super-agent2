@@ -13,7 +13,7 @@ import { configuredFeatures } from "./features.js";
 import { type FlowTriggerAction, hasTransfer, isBrainFlow, isLocalProjectId, localProjectTargets, pagePath, scheduleOfDefinition } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
-import { text } from "@super-agent2/catalog";
+import { messages, text } from "@super-agent2/catalog";
 import { createAccessVerifier, ownerOnly } from "./access.js";
 import { AppGateway } from "./app-gateway.js";
 import { createTickTickGateway, type TickTickGateway } from "./ticktick-gateway.js";
@@ -225,7 +225,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         if (payload.kind === "flow-copy") return peerFlows.refused(target, payload, reason);
         if (payload.kind === "handoff") return peerHandoffs?.receive({ id: target, name: "" }, { kind: "handoff-reply", handoff: payload.handoff, accepted: false, reason });
         const peer = flowPeers().find(({ id }) => id === target)?.name ?? "";
-        return () => conversations.systemNotice(text("notice.peerRefused", { peer, message: text(`peer.message.${payload.kind}`), reason }));
+        const message = messages[`peer.message.${payload.kind}`] ?? payload.kind;
+        return () => conversations.systemNotice(text("notice.peerRefused", { peer, message, reason }));
       },
       report: peerReport,
       secrets: () => peerSecrets(),

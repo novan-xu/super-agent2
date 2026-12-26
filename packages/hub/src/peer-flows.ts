@@ -91,7 +91,7 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
       setState.run(row.state === "off" ? "off" : "peer-off", generation, flow);
       return () => flows.announce(flow);
     }
-    if (!row && withdrawn.get(source.id, flow, generation)) return;
+    if (!row && withdrawn.get(source.id, flow, generation)) return { refused: text("flows.sync.refused.off") };
     if (row?.state === "off" || (row?.state === "peer-off" && row.generation === generation)) {
       queue?.enqueue({ kind: "flow-unlink", flow, generation }, source.id);
       return { refused: text("flows.sync.refused.off") };
