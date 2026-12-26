@@ -596,9 +596,9 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     }
     return explained(409, "A reply is running in this machine chat; change the program after it ends.");
   }, topicAccess);
-  add("topic_action", "retry_waiting", "POST", "/api/conversations/:topic/retry", RetryWaiting, ({ topic }, input, ctx) => {
-    if (conversations?.get(topic) === undefined) return missing();
-    const conversation = ctx.source === "page" && conversations.retryWaiting(topic, input.brainChoice);
+  add("topic_action", "retry_waiting", "POST", "/api/conversations/:topic/retry", RetryWaiting, ({ topic }, input) => {
+    if (conversations?.get(topic) === undefined) return unknownTopic();
+    const conversation = conversations.retryWaiting(topic, input.brainChoice);
     return conversation ? ok({ conversation }, 202) : conflict();
   }, topicAccess);
   add("topic_action", "interrupt", "POST", "/api/conversations/:topic/interrupt", empty, ({ topic }) => {
