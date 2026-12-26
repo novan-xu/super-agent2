@@ -3180,7 +3180,8 @@ async function checkLostReplies(browser: Browser, url: string, fixture: LayoutFi
     await page.route(pattern, async (route) => {
       if (route.request().method() !== "POST" || dropped) return route.continue();
       dropped = true;
-      await route.fetch();
+      const accepted = await route.fetch();
+      if (!accepted.ok()) return route.fulfill({ response: accepted });
       await route.abort("connectionreset");
     });
   };
@@ -3194,7 +3195,7 @@ async function checkLostReplies(browser: Browser, url: string, fixture: LayoutFi
     await button.waitFor();
     if (await field.inputValue() !== text) throw new Error(`${what} lost its unsent text with the reply`);
     await button.click();
-    await form.locator("textarea:text-is('')").waitFor();
+    await page.waitForFunction((element) => (element as HTMLTextAreaElement).value === "", await field.elementHandle());
     await page.reload();
   };
   const once = async (found: Locator, what: string) => {

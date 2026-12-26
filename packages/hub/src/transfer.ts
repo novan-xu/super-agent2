@@ -49,8 +49,6 @@ function writeTransfer(database: HubDatabase, data: z.infer<typeof TransferPost>
   const { connection } = database;
   const store = transferStore(database);
   if ((data.text.length === 0 && data.files.length === 0) || new Set(data.files).size !== data.files.length) return { status: 400, body: { error: "bad_request" } };
-  const repeated = data.id === undefined ? undefined : repeatedTransfer(database, data.id, data);
-  if (repeated !== undefined) return repeated;
   if (data.files.some((id) => store.writing(id) || !store.complete(id) || transferUploadAllowed(database, id) !== 200)) return { status: 409, body: { error: "conflict" } };
   const seq = Number(connection.prepare("INSERT INTO transfer_entries (text, device, created_at, send_id) VALUES (?, ?, ?, ?)").run(data.text, data.device, Date.now(), data.id ?? null).lastInsertRowid);
   for (const id of data.files) connection.prepare("INSERT INTO transfer_entry_files (entry, file) VALUES (?, ?)").run(seq, id);
@@ -62,6 +60,11 @@ export function publishTransfer(database: HubDatabase, data: z.infer<typeof Tran
   connection.exec("BEGIN IMMEDIATE");
   let result: ReturnType<typeof writeTransfer>;
   try {
+    const repeated = data.id === undefined ? undefined : repeatedTransfer(database, data.id, data);
+    if (repeated !== undefined) {
+      connection.exec("COMMIT");
+      return repeated;
+    }
     result = writeTransfer(database, data);
     connection.exec("COMMIT");
   } catch (error) {
