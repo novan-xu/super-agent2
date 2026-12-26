@@ -1111,6 +1111,7 @@ export const messages = {
   "ticket.waitsForProvider": "没有供应商可用，会自己再试",
   "ticket.phase.preparing": "准备中",
   "ticket.phase.running": "进行中",
+  "ticket.phase.fetching": "正在取文件",
   "ticket.phase.unreachable": "联系不上",
   "ticket.phase.failed": "执行失败",
   "ticket.phase.halted": "没有在执行",

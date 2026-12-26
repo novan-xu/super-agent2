@@ -2164,6 +2164,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 126,
     sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  {
+    version: 127,
+    sql: `
       UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL
       WHERE state <> 'merged' AND ticket_id IN (SELECT id FROM tickets WHERE state = 'stopped');
       CREATE VIEW ticket_outcomes AS

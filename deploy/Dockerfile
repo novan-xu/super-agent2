@@ -3,9 +3,10 @@ ENV CI=true
 RUN npm install --global pnpm@12.18.0
 WORKDIR /app
 COPY . .
-RUN --mount=type=cache,id=superagent2-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
+ARG PNPM_STORE_ID=superagent2-pnpm-store
+RUN --mount=type=cache,id=${PNPM_STORE_ID},sharing=locked,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
 RUN pnpm --filter "@super-agent2/hub..." --filter "@super-agent2/brain..." --filter "@super-agent2/web..." build
-RUN --mount=type=cache,id=superagent2-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --prod --store-dir /pnpm-store
+RUN --mount=type=cache,id=${PNPM_STORE_ID},sharing=locked,target=/pnpm-store pnpm install --frozen-lockfile --prod --store-dir /pnpm-store
 
 FROM node:24.14.1-bookworm-slim AS routing-model
 ARG ROUTING_MODEL=Xenova/bge-small-zh-v1.5
