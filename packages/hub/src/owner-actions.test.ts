@@ -229,6 +229,7 @@ it("runs every write without an owner gate for the brain as it does for the page
     "topic_action.undo_merge": { destination: randomUUID() },
     "topic_action.move_message": { message: randomUUID(), destination: null },
     "topic_action.machine_engine": { engine: "codex" },
+    "topic_action.retry_waiting": { brainChoice: choice },
     "topic_action.dismiss_question": { id: "card" },
     "topic_action.answer_question": { id: "card", answers: [] },
     "topic_action.send_in_topic": message,

@@ -185,3 +185,14 @@ it("replays an unanswered card after reconnect so its answer is not missed", () 
   const answered = receiveStream(page, { type: "stream.entry", position: 5, entry: { ...card, answer: { kind: "message", text: "自选" } }, topic: { id, title: "", repository: null } });
   expect(resumeStream(answered)).toBe(5);
 });
+
+it("shows when a waiting turn continues in place of its live status", () => {
+  const time = at(17, 9);
+  const until = at(17, 14);
+  const entries = [owner(1, time), text(2, time)];
+  const turns = [turn({ state: "running", endedAt: null, waitingUntil: until })];
+  expect(streamItems(state(entries, turns, true), now).at(-1)).toEqual({ kind: "held", key: "status", conversation: id, until });
+  const combined = combinedStreamItems(entries, turns, now);
+  expect(combined.at(-1)).toEqual({ kind: "held", key: `status-${id}`, conversation: id, topic: id, until });
+  expect(combined.find((item) => item.key === "x2")).toMatchObject({ live: false });
+});

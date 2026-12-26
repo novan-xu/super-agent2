@@ -39,6 +39,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     undoTopicMerge: (id, destination) => answer(`undo merge ${id} ${destination}`, { conversation }),
     moveMessage: (id, message, destination) => answer(`move ${id} ${message} ${destination}`, { conversation }),
     interrupt: (id) => answer(`interrupt ${id}`, { conversation }),
+    retryWaiting: (id, choice) => answer(`retry ${id} ${choice.model}`, { conversation }),
     release: (id, fingerprint) => answer(`release ${id} ${fingerprint}`, { command: record(id) }),
     refuse: (id, fingerprint) => answer(`refuse ${id} ${fingerprint}`, { command: record(id) }),
     tickets: (scope) => answer(`tickets ${scope ?? "open"}`, { tickets: [] }),
