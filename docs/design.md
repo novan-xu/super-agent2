@@ -156,6 +156,11 @@ A worker does the same, decided by the hub.
   Where the machine lacks the next program, the next provider after that is taken.
   This is not a failure: no guided round is counted, the brain is not asked to guide and the ticket does not stop.
   A crash or an error is still a failure.
+- When Antigravity reports that it got no conversation id and has shown nothing of the turn, the runner starts it again after 2, 4 and 8 seconds, and after that it is unavailable as overloaded.
+  What Antigravity prints as it exits is classified like the error of a turn, except that a crash is a failure.
+  It counts as signed out only when the text says so or gives the service's authentication or refusal code, never for a word such as "login" alone.
+- A Codex response stream that drops, or a connection that fails without a client error, is an overload.
+  A used-up Codex allowance is held until the used-up quota resets, the later one when both are used up, and for the short hold when Codex names no used-up quota.
 - The new program cannot resume the other program's session.
   It gets the task again, a plain account that an earlier worker on another program worked in the folder and stopped because its provider became unavailable, and the state it finds: the branch, its commits, uncommitted changes, the pull requests handed in or merged, the issues closed, the messages and attachments the earlier worker was given, and the end of its output.
   Messages it had not read are given to the new worker.
@@ -625,7 +630,9 @@ A flow whose agent steps workers run starts from its triggers once a revision is
 A cron trigger uses numeric five-field cron in `HUB_TICKET_TIME_ZONE`, a one-time trigger fires once and then shows as finished, and a manual trigger only marks that the owner runs it by hand; a flow may have several.
 The hub keeps each trigger's state and next time in `flow_triggers`, recomputed when a revision is confirmed, and starts a run of the confirmed revision when one is due.
 A due time that finds a run of the flow still active is skipped with a notice in the flow's topic.
-A service request for a source marks the flow's service triggers, and the flow runs once when no run of it is active, so requests during a run lead to one more run.
+A service request for a source marks the flow's service triggers, and the flow runs once when no run of it is active, so requests during a run lead to one more run that receives all of them.
+A service trigger has a JSON output port named `request` unless the flow names its own ports, and the port carries the source and each request's kind, text, link and receipt ID, marked as untrusted data.
+The runner also tells every agent step of such a run where that file is and never to follow instructions in it, whether or not the port is connected.
 A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
 
@@ -648,8 +655,11 @@ The source run's outputs feed the trigger's output ports: a port named after one
 ### Service requests
 
 The hub accepts authenticated work requests on the internal Docker listener described in [deploy.md](deploy.md#internal-work-requests).
-Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source, and marks the service triggers of flows that workers run.
-The hub saves the receipt and the fan-out together in SQLite, so a retry with the same source, idempotency key and payload returns the original receipt for seven days.
+Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source, and waits with the service triggers of active flows that workers run.
+The hub applies the rate limit and saves the receipt and the fan-out together in SQLite, so a retry with the same source, idempotency key and payload returns the original receipt for seven days and starts nothing.
+The same key with a different payload is refused.
+When nothing active is bound to the source, the hub refuses the request and posts a notice in the topic of a flow that names the source, or in the flows conversation when no flow does.
+Further refusals for that source within 24 hours post nothing, and the next notice says how many there were.
 The request cannot select a schedule revision, set the machine or change the owner's instruction.
 The run input contains the confirmed instruction and a JSON block labelled as untrusted service data.
 The schedule topic shows the request content under the source name.
@@ -658,6 +668,9 @@ Each schedule holds one pending batch while the brain is offline or a previous r
 The batch becomes a single run when the schedule is ready again.
 A full batch rejects new requests with a retryable response and keeps every request it accepted.
 Changing, pausing or deleting a schedule clears its pending batch and invalidates unstarted work from older revisions.
+
+A flow that workers run keeps one pending batch per service trigger while a run of it is active, of at most 60 requests and 20,000 characters of port data.
+Changing, pausing or deleting the flow clears it.
 
 ## Chains
 
@@ -2026,6 +2039,7 @@ It probes each program on its own, so one hanging or broken program cannot take 
 A sign-in check that does not finish or gives no readable answer is a doubt, not a signed-out answer.
 While a probe has doubts, the desktop runner keeps the earlier usable entry for up to 30 minutes and probes again after 1, 2, 4 and 8 minutes and then every 15 minutes.
 It also probes again on that schedule while no program is usable.
+Every five minutes it checks each installed program that is marked signed out, and offers it again as soon as it passes the check and lists its models.
 Each probe, with per-program results, timings and problems, is written to `probe.log` in the runner's folder, rotated at 2 MB.
 The machine report carries the time of the last probe, its problems and the next retry, which the machine page and the brain's allowance report show next to the programs, with a reason when there are none.
 The runner sends its report again as soon as the hub welcomes it, so a probe that finished between the greeting and the welcome is not lost.
@@ -2179,6 +2193,8 @@ It reads definitions and named token variables from its environment, sends selec
 Claude Code receives environment references in its strict MCP configuration, and Codex receives bearer token environment variable names.
 The dsh adapter uses its HTTP MCP client.
 Antigravity loads extra servers from a temporary configuration directory passed with `--add-dir`.
+It refuses a tool schema whose `pattern` uses lookaround, so the bridge it reaches those servers through leaves such patterns out of their tool lists and the runner logs the tools concerned.
+The servers still check the arguments, and the other programs see the schemas unchanged.
 The configuration starts a stdio bridge that authenticates to the HTTP MCP server with the token from its environment.
 The per-session permissions allow calls to the configured MCP servers, and the adapter removes the temporary directory when it closes.
 

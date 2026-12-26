@@ -1207,6 +1207,7 @@ export function createWorks(options: WorksOptions): Works {
       client: "super-agent2-worker",
       codexConfig: workerCodexConfig,
       processTree: true,
+      log,
     });
     const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), ...(boundary === undefined ? {} : { boundary }), workspace: work.record.kind === "task" && task.engine === "antigravity" && work.record.local === null ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
     work.handle = handle;
