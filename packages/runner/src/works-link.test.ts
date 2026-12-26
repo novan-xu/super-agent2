@@ -75,6 +75,37 @@ describe("a message that arrives as a turn ends", () => {
     expect((await ended(60)).kind).toBe("finished");
   });
 
+  it("starts a new turn on a late refusal and ignores the previous turn's background completion", async () => {
+    const steering = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<"queued">();
+    const waiting = Promise.withResolvers<void>();
+    const command = Promise.withResolvers<void>();
+    const works = start({ backgroundTimer: () => {
+      waiting.resolve();
+      return () => undefined;
+    } });
+    works.receive({ type: "work.start", task: task(72) });
+    const handle = await programs.prompted(1);
+    handle.background = () => ({ ended: command.promise, abandon: () => undefined });
+    handle.steer = () => {
+      steering.resolve();
+      return reply.promise;
+    };
+    works.receive({ type: "work.message", ticket: 72, attempt: 1, id: "m-build", from: "owner", text: "Stop the build" });
+    await steering.promise;
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    await waiting.promise;
+    reply.resolve("queued");
+    await programs.prompted(2, handle);
+    handle.background = () => null;
+    command.resolve();
+    await command.promise;
+    await works.idle();
+    expect(handle.prompts.slice(1)).toEqual(["[Message from the owner] Stop the build"]);
+    expect(messages(72)).toEqual([["m-build", "steered"]]);
+    expect(kinds(72).filter((kind) => kind === "phase:checking")).toHaveLength(1);
+  });
+
   it("does not report the message when the work ends instead, so the hub still has it waiting", async () => {
     let refuse: () => void = () => undefined;
     const works = start();
