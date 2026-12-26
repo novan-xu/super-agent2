@@ -83,7 +83,7 @@ async function verifyWorktree(path: string, clone: string) {
   if (!(await checked(back)).isFile() || resolve(admin, (await readFile(back, "utf8")).trim()) !== marker) throw new Skip("protected");
 }
 
-async function inspectTree(path: string, target: Target, device: number, cutoff: number, worktree: boolean) {
+async function inspectTree(path: string, target: Target, device: number, cutoff: number, worktree: boolean, activity: Activity) {
   for (const entry of await readdir(path, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) {
       if (target.command) throw new Skip("link");
@@ -92,12 +92,13 @@ async function inspectTree(path: string, target: Target, device: number, cutoff:
     if (entry.name.toLowerCase() === ".git" && !(worktree && entry.isFile()) && target.select !== "temporary" && target.name !== "uv") throw new Skip("protected");
     if (/\.app$/i.test(entry.name) && target.select !== "clones" && target.select !== "playwright") throw new Skip("protected");
     const child = join(path, entry.name);
+    if (entry.isFile() && typeof activity.processes !== "string" && activity.open(child)) throw new Skip("open", `${child} is open`);
     if (entry.isDirectory() || target.select === "temporary" || target.select === "playwright") {
       const stat = await lstat(child);
       if (stat.isSymbolicLink() || stat.dev !== device) throw new Skip("protected");
       if (target.select === "playwright" && !stat.isDirectory() && Math.max(stat.atimeMs, stat.mtimeMs) >= cutoff) throw new Skip("recent");
       if (target.select === "temporary" && stat.mtimeMs >= cutoff) throw new Skip("recent");
-      if (stat.isDirectory()) await inspectTree(child, target, device, cutoff, false);
+      if (stat.isDirectory()) await inspectTree(child, target, device, cutoff, false, activity);
     }
   }
 }
@@ -149,7 +150,7 @@ async function cleanTarget(target: Target, platform: Desktop, system: CleanupSys
           if (target.days && used >= cutoff) throw new Skip("recent");
           allowed(activity, path);
           if (clone) await verifyWorktree(path, clone);
-          if (!file) await inspectTree(path, target, stat.dev, cutoff, !!clone);
+          if (!file) await inspectTree(path, target, stat.dev, cutoff, !!clone, activity);
           const parent = dirname(path);
           const latest = await inspect();
           if (!latest) throw new Skip("probe");

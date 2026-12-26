@@ -178,6 +178,20 @@ describe("Windows cleanup", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("chrome.exe (PID 100) is using"));
   });
 
+  it("keeps the entire cache when another program holds a nested file open", async () => {
+    const open = file("AppData/Local/npm-cache/_cacache/content/data");
+    const sibling = file(caches.npm!);
+    const unused = file("AppData/Local/npm-cache/_npx/data");
+    held = [open];
+    const log = vi.fn();
+    const results = await cleanCaches("win32", system, "weekly", at, undefined, undefined, log);
+    expect(results.find((target) => target.name === "npm")?.skipped).toEqual(["open"]);
+    expect(log).toHaveBeenCalledWith(`Cleanup skipped npm: ${open} is open`);
+    expect(existsSync(open)).toBe(true);
+    expect(existsSync(sibling)).toBe(true);
+    expect(existsSync(unused)).toBe(false);
+  });
+
   it("removes old Codex sessions while Codex runs and keeps the open one", async () => {
     processes = [...unrelated, ...own.Codex!];
     const old = file(".codex/sessions/2026/01/01/old.jsonl", 31);
