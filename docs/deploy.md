@@ -33,6 +33,10 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Topic routing decisions | table `routing_decisions` of `hub.sqlite` |
 | The hub on the NAS itself | `http://127.0.0.1:18180` (only `/health` answers without the front door; it names the running commit) |
 
+Compose treats all eight named volumes as external.
+The script lists the instance volumes and creates only missing names before first use.
+Existing volumes keep their names, data and labels, and Compose no longer expects its own creation labels.
+
 Docker is `/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker`.
 To look at the project by hand:
 
@@ -121,7 +125,12 @@ To only start or stop what is there:
 Release and rollback invoke the installed version’s internal `start-services <commit>` entry point after switching deploy files.
 Keep that entry point compatible in future versions.
 For older versions without it, the invoking script starts the default Compose services itself.
-Startup fails if any default service is not running.
+The release log records each build attempt and `build.log` holds their combined output.
+A failed build gets one retry with the usual pnpm store, then a final attempt with a fresh cache ID for this release.
+The two install steps lock the store while they use it.
+No build attempt stops the running version.
+After the hub and brain pass their checks, startup checks the default services with Compose up to three times, two seconds apart.
+One incomplete answer can recover, but a service still missing on the last check fails startup.
 The installed script launches each release, so the first upgrade from an older script still uses its release logic.
 Detachment, exit codes and rollback guards apply to releases launched by the updated script.
 

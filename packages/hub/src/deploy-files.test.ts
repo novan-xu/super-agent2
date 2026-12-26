@@ -32,6 +32,8 @@ describe("Super Agent's own repository", () => {
   });
 });
 
+const volumeNames = ["hub-data", "hub-home", "brain-link", "brain-codex", "brain-claude", "brain-dsh", "brain-programs", "brain-workspace"];
+
 describe("the Compose file", () => {
   const compose = repositoryFile("deploy/compose.yaml");
 
@@ -42,6 +44,12 @@ describe("the Compose file", () => {
     expect(compose).toContain("container_name: ${SUPERAGENT2_PROJECT}-hub");
   });
 
+  it("keeps every instance volume under its original external name", () => {
+    for (const name of volumeNames) {
+      expect(compose).toContain(`  ${name}:\n    external: true\n    name: \${SUPERAGENT2_PROJECT}-${name}\n`);
+    }
+  });
+
   it("gives the hub no way to sign in to the NAS host", () => {
     expect(compose).not.toMatch(/NAS_SSH|secrets\/ssh|host\.docker\.internal|host-gateway|SUPERAGENT2_INSTANCE/);
     expect(compose).not.toMatch(/docker\.sock/);
@@ -50,6 +58,11 @@ describe("the Compose file", () => {
 
 describe("the image", () => {
   const dockerfile = repositoryFile("deploy/Dockerfile");
+
+  it("allows both installs to use the same isolated store on the last build attempt", () => {
+    expect(dockerfile).toContain("ARG PNPM_STORE_ID=superagent2-pnpm-store");
+    expect(dockerfile.match(/id=\$\{PNPM_STORE_ID\},sharing=locked,target=\/pnpm-store/g)).toHaveLength(2);
+  });
 
   it("bakes the routing model at the revision and checksums the hub expects and points the hub at it", () => {
     expect(dockerfile).toContain(`ARG ROUTING_MODEL=${bgeSmallZh.model}`);
@@ -178,6 +191,7 @@ describe("release and rollback, run by bash", () => {
     for (const dir of [join(root, "src"), join(root, "incoming"), join(root, "data"), join(home, "bin"), join(home, "target", "deploy")]) {
       mkdirSync(dir, { recursive: true });
     }
+    writeFileSync(join(root, "volumes"), volumeNames.map(name => `superagent2-test-${name}\n`).join(""));
     const db = database();
     db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY); INSERT INTO migrations VALUES (102)");
     db.close();
@@ -199,8 +213,16 @@ cd "$SUPERAGENT2_ROOT"
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case " $* " in
   *' config --services '*) printf 'hub\\nbrain\\n'; if grep -q new compose.yaml; then printf 'converter\\n'; fi ;;
-  *' ps --services --status running '*) printf 'hub\\nbrain\\n'; if grep -q new compose.yaml && [ "\${MISSING_SERVICE:-}" != yes ]; then printf 'converter\\n'; fi ;;
-  *' build hub brain '*)
+  *' volume ls '*) cat volumes ;;
+  *' volume create '*) echo "$3" >> volumes ;;
+  *' ps --services --status running '*)
+    echo hub
+    if [ "\${MISSING_SERVICE:-}" != once ] || [ -f checked ]; then echo brain; fi
+    touch checked
+    if grep -q new compose.yaml && [ "\${MISSING_SERVICE:-}" != yes ]; then echo converter; fi ;;
+  *' build '*'hub brain '*)
+    echo attempt >> builds
+    if [ "$(wc -l < builds)" -le "\${FAIL_ATTEMPTS:-0}" ]; then exit 1; fi
     if [ -n "\${CHECK_LOCK:-}" ]; then
       if bash deploy.sh rollback > lock-result 2>&1; then exit 1; fi
     fi
@@ -260,6 +282,33 @@ esac
     expect(command(["rollback"]).stderr).toContain("nothing needs rolling back");
   });
 
+  it("reuses existing volumes and creates only missing volumes on first use", () => {
+    writeFileSync(join(root, "volumes"), "superagent2-test-hub-data\n");
+    expect(command(["up"]).status).toBe(0);
+    expect(command(["up"]).status).toBe(0);
+    const calls = readFileSync(log, "utf8").split("\n").filter(call => call.startsWith("volume create"));
+    expect(calls).toEqual(volumeNames.slice(1).map(name => `volume create superagent2-test-${name}`));
+    expect(readData()).toEqual([102]);
+  });
+
+  it("rechecks a missing brain line before deciding whether to roll back", () => {
+    const result = release({ MISSING_SERVICE: "once" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("service check 1 of 3: the service brain is not running");
+    expect(readFileSync(log, "utf8").match(/ps --services --status running/g)).toHaveLength(2);
+    expect(result.stderr).not.toContain("going back");
+  });
+
+  it.each([1, 2])("recovers from %i failed builds and uses a fresh store only for attempt three", (failures) => {
+    const result = release({ FAIL_ATTEMPTS: String(failures) });
+    expect(result.status, result.stderr).toBe(0);
+    const calls = readFileSync(log, "utf8");
+    expect(calls.match(/ build .*hub brain/g)).toHaveLength(failures + 1);
+    expect(calls.includes(`--build-arg PNPM_STORE_ID=superagent2-test-pnpm-store-${basename(latest())}`)).toBe(failures === 2);
+    expect(readFileSync(join(latest(), "log"), "utf8")).toContain(`build attempt ${failures + 1} of 3`);
+    expect(calls.lastIndexOf("hub brain")).toBeLessThan(calls.indexOf("stop brain hub"));
+  });
+
   it("uses the generic startup when the target predates the internal entry point", () => {
     const path = join(home, "target", "deploy", "deploy.sh");
     writeFileSync(path, readFileSync(path, "utf8").replace(/^    start-services\).*\n/m, ""));
@@ -273,7 +322,7 @@ esac
   it("rolls back a missing default service, restores the database and leaves the recovered release alone", () => {
     const result = release({ MISSING_SERVICE: "yes", MIGRATE: "yes" });
     expect(result.status, result.stderr).toBe(11);
-    expect(result.stderr).toContain("the service converter is not running");
+    expect(result.stderr).toContain("service check 3 of 3: the service converter is not running");
     expect(result.stderr).toContain("ended rolled-back");
     expect(readFileSync(join(root, "src", ".revision"), "utf8").trim()).toBe(previous);
     expect(readFileSync(log, "utf8").match(/target startup/g)).toHaveLength(1);

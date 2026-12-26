@@ -79,6 +79,16 @@ compose() {
   compose_with "$root/compose.yaml" "$@"
 }
 
+ensure_volumes() {
+  local existing name
+  existing=$(docker_cli volume ls --format '{{.Name}}') || return 1
+  for name in hub-data hub-home brain-link brain-codex brain-claude brain-dsh brain-programs brain-workspace; do
+    if ! grep -qxF -- "$project-$name" <<< "$existing"; then
+      docker_cli volume create "$project-$name" > /dev/null || return 1
+    fi
+  done
+}
+
 own_path() {
   case "$1" in
     "$root"/*) ;;
@@ -178,14 +188,26 @@ fetch_source() {
 }
 
 build_images() {
-  local source=$1 commit=$2 file
+  local source=$1 commit=$2 dir=$3 file attempt
   file="$source/deploy/compose.yaml"
   if ! parameterised "$file"; then
     say "the compose file of $commit is from before this script; building with $root/compose.yaml"
     file="$root/compose.yaml"
   fi
   say "building $project-hub:$commit and $project-brain:$commit from $source while the running version goes on"
-  SUPERAGENT2_SOURCE=$source SUPERAGENT2_TAG=$commit SUPERAGENT2_REVISION=$commit compose_with "$file" build hub brain
+  set -- build
+  for attempt in 1 2 3; do
+    if [ "$attempt" = 3 ]; then
+      say "using a fresh pnpm store for the final build"
+      set -- build --build-arg "PNPM_STORE_ID=$project-pnpm-store-${dir##*/}"
+    fi
+    say "build attempt $attempt of 3"
+    if SUPERAGENT2_SOURCE=$source SUPERAGENT2_TAG=$commit SUPERAGENT2_REVISION=$commit compose_with "$file" "$@" hub brain >> "$dir/build.log" 2>&1; then
+      return 0
+    fi
+    say "build attempt $attempt failed"
+  done
+  return 1
 }
 
 database_level() {
@@ -284,7 +306,8 @@ healthy() {
 }
 
 start_services() {
-  local expected=$1 services service running
+  local expected=$1 services service running attempt missing
+  ensure_volumes || return 1
   services=$(compose config --services) || return 1
   for service in $services; do
     case "$service" in hub | brain) continue ;; esac
@@ -302,13 +325,23 @@ start_services() {
     return 1
   fi
   say "the brain is linked to the hub"
-  running=$(compose ps --services --status running) || return 1
-  for service in $services; do
-    if ! printf '%s\n' "$running" | grep -qxF -- "$service"; then
-      say "the service $service is not running"
-      return 1
+  for attempt in 1 2 3; do
+    missing=
+    if running=$(compose ps --services --status running); then
+      for service in $services; do
+        if ! grep -qxF -- "$service" <<< "$running"; then
+          missing="the service $service is not running"
+          break
+        fi
+      done
+      [ -n "$missing" ] || return 0
+    else
+      missing="Compose could not list the running services"
     fi
+    say "service check $attempt of 3: $missing"
+    [ "$attempt" = 3 ] || sleep 2
   done
+  return 1
 }
 
 start_installed_services() {
@@ -503,13 +536,17 @@ release() {
     return 0
   fi
   record_set "$dir" step build
-  if ! build_images "$root/src.next" "$commit" >> "$dir/build.log" 2>&1; then
+  if ! build_images "$root/src.next" "$commit" "$dir"; then
     tail -n 30 "$dir/build.log" >&2 || true
     remove_tree "$root/src.next"
     finish "$dir" unchanged "The images of $commit could not be built (see $dir/build.log); the running version was not touched."
     return 0
   fi
   say "built the images of $commit"
+  if ! ensure_volumes; then
+    finish "$dir" unchanged "Could not prepare the instance volumes before stopping services."
+    return 0
+  fi
   record_set "$dir" step backup
   say "stopping $project-hub and $project-brain to back up the hub's database"
   services_stopped=yes
@@ -524,9 +561,7 @@ release() {
   else
     image="$project-hub:$commit"
   fi
-  if ! docker_cli volume inspect "$project-hub-data" > /dev/null 2>&1; then
-    level=none
-  elif ! level=$(database_level "$image" "$dir" backup); then
+  if ! level=$(database_level "$image" "$dir" backup); then
     say "the database could not be backed up; starting the running version again"
     start_running
     remove_tree "$root/src.next"
@@ -790,6 +825,7 @@ step_codex_login() {
   own_name "$project-brain-codex"
   say "about to copy the Codex login (auth.json only) from volume $old_codex_volume, mounted read-only, into volume $project-brain-codex"
   docker_cli volume inspect "$old_codex_volume" > /dev/null || fail "volume $old_codex_volume does not exist"
+  ensure_volumes
   compose run --rm --no-deps --name "$project-codex-login-copy" \
     --volume "$old_codex_volume:/old:ro" \
     --entrypoint bash brain -c '
@@ -809,6 +845,7 @@ step_codex_login() {
 step_up() {
   say "about to start $project-hub and $project-brain, the hub on 127.0.0.1:$hub_port"
   mkdir -p "$root/projects"
+  ensure_volumes
   compose up -d hub brain
 }
 

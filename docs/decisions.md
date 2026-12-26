@@ -5948,3 +5948,15 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
   A local Git mirror could compare commits offline but would need its own fetch and storage.
   Looking up the last successful release for rollback could cross a later failure that changed nothing.
+
+## 2026-12-26 — Retry incomplete Compose results and failed builds (#766)
+
+- **Chosen** — Retry a failed or incomplete running-service list twice before failing startup.
+  Retry the build once normally and once with an isolated BuildKit cache for both pnpm installs.
+  Treat all eight named volumes as external and create only missing names.
+- **Why** — One missing line can be transient, while a default service that stays down still needs recovery.
+  A new cache avoids reusing a suspect store without invalidating other builds.
+  Existing volumes have stable names but may lack Compose labels.
+- **Other options** — Ignoring persistent omissions could hide a missing converter.
+  Clearing the shared cache could disrupt another build or rehearsal.
+  Recreating volumes for labels would risk the data they hold.
