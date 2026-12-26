@@ -399,6 +399,11 @@ The repository rule is an instruction to the full-access program, not a filesyst
   When a program reports the session lost, the topic starts a replacement with the seed.
   A provider taking over gets the same seed and uses its own saved session for that topic when available.
   The program still compacts its own context as it grows.
+- When a brain restart cuts off a turn, the hub interrupts it and sends one notice that has the brain check what already took effect and finish the rest.
+  If the interrupted turn took the owner's own message, the turn that resumes it has the same owner authorization.
+  Each input is resumed at most once.
+  When a second restart cuts off a resume that also took newer inputs, only those newer inputs are resumed.
+  A resume that a restart cuts off while it waits for a provider to recover is the exception: it is resumed again in full, with the same authorization.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
 The check and the install run in the background while topics start and answer turns.
@@ -501,6 +506,10 @@ Anything done on a machine, a deployment included, is a task ticket for a worker
 Shortcuts for frequent operations (file an issue, open a task ticket, arrange chains, merge) are built on that same path.
 They are conveniences and never the boundary: anything without a shortcut is still possible through a command.
 
+Every active topic turn lists the owner tools, whoever started it, because a program reads the list once and an owner message can join a running turn.
+The hub checks authorization at each call, so a turn without the owner's own message is refused.
+Mail review turns keep their own short list.
+
 Two things follow:
 
 - The hub container is not hardened in ways that block operations inside it.
@@ -564,7 +573,7 @@ The database, page routes, runner messages and folder paths use the stable inter
 7. **Merge.**
    Automatic when the rules pass.
    A conflict at merge time goes back to the worker, every time it is found.
-   It is never a failure and never counts as a guided round; the ticket says how many times it went back.
+   It is never a failure and never counts as a guided round; the ticket says how many times it went back, and the brain is told from the third time in a row.
    The hub closes the issues the pull request closes, as GitHub lists them.
 8. **Continue.**
    When issues of the chain are still open, the hub resumes the same worker, in the same session and the same folder, on a new branch from the updated default branch, and tells it what merged and what remains.
@@ -689,11 +698,18 @@ A folder trigger names a path inside a local project, a pattern for its direct c
 The path is relative to the flow's workstream folder, or to the project root when it starts with `/` or the flow has no workstream.
 A folder trigger may instead name a registered folder source, such as `shop-dwgs`, and then its path is relative to that source's folder, so new drawings arriving where the team keeps them start a check flow.
 The hub resolves the watched folder from the declaration the runners report and sends it relative to the project root, leaving `..` for a source outside the folder, and the arrived item reaches the run as that relative path.
-The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, again whenever a trigger or the project registry changes.
+The hub keeps the last declaration reported for each local project in `local_project_declarations` and resolves with it while no runner reports one, because a restarted runner reports before it has read its projects.
+A trigger whose folder cannot be resolved even so is listed as `unresolved` beside the watches, which means not known yet: the runner does not poll it, but keeps what it has seen until the watch is resolved again or really removed.
+The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, when the runner first reports and again whenever a change to a trigger, the project registry or a reported declaration changes that list.
 The runner polls each watched folder every 30 seconds while it is connected, since network shares do not deliver change notifications reliably, and keeps the items it has seen per watch in `flow-watches.json` in its home folder.
 The first observation of a watch takes every item there as seen, so material that was there before the trigger does not start runs.
+Material added while the runner restarts or the link is down differs from what the runner has seen, so it starts its run once the watch is back.
 An item counts as arrived when its size and newest modification time, summed and taken over its contents for a folder, are unchanged between two observations, so a folder that is still being copied does not start a run.
 The runner reports the arrival with `flow.arrival`, and the hub records each item once in `flow_trigger_items`, so a second report or a second runner starts nothing.
+The hub answers a settled report with `flow.arrival.ack`; only then does the runner count the item as seen, and until then it sends the report again at each poll and when a watch list brings the watch back.
+Items already seen or reported are not measured again, so a poll does not walk their contents.
+An item is identified by its name, so replacing a file or folder under the same name does not start another run; give new material a new name.
+Running again on every modification would start runs while a large file is still being copied or edited.
 Each arrived item starts one run, one after another while a run of the flow is active, with the item's project path as the value of the trigger's output ports.
 An arrival while the trigger is paused, or for a watch that changed since, is recorded as skipped, and a watch that stops being sent is forgotten, so resuming starts from the folder as it is.
 
@@ -748,7 +764,11 @@ The issue is what the owner manages; the brain decides how issues are arranged i
   The issues after the cut are a ticket of their own that waits for the earlier ticket.
 - The owner authorizes a batch or a direct chain with 开始 on its card.
   The brain arranges and proposes; it has no way to start one.
-- Starting starts everything arranged: tickets with nothing before them begin, and each waiting ticket begins by itself when the tickets before it have merged, which for lanes means their checked commits reached the integration branch.
+- Starting authorizes the arranged work and each ticket begins as soon as its dependencies and execution requirements are met.
+  An `after` dependency on a lane in the same batch is satisfied when its checked commit reaches the integration branch.
+  All other consumers of that lane, including direct repairs and tickets in other repositories, wait for its batch's closing pull request to merge into the default branch.
+  The waiting card names the batch while that merge is outstanding.
+  An `after_deployment` dependency still requires deployment.
 - A started chain is closed.
   Later work gets its own ticket and joins the open batch when eligible.
   To drop an issue, close it on GitHub as not planned with a comment and record the decision.
@@ -761,6 +781,7 @@ The brain uses one `arrange_chains` entry per independent issue or dependent seq
 It applies `choose_defaults` to each lane, including machine and engine pins.
 The conversation card identifies the batch and shows the lanes a start authorizes.
 Late lanes receive an automatic start notice after defaults instead of a start button.
+A lane is late when it joins a batch that the owner started and that still has unfinished lanes of that start.
 The brain checks membership with `list_tickets` or `read_ticket` and defers unmerged work with `move_lane_to_next_batch`.
 When the batch manages deployment, the brain leaves deployment to the hub and uses `after_deployment` for consumers in other batches.
 Each batch has a separate code and takes its initial title from its first lane.
@@ -771,9 +792,12 @@ Already running chains continue with their existing hand-in protocol.
 Contributor waves, repairs, follow-ups of merged pull requests, scheduled runs and chains supplying a deployment's requested pull request merge commit keep their existing flows.
 
 One owner start authorizes the lanes in that batch.
-The hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
+When the first authorized lane has its dependencies met, the hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
 Independent lanes start in parallel subject to the usual machine constraints.
-An `after` wait releases when the preceding lane reaches the integration branch, so the next worktree fetches that result.
+Each new lane worktree starts from the integration branch.
+If a lane depends on code merged into the same repository outside its batch, the runner also merges the current default branch into the fresh lane branch before the worker starts.
+This covers a batch whose integration branch was created earlier for independent work.
+The worker resolves any conflicts on its lane.
 A lane added after start carries a late flag and starts automatically once its defaults and dependencies are ready.
 
 Inside a batch the full check runs once, on the closing ticket.
@@ -787,21 +811,36 @@ In this repository the check command refuses `--full` under that marker with a n
 The hub checks the pushed ref and serializes non-forced fast-forwards per batch.
 Divergence sends the same worker back to merge the latest integration head, resolve conflicts and run the lane check again without using a guided round.
 The database preserves branch creation, submissions and outstanding ref updates so a restart can reconcile a lost GitHub response before retrying.
+If integration fails for a lane, the hub tries the other submitted lanes in order before retrying that lane on a later pass.
+After five consecutive failed passes for the batch itself or for a particular lane, the hub reports the latest error to the brain and keeps retrying.
+A deployment that cannot start already has its own immediate notice.
 There is no per-lane pull request or Woodpecker verification.
 A merged lane records integration into the batch only.
 GitHub issues stay open for the final batch pull request.
 
+Once a batch has merged changes and only stuck lanes and their blocked dependents remain, the hub names them to the brain and suggests `move_lane_to_next_batch`.
+If the remaining lanes are queued, unreachable or waiting on other dependencies, it allows the worker silence interval without progress before sending that notice.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
+The hub evaluates each wait against current batch membership, so a dependent moved away from an integrated lane waits for the earlier batch's closing merge.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
+It keeps an inherited start only while it holds unfinished lanes of that start.
+If all its lanes have stopped, it stops too.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
+
+The hub checks for circular waits across repositories after each arrangement, choice of defaults and move.
+It follows ticket, cross-batch merge and deployment dependencies as well as the order in which batches can start and close.
+When a pending lane needs a result from a deferred lane, the hub places it in the next batch too.
+It keeps its automatic start only if that batch still has unfinished work the owner started.
+If a cycle remains or a manual move would create one, the hub refuses the change and describes the cycle.
+
 Changes already integrated are fixed forward.
 When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
 A batch with no remaining work or merged changes stops.
 The hub opens one closing ticket on the existing integration branch with the issues of every integrated lane.
 It prefers the last integrated lane's session and starts a fresh worker when that session or machine is unavailable.
 The worker brings in the latest default branch, resolves conflicts, runs the full local check and opens or updates a single pull request.
-The next batch can already run from the current default branch.
+Independent work in the next batch can already run from the current default branch.
 
 The closing ticket owns the verification and guided round count.
 The brain sees the failure evidence and lane list in the closing topic.
@@ -1005,16 +1044,22 @@ The owner starts the received update on the receiving installation.
 
 Super Agent lists `mac-mini`, `macbook-air` and `pc`, whose workers run `deploy/deploy.sh release` on the NAS over SSH.
 The hub and the brain restart underneath the ticket; the worker goes on, its hand-back reaches the new hub, and the runner then moves to the new hub's version.
+Before the script stops the brain, in a release, a rollback or a manual stop, the brain starts no new turn and the running ones get a bounded time to end, five minutes by default.
+Messages that arrive meanwhile stay queued in the hub and are delivered after the restart, and a turn that outlasts the wait is recorded as interrupted.
 A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
 It logs locked folders and tries to remove them again on a later connection.
 
 ## Worker silence
 
-The hub tells the brain privately in the ticket's topic when a running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
+The hub tells the brain privately in the ticket's topic when a preparing or running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
 The notice includes the last work event and the end of the worker's text, and repeats at each doubling of the threshold until another work event arrives.
 The hub measures from the later of the last event's receipt and the machine's latest connection, so time spent disconnected or restarting the hub does not produce an immediate notice.
 The same check covers code and task tickets, and skips workers waiting for an answer to a question.
 The notice leaves the ticket and the worker running, and the brain can use `read_ticket` to see when the hub last received an event.
+
+When a queued attempt waits for an offline machine, its ticket card and `read_ticket` show when the machine was last seen or that it has never connected.
+The hub allows the same silence interval from the latest of queueing, last contact and hub startup before telling the brain which machine the attempt needs.
+Later attempts keep their machine while it is away.
 
 ## Follow-ups after merge
 
@@ -1031,6 +1076,7 @@ Only one follow-up to the same original work can be open at a time because follo
 For a batch the hub verifies one pull request from the integration branch to the default branch.
 The closing worker supplies screenshots for the combined diff at that head using the usual UI rules.
 Before merging, the hub checks the branch pair, coverage of all open batch issues and inclusion of the current default branch.
+The hub also compares the default branch with the head as soon as the closing work is handed in, and again while it waits for CI, so a stale base goes back without waiting for the pipeline.
 A conflict or stale base goes back to the closing worker without consuming a guided round.
 The hub serializes final merge attempts for batches in the same repository so the next merge sees any new base.
 
@@ -1060,8 +1106,11 @@ It uses a temporary profile and an allowlist of runtime variables for the comman
 Fetching a missing commit can use the runner's own Git sign-in, and the hub sends no GitHub credential with a check request.
 The hub prefers the ticket's worker machine, then tries available runners with the repository.
 The hub keeps one assignment per repository across reconnects and restarts, and releases it on completion or when the runner reports that it cannot run the check.
-A runner's absence or loss of available slots leaves the check waiting.
-The hub sends a notice after the first-time allowance if an assigned check is still pending.
+A temporary disconnection preserves a current check.
+Revoking a machine releases its unfinished checks and wakes tickets waiting for those repositories.
+The hub also releases a superseded check while its runner is offline and requests cancellation when it reconnects.
+The hub tells the brain after the first-time allowance even if no runner has taken the check, then again each time the wait doubles.
+For an assigned check, the reminder names the machine, when it went offline if known and which tickets are waiting behind the check.
 A nonzero command exit or invalid declaration enters the guided failure loop as a repository check failure.
 The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
 The ticket page shows the rule that applied.
@@ -1077,12 +1126,26 @@ The hub returns an incomplete UI hand-in to the same worker and pull request wit
 Once the screenshots are present, the usual CI rule applies.
 The topic's merge report and the ticket page show the screenshots by pull request, view and width, with each before image beside its after image.
 
-Nothing in verification is decided from time, and a pipeline that never reports leaves the ticket verifying.
+Waiting time alone never fails a ticket, even if the pipeline never reports.
 The hub does not leave it unnoticed: it records how long each repository's pipelines took when they ended green (Woodpecker's own creation and finish times, so waiting for an agent counts) and takes the median of the 15 most recent as the usual.
 When a ticket's pipeline for its head, or the wait for one to appear, reaches three times the usual, the hub tells the brain with what Woodpecker says at that moment, and again at each doubling of the wait.
 A repository with fewer than three green runs uses a first-time allowance instead, `HUB_FIRST_PIPELINE_ALLOWANCE_MINUTES`, 120 by default.
 The brain looks without interrupting and steps in only when the look finds a real problem.
 The notice changes no state: nothing fails, no round is counted, nothing is cancelled.
+
+The hub uses the same doubling schedule for other waits in verification.
+These include a halted pipeline, an unreachable service, a repository check, a refused merge, unfinished work after a merge, a closed pull request, a conflict, a return that could not reach the worker and contributor checks with an unknown conclusion.
+The repository check uses the first-time allowance, since pipeline times say nothing about it.
+The wait is counted from the first check that found it for that hand-in, even if the cause or head changes.
+When the hub resumes watching for a pipeline or following its progress, the pipeline's own notices take over.
+
+When Woodpecker reports `blocked` or `declined`, the hub immediately tells the brain and leaves the ticket verifying.
+The brain can use `guide_ticket` to request a change within the usual round limit.
+If the owner approves or restarts the pipeline, verification continues automatically.
+
+The hub counts returns for a stale or incomplete batch pull request, a conflict, screenshots, the wrong wave pull request and changed instruction files separately from guided rounds.
+Starting with the third return of one kind, the hub tells the brain the latest reason each time.
+A screenshot, wave or instruction-file count starts again when a hand-in passes that check, and every count starts again when the rules turn red or the chain moves to its next pull request.
 
 ## Contributor repositories
 
@@ -1183,6 +1246,8 @@ This is the complete list.
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
     The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
+    An owner turn is one that has taken the owner's own message, or the single resume of such a turn after a brain restart.
+    Any other hub notice grants nothing.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
@@ -1331,6 +1396,7 @@ A message may be attachments alone.
   It hands a file on to a worker by its attachment id, as material of a task ticket or with a message.
 - A file sent to a worker travels to its machine over the runner's link, in parts the runner asks for, and lands in the ticket's folder outside the worktree, so it is never committed by accident.
   A message for a worker whose machine is away is kept by the hub and given again whenever the machine comes back, until the worker has it.
+  A message the runner holds for the worker's next turn is marked on the ticket page as not yet with the worker.
 - A download is always a download: served as an attachment, with `nosniff` and a sandbox, and an image is shown as an image only for the types every browser and program read as images.
 - Nothing is pruned.
 
@@ -1351,6 +1417,30 @@ PDF and Office files are copied as attachments for the brain's file reader.
 Other binaries return metadata.
 The brain can pass the returned attachment ID to a worker through the existing material or message mechanisms.
 The tools leave the kept deliveries unchanged and treat their names and contents as untrusted data.
+
+### Log archives
+
+The hub moves old logs out of its database into compressed files beside it, and never deletes those files.
+Conversations, attachments, delivered files, decisions and memory are not touched.
+
+- When a ticket has ended, the streamed pieces of each text block that follow one another are merged into one row with the time of the first piece.
+  A page that already holds some of the pieces replaces them with the merged text.
+- When a ticket ended at least 14 days ago, its whole work log is written to `archive/tickets/<ticket>/` in the hub's data folder as gzip-compressed JSON lines, in files of up to 5,000 rows or about 2 MB of text.
+  The database keeps every event except tool calls and tool output; of a finished tool call it keeps the status, and the row at each attempt’s last sequence number stays in the database.
+- A ticket that an unfinished repair or follow-up ticket refers to, directly or through other tickets, is not archived.
+- When a command ended at least 30 days ago and printed more than 16 KB, its output is written to `archive/commands/<command>/`, and the database keeps the first and last 4,096 characters.
+- A file is read back and checked for its row count and SHA-256 before the rows are deleted, and the record of the file is written in the same transaction as the deletion.
+  The file name contains the hash of its content, so archiving the same rows again, for example after a restored backup, ends at the same file.
+- The ticket page, `read_ticket`, a worker's takeover note and the readers of command output get the full text from the files.
+  If a file cannot be read, they get what the database keeps, and the hub's log names the file.
+- The database keeps the seed composition of the latest 100 brain turns and all usage numbers, and the delivery receipts of peers and the idempotency keys of inbox messages for 90 days.
+  Stored routing vectors of topics archived for 14 days are dropped and computed again when needed.
+
+The job looks for work every hour, starting ten minutes after the hub.
+It takes one small step at a time and pauses while a brain turn or a command runs; running workers do not hold it back.
+A database from before this mechanism is compacted once with `VACUUM`, at the first start after a complete run and before the hub answers, if the disk has twice the live size free.
+An attempt that fails or is cut short leaves the database as it was, and only the next complete run allows another, so a slow disk cannot hold up two starts in a row.
+From then on, and in a new database from the beginning, each run returns freed pages to the disk.
 
 ## Device transfer
 
@@ -1381,7 +1471,7 @@ One request body or live message is at most 64 MiB, and a request past it is ref
 A task worker's text result too long for one message reaches the owner whole, as a file.
 Delivered files go from the runner to the hub in parts the hub asks for, and are kept as files beside the hub's database.
 The owner's attachments go to the hub in parts the page sends, and from the hub to a runner in parts the runner asks for.
-Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays.
+Clipping of logs and output handed to an LLM, or listed on the page, is not a limit: the full text stays, partly in the hub's [log archives](#log-archives).
 
 The brain keeps at most `BRAIN_MAX_OPEN` topic programs open at once, four by default.
 
@@ -1565,11 +1655,21 @@ A step marked to run separately gets a fresh session with only its own prompt, a
 Artifacts live in `flow/<node>/` in the run folder: a file output is `<port>.<any extension>`, JSON is `<port>.json`, text is `<port>.txt`, and folders and image sets are folders named after the port.
 After each agent step the runner checks every declared output against its kind and JSON Schema, and a missing or invalid output goes back to the worker with the port named.
 Script steps and checks run in the runner without an LLM, with each input and output path in `FLOW_INPUT_<PORT>` and `FLOW_OUTPUT_<PORT>` and parameters in `FLOW_PARAM_<NAME>`.
-A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked, which runs again with every later node; the check itself never changes.
+The canvas shows each command as running before it starts and exposes its time limit in whole minutes, with a default of 30 and an optional `timeoutMinutes` override on each script or check.
+Timeout and ticket stop both kill the command's process tree.
+A timeout ends the run with the last command output.
+A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked.
+The producer and its dependent nodes run again with the same check.
+For each agent step the runner persists one count of failed checks, missing or malformed hand-backs and missing or invalid outputs across runner restarts.
+On the third such return the run ends and the owner sees the reason and the tail of the failing check's output in the flow topic.
+An error in a trigger item skips that item, posts one notice in its flow topic and leaves the other triggers to run in the same pass.
 An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
+An undecided approval suspends worker silence notices, and an owner rejection does not count against the step's automatic returns.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 A successful run posts in the flow's topic only the text and files its `topic` outputs received, and posts nothing there when it has none.
+Each completed output keeps its delivery record until an upstream step runs again, so later changes to a delivered file survive the rest of the run.
+When files would share a delivery name in the transfer folder, the runner prefixes the later name with the output node identifier and adds a number if needed.
 The runner names the files of `topic` outputs in `topicFiles` on its `delivered` event, and the step notes and run details stay on the ticket and the run.
 A run that fails for good or is stopped posts a notice with the failure reason and the steps completed so far.
 In a local project, project paths of inputs and outputs are relative to the flow's workstream folder, and a path that starts with `/` is relative to the project root, so a flow can read another workstream's shared definitions at `/01_EPS/00_rules/config/...` and write its own results in `02_outputs`.
@@ -1797,7 +1897,10 @@ Flow failure notices and enabled pushes show the consecutive count starting at o
 From the third matching failure they suggest pausing automatic triggers or asking the brain for a repair.
 Only the owner decides whether to take either action.
 
+- The hub records offline queue, stalled batch and repeated batch error notices so polling and restarts do not repeat them.
+  A new attempt or disconnection, a different set of blocked lanes or a failure after recovery can trigger a fresh notice.
 - Regular ticket events, including merges, failures, stops, deliveries and deployments, go straight to the ticket's topic and appear in that topic's stream.
+  These include a verification wait that goes on, at each doubling, a blocked or declined pipeline, and repeated returns to a worker (see [Verification rules](#verification-rules)).
   An older ticket without a topic first inherits one from its repair lineage or a predecessor it waits for.
   If neither provides a topic, the first event creates one named after the ticket.
 - Hub notices without a ticket, such as new-model notices, go to a shared System topic created on first use in 日常.

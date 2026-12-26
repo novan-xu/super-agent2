@@ -278,7 +278,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log(`Load limits: ${limits.lowPriority ? "below-normal priority" : "normal priority"}, ${limits.testWorkerPercent}% of the cores for tests, ${limits.heavyJobs} heavy job(s) at a time`);
     },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
-    setFlowWatches: (watches) => folderWatches?.set(watches),
+    setFlowWatches: (message) => folderWatches?.set(message.watches, message.unresolved),
+    flowArrived: (ack) => folderWatches?.acknowledge(ack),
     scaffold: (request) => startProject(async () => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
       const result = await scaffoldLocalProject(request.project, { platform });
@@ -311,7 +312,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         bound?.send({ type: "check.reply", id: request.id, result: { state: "unavailable", reason: "Android runners do not offer repository checks" } });
       } else checks.receive(request);
     },
-    works: () => ({ held: works.held, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
+    works: () => ({ held: works.held, connected: works.connected, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
     ...(options.connect === undefined ? {} : { connect: options.connect }),
     ...(options.retryDelay === undefined ? {} : { retryDelay: options.retryDelay }),
     onEvent: (event) => {

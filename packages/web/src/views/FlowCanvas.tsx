@@ -403,6 +403,7 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
                         onChange={(event) => update(withNodeText(node, event.target.value))}
                         onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); event.currentTarget.blur(); viewport.current?.focus(); } }} />}
                   {node.description && node.description !== primary && <span className="flow-node-description">{node.description}</span>}
+                  {node.kind === "trigger" && node.trigger.type === "folder" && <span className="flow-node-description">{text("flows.trigger.folderReplace")}</span>}
                 </div>
                 <FlowPorts side="output" connected={connected.output} {...portProps} />
               </div>

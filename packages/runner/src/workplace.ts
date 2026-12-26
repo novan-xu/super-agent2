@@ -435,7 +435,7 @@ async function carryOver(git: Git, worktree: string, commit: string): Promise<bo
   return false;
 }
 
-export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths, removals: Removals, integrationBranch?: string): Promise<Prepared> {
+export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths, removals: Removals, integrationBranch?: string, mergeDefault = false): Promise<Prepared> {
   return withClone(paths.clone, async () => {
     const defaultBase = await prepareRepository(git, remote(repository), repository, paths);
     const base = integrationBranch ?? defaultBase;
@@ -472,6 +472,12 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
       return { base, created: true, switched: false, from: `${tracking}/${branch}`, leftover: null, movedAside };
     }
     await addWorktree(git, paths, ["--no-track", "-b", branch, paths.worktree, `${tracking}/${base}`]);
+    if (integrationBranch && mergeDefault) {
+      const result = await git.run(["merge", "--no-edit", "--ff", `refs/remotes/${tracking}/${defaultBase}`], paths.worktree);
+      if (result.code !== 0 && (await git.run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], paths.worktree)).code !== 0) {
+        throw new Error(`Cannot merge the default branch: ${result.stderr}${result.stdout}`);
+      }
+    }
     return { base, created: true, switched: false, from: `${tracking}/${base}`, leftover: null, movedAside };
   }, git.signal);
 }

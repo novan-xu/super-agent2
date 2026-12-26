@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { batchErrorRepeats } from "./batches.js";
 import { createBoard } from "./board.js";
 import type { Hub } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
@@ -22,6 +23,7 @@ let links: Map<string, RunnerLink>;
 let starts: Extract<HubToRunner, { type: "work.start" }>[];
 let deployments: Extract<HubToRunner, { type: "work.task" }>[];
 let requests: string[];
+let brokenHead: string | undefined;
 let loseResponse: boolean;
 let race: boolean;
 let publishing: number;
@@ -38,6 +40,7 @@ async function boot() {
       requests.push(path);
       if (path.includes("/compare/") && !path.includes("...merge-of-")) {
         const [base, head] = path.split("/compare/")[1]!.split("...");
+        if (brokenHead && head === brokenHead) return Response.json({}, { status: 500 });
         return Response.json({ status: base === sha(1) && head === sha(2) || base === sha(7) ? "diverged" : "ahead" });
       }
       if (init?.method !== "PATCH") return forge.fetch(input, init);
@@ -84,6 +87,7 @@ beforeEach(async () => {
   forge = fakeForge();
   forge.repository(repository).mainline.push(sha(0));
   requests = [];
+  brokenHead = undefined;
   loseResponse = race = false;
   maximum = publishing = 0;
   await boot();
@@ -101,9 +105,9 @@ function file(number: number, repo = repository) {
   });
 }
 
-function add(number: number, after: number[] = [], urgent = false) {
-  const ticket = file(number);
-  expect(hub.chains.arranger.arrange([{ repository, issues: [number], name: "lane", after, urgent }])).toMatchObject({ ok: true });
+function add(number: number, after: number[] = [], urgent = false, repo = repository) {
+  const ticket = file(number, repo);
+  expect(hub.chains.arranger.arrange([{ repository: repo, issues: [number], name: "lane", after, urgent }])).toMatchObject({ ok: true });
   expect(hub.chains.arranger.state([{
     ticket: ticket.id, kind: "feature", issues: [{ number, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
   }])).toMatchObject({ ok: true });
@@ -193,6 +197,114 @@ it("starts three independent lanes, serializes concurrent submissions and releas
   expect(requests.some((path) => /pulls|woodpecker|pipelines/.test(path))).toBe(false);
 });
 
+async function mergeBatch(first: number) {
+  const closer = hub.chains.batches!.get(batch(first))!.closing_ticket!;
+  forge.repository(repository).issues.set(1, "open");
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  await handIn(closer, sha(4), "success");
+  expect(read(closer).state).toBe("merged");
+  return `merge-of-${sha(4)}`;
+}
+
+it("bases a later batch on the closing merge even when started during closure", async () => {
+  const a = add(1);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  const b = add(2, [a]);
+  expect(batch(b)).not.toBe(batch(a));
+  expect(hub.chains.cards().find((card) => card.ticket.id === b)?.before).toMatchObject([{ id: a, waitingBatch: batch(a) }]);
+  await start(b);
+  expect(read(b).state).toBe("waiting");
+  expect(forge.repository(repository).refs.has(branch(b))).toBe(false);
+  const board = createBoard(hub.database, hub.tickets).snapshot();
+  expect(board.batches.find((item) => item.code === batch(b))?.lanes[0]?.waitingBatches).toEqual([batch(a)]);
+  const merge = await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(repository).refs.get(branch(b))).toBe(merge);
+});
+
+it("releases a dependent in another repository on merge without waiting for deployment", async () => {
+  const other = "novan-xu/other-sandbox";
+  forge.repository(other).mainline.push(sha(8));
+  const a = add(1);
+  const b = add(2, [a], false, other);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("waiting");
+  expect(starts.some(({ task }) => task.ticket === b)).toBe(false);
+  await mergeBatch(a);
+  expect(read(a).deployedAt).toBeNull();
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(other).refs.get(branch(b))).toBe(sha(8));
+  expect(starts.find(({ task }) => task.ticket === b)?.task.mergeDefault).toBeUndefined();
+});
+
+it("lets independent work start and brings the default branch into a later dependent's worktree", async () => {
+  const a = add(1);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  const b = add(2);
+  await start(b);
+  const c = add(3, [a]);
+  expect(read(b).state).toBe("working");
+  expect(read(c).state).toBe("waiting");
+  await mergeBatch(a);
+  expect(starts.find(({ task }) => task.ticket === c)?.task).toMatchObject({ integrationBranch: branch(b), mergeDefault: true });
+});
+
+it("keeps an authorized dependent waiting when moved away from its predecessor", async () => {
+  const a = add(1);
+  const b = add(2, [a]);
+  await start(a);
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/dependent lanes first/);
+  hub.chains.batches!.moveToNext(b);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("waiting");
+  const merge = await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+  expect(forge.repository(repository).refs.get(branch(b))).toBe(merge);
+});
+
+it("follows the new batch when a different repository's prerequisite moves", async () => {
+  const other = "novan-xu/other-sandbox";
+  forge.repository(other).mainline.push(sha(8));
+  const a = add(1);
+  const independent = add(2, [], false, other);
+  await start(independent);
+  const b = add(3, [a], false, other);
+  expect(read(b).state).toBe("waiting");
+  const next = hub.chains.batches!.moveToNext(a);
+  await start(a);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(read(b)).toMatchObject({ state: "waiting", waits: [{ integrated: { batch: next, batchMerged: false } }] });
+  await mergeBatch(a);
+  expect(read(b).state).toBe("working");
+});
+
+it("treats an inherited lane wait on a direct repair as a cross-batch wait", async () => {
+  const a = add(1);
+  const b = add(2, [a]);
+  await start(a);
+  expect(hub.tickets.stop(b, title).ok).toBe(true);
+  const repair = hub.tickets.repair(b, "owner", "Continue the dependent issue");
+  if (!repair.ok) throw new Error(repair.reason);
+  expect(hub.chains.arranger.state([{
+    ticket: repair.ticket.id, kind: "feature", issues: [{ number: 2, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
+  }])).toMatchObject({ ok: true });
+  submit(a, 1);
+  await hub.chains.idle();
+  await start(repair.ticket.id);
+  expect(read(repair.ticket.id).lane).toBeUndefined();
+  expect(read(repair.ticket.id).state).toBe("waiting");
+  await mergeBatch(a);
+  expect(read(repair.ticket.id).state).toBe("working");
+});
+
 it("leaves a deferred pending dependency out of its predecessor's start", async () => {
   const a = add(1);
   const b = add(2, [a]);
@@ -204,6 +316,8 @@ it("leaves a deferred pending dependency out of its predecessor's start", async 
   await hub.chains.idle();
   expect(hub.chains.batches!.get(next)).toMatchObject({ state: "open", started_at: null });
   await start(b);
+  expect(read(b).state).toBe("waiting");
+  await mergeBatch(a);
   expect(starts.at(-1)?.task.integrationBranch).toBe(`batch/${next}`);
 });
 
@@ -220,6 +334,55 @@ it("starts an existing pending chain without changing the protocol of running wo
   await start(pending.id);
   expect(starts.at(-1)?.task.integrationBranch).toBe(branch(pending.id));
   expect(read(old.id).lane).toBeUndefined();
+});
+
+it("notifies once when batch preparation repeatedly fails", async () => {
+  const id = add(1);
+  forge.repository(repository).mainline.length = 0;
+  await start(id);
+  const batches = hub.chains.batches!;
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%the batch itself%'");
+  expect(notices.all()).toHaveLength(0);
+  for (let i = 0; i <= batchErrorRepeats; i++) {
+    batches.resume();
+    await batches.idle();
+  }
+  expect(notices.all()).toEqual([{ prompt: expect.stringContaining(batch(id)) }]);
+});
+
+it("names the last stuck lane once when the other lane has merged", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  hub.tickets.change((writes) => writes.stick(b, { kind: "workflow", detail: "red" }));
+  submit(a, 1);
+  await hub.chains.idle();
+  hub.chains.batches!.resume();
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%batch cannot close%'").all();
+  expect(notices).toEqual([{ prompt: expect.stringContaining("ticket " + ticketReference(read(b))) }]);
+});
+
+it("integrates past a failing lane and reports its repeated error once", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  brokenHead = sha(3);
+  submit(a, 3);
+  submit(b, 4);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("merged");
+  expect(read(a).state).toBe("working");
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%times in a row%'");
+  expect(notices.all()).toHaveLength(0);
+  for (let i = 0; i <= batchErrorRepeats; i++) {
+    hub.chains.batches!.resume();
+    await hub.chains.idle();
+  }
+  expect(notices.all()).toEqual([{ prompt: expect.stringContaining("ticket " + ticketReference(read(a))) }]);
+  brokenHead = undefined;
+  hub.chains.batches!.resume();
+  await hub.chains.idle();
+  expect(read(a).state).toBe("merged");
 });
 
 it("recovers an accepted fast-forward after a lost response and hub restart", async () => {
@@ -348,7 +511,7 @@ it("keeps both lanes in their repository batches when waiting for deployment acr
   });
 });
 
-async function handIn(id: number, head: string, state: "success" | "failure", pullNumber = 50) {
+async function handIn(id: number, head: string, state: "success" | "failure" | "running" | "blocked", pullNumber = 50) {
   const ticket = read(id);
   const pull = forge.repository(repository).pulls.get(pullNumber) ?? forge.pull(repository, pullNumber, head, ["src/app.ts"], ticket.branch!, ticket.issues.map((issue) => issue.number));
   pull.head = head;
@@ -510,6 +673,49 @@ it("requires all closing references and a current base without charging a guided
   expect(read(id)).toMatchObject({ state: "merged", round: 0 });
 });
 
+it("returns a stale base before CI finishes and reports it from the third time in a row", async () => {
+  const { id, code } = await threeLanes();
+  forge.repository(repository).mainline.push(sha(7));
+  const reports = () => hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND prompt LIKE '%times in a row%'").all(read(id).conversation!);
+  for (const [index, head] of [sha(8), sha(9), sha(10)].entries()) {
+    expect(reports()).toHaveLength(0);
+    await handIn(id, head, "running");
+    expect(starts.filter((start) => start.task.ticket === id)).toHaveLength(index + 2);
+  }
+  expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(forge.calledWith(/pipelines/)).toHaveLength(0);
+  expect(reports()).toHaveLength(1);
+  expect(String(reports()[0]!["prompt"])).toContain(`3 times in a row`);
+  expect(String(reports()[0]!["prompt"])).toContain(`Merge the latest main at ${sha(7)}`);
+  expect(read(id)).toMatchObject({ state: "working", round: 0 });
+  expect(hub.chains.batches!.get(code)?.state).toBe("closing");
+});
+
+it("returns closing work if the default branch advances while CI is running", async () => {
+  const { id } = await threeLanes();
+  await handIn(id, sha(8), "running");
+  expect(read(id).verification?.waiting).toBe("workflows");
+  const calls = forge.calledWith(/pipelines/);
+  forge.repository(repository).mainline.push(sha(7));
+  await hub.verification.poll();
+  await hub.chains.idle();
+  expect(forge.calledWith(/pipelines/)).toEqual(calls);
+  expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(read(id)).toMatchObject({ state: "working", round: 0 });
+});
+
+it("tells at once about a blocked pipeline and accepts guide_ticket for it", async () => {
+  const { id } = await threeLanes();
+  await handIn(id, sha(10), "blocked");
+  const ticket = read(id);
+  expect(ticket.verification).toMatchObject({ state: "waiting", waiting: "halted" });
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND prompt LIKE '%is blocked until%'").all(ticket.conversation!);
+  expect(notices).toHaveLength(1);
+  const result = await callBrainTool(hub, "guide_ticket", { ticket: ticket.code, guidance: title }, ticket.conversation!);
+  expect(result.isError, result.text).toBe(false);
+  expect(read(id)).toMatchObject({ state: "working", round: 1 });
+});
+
 it("returns the combined UI diff for screenshots before verification", async () => {
   const { id } = await threeLanes();
   forge.file(repository, sha(6), uiConfigFile, '{"paths":["src/**"]}');
@@ -564,4 +770,175 @@ it("keeps integrated issues on the board and checks the original batch on owner 
   expect((await move(c)).status).toBe(200);
   expect((await move(c)).status).toBe(409);
   expect(snapshot().batches.map((item) => [item.stage, item.total])).toEqual([["running", 2], ["queued", 1]]);
+});
+
+function arrange(number: number, after: number[], afterDeployment = false) {
+  return hub.chains.arranger.arrange([{ repository, issues: [number], name: "later", after, afterDeployment }]);
+}
+
+it("places a lane that waits for a deferred lane in the next batch and finishes both batches", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  const batches = hub.chains.batches!;
+  const first = batch(a);
+  const next = batches.moveToNext(b);
+  const d = add(3, [b]);
+  expect(read(d)).toMatchObject({ state: "waiting", lane: { batch: next, late: true } });
+  for (const number of [1, 2, 3]) forge.repository(repository).issues.set(number, "open");
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)?.state).toBe("open");
+  forge.pull(repository, 50, sha(6), ["src/app.ts"], `batch/${first}`, [1]);
+  await handIn(batches.get(first)!.closing_ticket!, sha(6), "success");
+  expect(batches.get(first)?.state).toBe("merged");
+  submit(b, 3);
+  await hub.chains.idle();
+  submit(b, 4);
+  await hub.chains.idle();
+  submit(d, 5);
+  await hub.chains.idle();
+  forge.pull(repository, 51, sha(8), ["src/app.ts"], `batch/${next}`, [2, 3]);
+  await handIn(batches.get(next)!.closing_ticket!, sha(8), "success", 51);
+  expect(batches.get(next)?.state).toBe("merged");
+  expect([a, b, d].map((id) => read(id).state)).toEqual(["merged", "merged", "merged"]);
+});
+
+it("moves existing lanes forward when an arrangement makes them wait for a deferred lane", async () => {
+  const a = add(1);
+  const b = add(2);
+  const c = add(3);
+  const d = add(4, [c]);
+  const first = batch(a);
+  const next = hub.chains.batches!.moveToNext(b);
+  const moved = await callBrainTool(hub, "arrange_chains", { chains: [{ name: "third", repository, issues: [3], after: [read(b).code] }] });
+  expect(moved.isError, moved.text).toBe(false);
+  expect(moved.text).toContain(`Moved to the next batch because of what they wait for: ticket ${ticketReference(read(d))}`);
+  expect([a, b, c, d].map(batch)).toEqual([first, next, next, next]);
+});
+
+it("refuses an arrangement or a move that would make batches wait for each other", async () => {
+  const a = add(1);
+  const b = add(2);
+  const next = hub.chains.batches!.moveToNext(b);
+  file(3);
+  const refused = arrange(3, [b], true);
+  expect(refused).toMatchObject({ ok: false });
+  expect(!refused.ok && refused.reason).toContain(`chain later waits for ticket ${ticketReference(read(b))} to deploy`);
+  expect(!refused.ok && refused.reason).toContain(`deploys after the next batch of ${repository} closes`);
+  const c = add(4, [a]);
+  const task = hub.tickets.open({
+    form: "task", repository: null, kind: "operation", title, summary: title, issues: [], waitsFor: [a],
+  });
+  expect(arrange(3, [task.id])).toMatchObject({ ok: true });
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/Move dependent lanes first/);
+  hub.chains.batches!.moveToNext(c);
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/would wait for each other.*waits for the batch of ticket .* to merge/);
+  expect(batch(c)).toBe(next);
+  expect(batch(a)).not.toBe(next);
+});
+
+it("breaks a deployment cycle across repositories by separating the consumer from its prerequisite", () => {
+  const other = "novan-xu/other-sandbox";
+  const api = file(1);
+  const client = file(2, other);
+  const consumer = file(3);
+  const result = hub.chains.arranger.arrange([
+    { name: "consumer", repository, issues: [3], after: ["client"], afterDeployment: true },
+    { name: "client", repository: other, issues: [2], after: ["api"], afterDeployment: true },
+    { name: "api", repository, issues: [1] },
+  ]);
+  expect(result).toMatchObject({ ok: true });
+  const batches = hub.chains.batches!;
+  expect(batches.get(batch(api.id))?.state).toBe("open");
+  expect(batches.get(batch(client.id))?.state).toBe("open");
+  expect(batches.get(batch(consumer.id))?.state).toBe("queued");
+});
+
+it("rolls back a cross-repository deployment cycle when the consumer is already queued", () => {
+  const other = "novan-xu/other-sandbox";
+  const first = add(1);
+  const api = add(2);
+  const consumer = add(3);
+  const client = file(4, other);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(api);
+  batches.moveToNext(consumer);
+  const result = hub.chains.arranger.arrange([
+    { name: "consumer", repository, issues: [3], after: ["client"], afterDeployment: true },
+    { name: "client", repository: other, issues: [4], after: [api], afterDeployment: true },
+  ]);
+  expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("chain consumer waits for chain client to deploy") });
+  expect(read(client.id).lane).toBeUndefined();
+  expect(read(consumer).waits).toEqual([]);
+  expect(batches.members(next)).toEqual([api, consumer]);
+  expect(batches.get(batch(first))?.state).toBe("open");
+});
+
+it("separates cross-repository merge waits and refuses a move that would restore the cycle", () => {
+  const other = "novan-xu/other-sandbox";
+  const ids = [file(1), file(2), file(3, other), file(4, other)];
+  const [first, sibling, deferred, last] = ids.map((ticket) => ticket.id) as [number, number, number, number];
+  const lane = (name: string, repo: string, number: number, after: (string | number)[] = []) => ({ name, repository: repo, issues: [number], after });
+  expect(hub.chains.arranger.arrange([
+    lane("first", repository, 1, ["deferred"]), lane("sibling", repository, 2), lane("deferred", other, 3), lane("last", other, 4, ["sibling"]),
+  ])).toMatchObject({ ok: true });
+  const batches = hub.chains.batches!;
+  expect(batch(first)).toBe(batch(sibling));
+  expect(batches.get(batch(last))?.state).toBe("queued");
+  expect(() => batches.moveToNext(deferred)).toThrow(/waits for the batch of ticket .* to merge/);
+  expect(batches.get(batch(deferred))?.state).toBe("open");
+  expect(batches.members(batch(last))).toEqual([last]);
+});
+
+it("follows a cross-batch wait even after the prerequisite lane has integrated", async () => {
+  const api = add(1);
+  const active = add(2);
+  await start(api);
+  submit(api, 1);
+  await hub.chains.idle();
+  expect(read(api).state).toBe("merged");
+  const client = add(3, [api], false, "novan-xu/other-sandbox");
+  const consumer = add(4, [client]);
+  expect(batch(consumer)).not.toBe(batch(active));
+  expect(hub.chains.batches!.get(batch(consumer))?.state).toBe("queued");
+});
+
+it("closes an emptied queued batch so that unrelated work waits for 开始", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(b);
+  expect(batches.get(next)?.started_at).not.toBeNull();
+  hub.tickets.stop(b, title);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)).toMatchObject({ state: "stopped", started_at: null });
+  const later = add(3);
+  await hub.chains.idle();
+  expect(read(later)).toMatchObject({ state: "pending", lane: { late: false } });
+  expect(starts.every(({ task }) => task.ticket !== later)).toBe(true);
+});
+
+it("does not pass a start on to lanes the owner never started", async () => {
+  const a = add(1);
+  const b = add(2);
+  const c = add(3);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(b);
+  await start(a);
+  batches.moveToNext(c);
+  hub.tickets.stop(c, title);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)).toMatchObject({ state: "open", started_at: null });
+  await hub.close();
+  await boot();
+  await hub.chains.idle();
+  expect(read(b).state).toBe("pending");
+  const later = add(4);
+  expect(read(later)).toMatchObject({ state: "pending", lane: { batch: next, late: false } });
+  expect(hub.chains.cards().map((card) => card.ticket.id).sort()).toEqual([b, later].sort());
 });
