@@ -1,0 +1,32 @@
+.fv { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--panel); }
+.fv-actions, .fv-paging { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.fv-actions { margin-inline-start: auto; }
+.fv-actions .num { white-space: nowrap; font-size: var(--text-sm); color: var(--muted); }
+.fv-html { display: block; width: 100%; height: 100%; border: 0; color-scheme: light dark; }
+.fv-image { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.fv-image.actual { max-width: none; max-height: none; cursor: zoom-out; }
+.fv-fallback { display: flex; flex-direction: column; gap: var(--space-3); align-items: center; min-width: 0; padding: var(--space-3); overflow-wrap: anywhere; }
+.fv-text, .fv-document, .fv-table, .fv-pdf-host { align-self: flex-start; margin: var(--space-4) auto; max-width: 100%; }
+.fv-text, .fv-document { padding-inline: var(--space-3); }
+.fv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fv-table { overflow: auto; }
+.fv-table td, .fv-table th { padding: .4rem; border: 1px solid #8885; }
+.fv-pdf-host { width: 100%; }
+.fv-pdf { display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+.fv-page { width: 95%; background: white; }
+.fv-page canvas { width: 100%; height: auto; }
+.workspace-content .fv-header .fv-actions { flex: none; flex-wrap: nowrap; }
+.pick-launch, .pick-tools { z-index: 5; display: inline-flex; align-items: center; border-radius: var(--radius-pill); box-shadow: var(--elev-raised); }
+.pick-launch { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); gap: 5px; padding: 8px 13px; min-height: 36px; border: 1px solid var(--accent); color: var(--accent-on); background: var(--accent); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.pick-overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; margin: 0; overflow: hidden; border: 0; background: transparent; pointer-events: none; }
+.pick-overlay::backdrop { background: transparent; pointer-events: none; }
+.pick-tools { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 12px); padding: 4px 8px; border: 1px solid var(--border); background: var(--surface); pointer-events: auto; }
+.pick-tools button { flex-direction: row; white-space: nowrap; }
+.pick-tools button[aria-pressed="true"] { color: var(--meta); background: var(--accent-soft); }
+.pick-outline, .pick-pin { position: fixed; box-sizing: border-box; outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.pick-pin { outline-style: dashed; background: transparent; }
+.pick-overlay .pick-pin button { position: absolute; top: 0; right: 0; min-width: 24px; height: 24px; min-height: 0; padding: 0 4px; border-radius: 50%; background: #da392f; color: white; pointer-events: auto; }
+.pick-label { position: fixed; display: flex; align-items: center; gap: 6px; max-width: min(230px, 95vw); min-height: 30px; padding: 2px 8px; border-radius: var(--radius-sm); color: var(--accent-on); background: var(--accent); font-size: var(--text-sm); }
+.pick-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-label button { flex: none; min-height: 28px; color: var(--fg); background: var(--surface); pointer-events: auto; }
+.pick-overlay .ann-note { z-index: 6; pointer-events: auto; }

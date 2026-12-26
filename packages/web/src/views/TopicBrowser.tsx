@@ -55,6 +55,7 @@ export interface TopicListProps {
   readonly current: string | null;
   readonly hrefOf: (conversation: string) => string;
   readonly open: (conversation: string) => void;
+  readonly prefetch?: ((conversation: string) => void) | undefined;
   readonly now: number;
   readonly scope: TopicScope;
   readonly edit: (topic: TopicEdit) => void;
@@ -101,7 +102,7 @@ function TopicSummary({ topic, scope, awaiting, now, repositoryLabel, note }: To
   </>;
 }
 
-export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, repositoryLabel }: TopicListProps) {
+export function TopicList({ list, current, hrefOf, open, prefetch, now, scope, edit, awaiting, repositoryLabel }: TopicListProps) {
   return <ul className="topic-rows">
     {list.map((topic) => {
       const repository = repositoryOf(topic, scope);
@@ -109,6 +110,7 @@ export function TopicList({ list, current, hrefOf, open, now, scope, edit, await
       return <li className="sidebar-agent-item topic-row" key={topic.id}>
         <a className={cx("agent-row topic-row-link", selected && "agent-row-active")} href={hrefOf(topic.id)} aria-current={selected ? "page" : undefined}
           title={repository === null ? titleOf(topic) : `${titleOf(topic)} · ${repository}`}
+          onPointerEnter={() => prefetch?.(topic.id)} onFocus={() => prefetch?.(topic.id)}
           onClick={(event) => followLink(event, () => open(topic.id))}>
           <TopicSummary topic={topic} scope={scope} awaiting={awaiting} now={now} repositoryLabel={repositoryLabel} />
         </a>

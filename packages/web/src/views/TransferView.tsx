@@ -9,6 +9,7 @@ import { Spinner } from "../ui/Button.js";
 import { useComposerRows } from "./composer-rows.js";
 import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
+import { suspectSession } from "../hub/suspicion.js";
 import { defaultSendLimit } from "../hub/controller.js";
 import { loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
 import { useFilePreview } from "../parts/FilePreview.js";
@@ -17,10 +18,39 @@ import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import type { UploadApi } from "../live/upload.js";
+import "../styles/views/transfer.css";
 
 const itemSchema = z.object({ seq: z.number(), text: z.string(), device: z.enum(["phone", "desktop"]), at: z.number(), title: z.string().optional(), files: z.array(Attachment) });
 type Item = z.infer<typeof itemSchema>;
 const pageSchema = z.object({ items: z.array(itemSchema), more: z.boolean() });
+type Page = z.infer<typeof pageSchema>;
+const confirmation = z.object({ ok: z.literal(true) });
+
+async function changeTransfer(path: string, init: RequestInit): Promise<void> {
+  const response = await fetch(appPath(path), { ...init, redirect: "manual" });
+  if (!response.ok) throw new Error();
+  confirmation.parse(await response.json());
+}
+
+async function readPage(before?: number): Promise<Page> {
+  const response = await fetch(appPath(`/api/transfer${before === undefined ? "" : `?before=${before}`}`), { cache: "no-store" });
+  const parsed = pageSchema.safeParse(await response.json());
+  if (!response.ok || !parsed.success) throw new Error();
+  return parsed.data;
+}
+
+async function readFrom(oldest: number | undefined): Promise<Page> {
+  let { items, more } = await readPage();
+  while (oldest !== undefined && more && items[0] !== undefined && items[0].seq > oldest) {
+    const older = await readPage(items[0].seq);
+    items = [...older.items, ...items];
+    more = older.more;
+  }
+  const kept = items.filter((item) => oldest === undefined || item.seq >= oldest);
+  if (kept.length === 0) return { items, more };
+  return { items: kept, more: more || kept.length < items.length };
+}
+
 const filePath = (id: string) => appPath(`/api/transfer/files/${encodeURIComponent(id)}`);
 async function uploadRequest(path: string, init?: RequestInit): Promise<Answer<AttachmentUpload>> {
   try {
@@ -30,7 +60,10 @@ async function uploadRequest(path: string, init?: RequestInit): Promise<Answer<A
     if (response.ok && parsed.success) return { ok: true, value: parsed.data };
     const refusal = Refusal.safeParse(value);
     return { ok: false, error: refusal.success ? refusal.data.error : "network" };
-  } catch { return { ok: false, error: "network" }; }
+  } catch {
+    suspectSession();
+    return { ok: false, error: "network" };
+  }
 }
 const uploadApi: UploadApi = {
   createAttachment: (name, size, mediaType) => uploadRequest("/api/transfer/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, size, mediaType }) }),
@@ -73,7 +106,9 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   const picker = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const older = useRef<{ height: number; top: number } | null>(null);
+  const anchor = useRef<{ seq: number; top: number } | null>(null);
+  const loaded = useRef<Page>({ items: [], more: false });
+  const refreshes = useRef(0);
   const preview = useFilePreview();
   const headerSlot = useContext(HeaderSlot);
   const openFile = (file: Attachment) => {
@@ -83,24 +118,52 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element === null) return;
-    if (older.current !== null) {
-      element.scrollTop = older.current.top + element.scrollHeight - older.current.height;
-      older.current = null;
-    } else if (following.current) element.scrollTop = element.scrollHeight;
+    if (following.current) element.scrollTop = element.scrollHeight;
+    else if (anchor.current !== null) {
+      const { seq, top } = anchor.current;
+      const entry = [...element.querySelectorAll<HTMLElement>("[data-seq]")].find((item) => Number(item.dataset["seq"]) >= seq);
+      if (entry !== undefined) element.scrollTop += entry.getBoundingClientRect().top - top;
+    }
+    anchor.current = null;
   }, [items]);
   const attaching = useAttachments("transfer", uploadApi);
   const compact = attaching.items.length === 0;
   useLayoutEffect(() => { rows.fit(); }, [compact, deviceTransfer, draft]);
-  const load = useCallback(async (before?: number) => {
-    try {
-      const response = await fetch(appPath(`/api/transfer${before === undefined ? "" : `?before=${before}`}`), { cache: "no-store" });
-      const parsed = pageSchema.safeParse(await response.json());
-      if (!response.ok || !parsed.success) throw new Error();
-      setItems((previous) => before === undefined ? parsed.data.items : [...parsed.data.items, ...previous.filter((item) => item.seq >= before)]);
-      setMore(parsed.data.more); setError("");
-    } catch { setError(t("transfer.loadFailed")); }
+  const show = useCallback((next: Page) => {
+    const element = scroller.current;
+    const edge = element?.getBoundingClientRect().top ?? 0;
+    const first = [...element?.querySelectorAll<HTMLElement>("[data-seq]") ?? []].find((item) => item.getBoundingClientRect().bottom > edge);
+    anchor.current = first === undefined ? null : { seq: Number(first.dataset["seq"]), top: first.getBoundingClientRect().top };
+    loaded.current = next;
+    setItems(next.items);
+    setMore(next.more);
+    setError("");
   }, []);
-  useEffect(() => { void load(); const refresh = () => { void load(); }; window.addEventListener("transfer.changed", refresh); return () => window.removeEventListener("transfer.changed", refresh); }, [load]);
+  const failed = useCallback(() => {
+    suspectSession();
+    setError(t("transfer.loadFailed"));
+  }, []);
+  const refresh = useCallback(async () => {
+    const request = ++refreshes.current;
+    const oldest = loaded.current.items[0]?.seq;
+    try {
+      const next = await readFrom(oldest);
+      if (request !== refreshes.current) return;
+      const earlier = oldest === undefined ? [] : loaded.current.items.filter((item) => item.seq < oldest);
+      show({ items: [...earlier, ...next.items], more: earlier.length > 0 ? loaded.current.more : next.more });
+    } catch { if (request === refreshes.current) failed(); }
+  }, [failed, show]);
+  const loadOlder = async () => {
+    const before = loaded.current.items[0]?.seq;
+    if (before === undefined) return;
+    try {
+      const older = await readPage(before);
+      if (loaded.current.items[0]?.seq !== before) return;
+      following.current = false;
+      show({ items: [...older.items, ...loaded.current.items], more: older.more });
+    } catch { failed(); }
+  };
+  useEffect(() => { const changed = () => { void refresh(); }; changed(); window.addEventListener("transfer.changed", changed); return () => window.removeEventListener("transfer.changed", changed); }, [refresh]);
   const keepAttempt = (next: typeof attempt) => { setAttempt(next); saveComposerDraft("transfer", { text: "", attempt: next }); };
   const send = async (event: FormEvent) => {
     event.preventDefault(); if (sending || (draft.length === 0 && attaching.items.length === 0)) return;
@@ -113,18 +176,17 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
       const abort = new AbortController();
       const limit = window.setTimeout(() => abort.abort(), defaultSendLimit);
       try {
-        const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: current.id, text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }), signal: abort.signal });
-        if (!response.ok) throw new Error();
+        await changeTransfer("/api/transfer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: current.id, text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }), signal: abort.signal });
       } finally { window.clearTimeout(limit); }
       keepAttempt(undefined);
       setDraft(""); try { if (remoteName() === undefined) localStorage.removeItem("transfer.draft"); } catch {}
-      attaching.clear(); following.current = true; await load();
-    } catch { setError(t("transfer.sendFailed")); }
+      attaching.clear(); following.current = true; await refresh();
+    } catch { suspectSession(); setError(t("transfer.sendFailed")); }
     finally { setSending(false); }
   };
   const remove = async (seq: number) => {
     if (!window.confirm(t("transfer.deleteConfirm"))) return;
-    try { const response = await fetch(appPath(`/api/transfer/${seq}`), { method: "DELETE" }); if (!response.ok) throw new Error(); await load(); } catch { setError(t("transfer.deleteFailed")); }
+    try { await changeTransfer(`/api/transfer/${seq}`, { method: "DELETE" }); await refresh(); } catch { suspectSession(); setError(t("transfer.deleteFailed")); }
   };
   const filesButton = <button className="ui-button ui-button-variant-ghost ui-button-size-sm conv-pick transfer-files-button" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button>;
   return <div className="conv conv--transfer"><div className="conv-main">{headerSlot === null ? <div className="conv-bar">
@@ -136,8 +198,8 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   </div> : createPortal(filesButton, headerSlot)}
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
       <div className="stream-inner" role="log" aria-label={t("conversation.transfer")}>
-      {more && items[0] !== undefined ? <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" onClick={() => { const el = scroller.current; if (el !== null) { following.current = false; older.current = { height: el.scrollHeight, top: el.scrollTop }; } void load(items[0]?.seq); }}>{t("transfer.older")}</button> : null}
-      {items.length === 0 ? <p className="rail-empty">{t("transfer.empty")}</p> : items.map((item) => <article className="msg msg--me" key={item.seq}>
+      {more && items[0] !== undefined ? <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" onClick={() => void loadOlder()}>{t("transfer.older")}</button> : null}
+      {items.length === 0 ? <p className="rail-empty">{t("transfer.empty")}</p> : items.map((item) => <article className="msg msg--me" key={item.seq} data-seq={item.seq}>
         <div className="msg-who"><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString("zh-CN")}</time>{item.title === undefined ? <span>{item.device === "phone" ? t("transfer.phone") : t("transfer.desktop")}</span> : <strong>{item.title}</strong>}
           {item.text !== "" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void navigator.clipboard.writeText(item.text).catch(() => setError(t("transfer.copyFailed")))}>{t("transfer.copy")}</button> : null}
           <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void remove(item.seq)}>{t("transfer.delete")}</button>

@@ -98,7 +98,12 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
   const markSessionReset = connection.prepare("UPDATE topic_transfers SET reset_session = 1 WHERE source = ? AND input = ?");
   const forgetSessions = connection.prepare("DELETE FROM program_sessions WHERE conversation_id = ?");
   const incrementRevision = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
+  const stampRevision = connection.prepare("UPDATE conversations SET history_revision = (SELECT revision FROM topic_history_revision) WHERE id = ?");
   const selectRevision = connection.prepare("SELECT revision FROM topic_history_revision");
+  const changeHistory = (topics: readonly string[]) => {
+    incrementRevision.run();
+    topics.forEach((topic) => stampRevision.run(topic));
+  };
   const revoke = connection.prepare("UPDATE turns SET ticket_writes_revoked = 1 WHERE id = ? AND conversation_id = ? AND state = 'running'");
   const moveEntry = connection.prepare(`
     UPDATE conversation_entries SET conversation_id = ?,
@@ -248,7 +253,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
     const ticketIds = transaction(() => {
       const tickets = merges.flatMap((merge) => (undo ? undoPair : mergePair)(merge, now));
       deleteMerge.run(id);
-      incrementRevision.run();
+      changeHistory(topics);
       return tickets.map((row) => z.number().parse(row["id"]));
     });
     acknowledgements.delete(id);
@@ -361,7 +366,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
         }
       }
       activate.run(now, now, target);
-      incrementRevision.run();
+      changeHistory([source, target]);
       return { target, transfer: Transfer.parse(transferOf.get(id)), archived: archiveMovedSource(source), notice };
     });
     if (moved.archived) {

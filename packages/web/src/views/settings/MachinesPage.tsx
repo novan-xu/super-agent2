@@ -633,7 +633,7 @@ function AddMachine({ machines, actions }: { readonly machines: readonly Machine
     </form>
     {added === null ? null : (
       <SettingsSection title={text("machine.command")} description={text("machine.runOnce")}>
-        <div className="cmd">
+        <div className="cmd" data-unsaved="">
           <code>{added.command}</code>
           <IconButton label={copied ? text("machine.copied") : text("machine.copy")} onClick={copy}><Icon name={copied ? "check" : "copy"} /></IconButton>
         </div>

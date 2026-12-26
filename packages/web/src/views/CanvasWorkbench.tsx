@@ -19,6 +19,7 @@ import { StuckCard } from "./StuckCard.js";
 import { problemLines, TicketCodeLabel } from "./TicketParts.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
+import "../styles/views/workbench.css";
 
 export interface CanvasWorkbenchProps {
   readonly now: number;
