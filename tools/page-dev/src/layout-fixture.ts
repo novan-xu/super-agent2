@@ -9,6 +9,7 @@ import { demoTargetName } from "./harness.js";
 
 export interface LayoutFixture {
   readonly ticket: number;
+  readonly replyTicket: number;
   readonly adoption: number;
   readonly blocked: number;
   readonly codeTopic: string;
@@ -740,5 +741,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
   hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, replyTicket: review.id, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }
