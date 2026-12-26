@@ -6036,7 +6036,8 @@ Assuming a valid account from the installed executable could route a job to a si
 
 - **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
   The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
-  Other failures are tried three times at once, as before.
+  A missing article fails on the first 404.
+  Other non-outage failures keep the existing short retries.
 - **Why** — The article is already written, and another worker would only write it again.
 - **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
 

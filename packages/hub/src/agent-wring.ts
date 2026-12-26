@@ -15,6 +15,7 @@ const firstOutageDelay = 5_000;
 const longestOutageDelay = 5 * 60_000;
 
 class Outage extends Error {}
+class MissingArticle extends Error {}
 
 const waitFor: ArticleWait = (milliseconds, signal) => setTimeout(milliseconds, undefined, { signal });
 
@@ -70,7 +71,7 @@ async function download(url: URL, token: string, signal: AbortSignal, write: Wri
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (!response.ok || contentType !== "text/html" || response.body === null) {
     await response.body?.cancel().catch(() => undefined);
-    if (response.status === 404) throw new Error("HTTP 404, the saved HTML product was not found");
+    if (response.status === 404) throw new MissingArticle("HTTP 404, the saved HTML product was not found");
     if (response.status === 401 || response.status === 403) throw new Error(`HTTP ${response.status}, the server refused the configured bearer token`);
     if (outageStatuses.has(response.status)) throw new Outage(`the server returned HTTP ${response.status}`);
     if (!response.ok) throw new Error(`the server returned HTTP ${response.status}`);
@@ -101,14 +102,14 @@ export async function fetchArticle(server: ExtraMcpServer, product: string, stop
       return { name: articleName(disposition, product), size, mediaType: "text/html; charset=utf-8" };
     } catch (error) {
       stopped.throwIfAborted();
-      if (error instanceof Outage) {
+      if (error instanceof Outage || timeout.aborted) {
         await wait(outageDelay, stopped);
         outageDelay = Math.min(outageDelay * 2, longestOutageDelay);
         continue;
       }
-      const delay = retries.shift();
+      const delay = error instanceof MissingArticle ? undefined : retries.shift();
       if (delay === undefined) {
-        const problem = timeout.aborted ? "the request timed out" : error instanceof Error ? error.message : String(error);
+        const problem = error instanceof Error ? error.message : String(error);
         throw new Error(`Agent_wring article ${product} could not be fetched: ${problem}.`);
       }
       await setTimeout(delay, undefined, { signal: stopped });

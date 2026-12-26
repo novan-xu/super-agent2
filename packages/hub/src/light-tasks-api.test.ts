@@ -931,7 +931,7 @@ describe("light tasks", () => {
     expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "stopped", work: { attempt: 1, state: "stopped" } });
   });
 
-  it("ends a failed article fetch through the light-task retry flow without delivering a partial result", async () => {
+  it("fails on the first 404 without delivering a partial result", async () => {
     const { link, inputs } = connectBrain();
     const run = connectRunner();
     const topic = hub.conversations.create().id;
@@ -948,7 +948,7 @@ describe("light tasks", () => {
     });
     expect(inputs.at(-1)?.text).toContain(reason);
     expect(inputs.at(-1)?.text).toContain("guide_ticket");
-    expect(articleRequests.map(({ path }) => path)).toEqual([product, otherProduct, otherProduct, otherProduct].map((id) => `/library/products/${id}/article.html`));
+    expect(articleRequests.map(({ path }) => path)).toEqual([product, otherProduct].map((id) => `/library/products/${id}/article.html`));
     expect(articleWaits).toEqual([]);
     expect(entries(topic).map((entry) => entry.kind)).toEqual(["owner"]);
     expect(await (await get(transferPath)).json()).toMatchObject({ items: [] });
