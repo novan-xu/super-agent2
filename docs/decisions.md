@@ -4565,7 +4565,7 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
 
 - **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
-  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
+  Mark relayed messages as delegated, including to-do handoffs.
 - **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
 - **Other options:** Treat every message sent by a tool as a fresh owner message.
 
@@ -6202,3 +6202,45 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
   A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
 - **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
   Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
+
+## 2026-12-25 — Design text matches the code, and unused tables go (#805)
+
+- **Chosen** — Code constraint 5 now names every way work starts, including the owner actions other than 开始 that open and start a ticket.
+  Code constraint 6 now names the Lark bot's inbox mount, machine conversations, and both kinds of command a runner takes from the hub: the declared repository check and the script and check steps of a confirmed flow.
+  The notices section says notices are not forwarded to Lark and lists what does reach it.
+  No behaviour changes with these three.
+- **Why** — Reviewers and models judge by this text, and the narrower sentences were wrong about running behaviour.
+- **Other options** — Naming only the check command, daily tasks and schedules, as the issue suggested, would leave flow runs and flow scripts contradicting the constraints.
+
+- **Chosen** — Keep `ticktick_receipts` and `schedule_proposal_flows` for compatibility.
+- **Why** — Old receipts still tell the owner to undo the task in TickTick.
+  Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
+- **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
+
+## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
+
+- **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
+  The initiating command and `wait <id>` read that log and return the recorded outcome.
+  On a catchable interruption after stopping services, try to start the current images and record what happened.
+  A shared lock covers the release through pruning and excludes manual rollback.
+  Only an unrecovered switch that still matches the installed and previous revisions can be rolled back by hand.
+  A manual restore requires explicit permission to lose writes since the backup.
+  GitHub compares the two commits before building unless the operator forces a release.
+- **Why** — The worker can lose SSH after stopping the hub and brain.
+  An earlier foreground release could then leave both down, and retrying rollback after a failed build could revert a healthy deployment and its database.
+  The NAS installs archives without Git history.
+- **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
+  A local Git mirror could compare commits offline but would need its own fetch and storage.
+  Looking up the last successful release for rollback could cross a later failure that changed nothing.
+
+## 2026-12-26 — Retry incomplete Compose results and failed builds (#766)
+
+- **Chosen** — Retry a failed or incomplete running-service list twice before failing startup.
+  Retry the build once normally and once with an isolated BuildKit cache for both pnpm installs.
+  Treat all eight named volumes as external and create only missing names.
+- **Why** — One missing line can be transient, while a default service that stays down still needs recovery.
+  A new cache avoids reusing a suspect store without invalidating other builds.
+  Existing volumes have stable names but may lack Compose labels.
+- **Other options** — Ignoring persistent omissions could hide a missing converter.
+  Clearing the shared cache could disrupt another build or rehearsal.
+  Recreating volumes for labels would risk the data they hold.
