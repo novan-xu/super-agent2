@@ -5947,6 +5947,43 @@ Assuming a valid account from the installed executable could route a job to a si
   Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
   Deleting shells or adding a column for them needs a data change that a query condition avoids.
 
+## 2026-12-25 — Service requests to worker-run flows (#794)
+
+- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
+- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
+- **Other options** — Require the owner to add a port and connect it in each flow.
+
+- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
+  Changing or pausing the flow drops them, as it does for schedules.
+- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
+- **Other options** — One run per request, or a larger input that only updated runners accept.
+
+- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
+- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
+- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
+## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
+
+- **Chosen** — Antigravity's "empty conversation id" before any output is retried after 2, 4 and 8 seconds and then counts as an overload.
+  It was seen in production about 17 times and is in the program's own binary as "backend returned an empty conversation id".
+  Antigravity's exit text goes through the same classification as a turn's error, and a Go panic stays a failure.
+  Only a definite sign-in or refusal message counts as signed out.
+- **Why** — These are not the worker's mistakes, so they should not spend a guided round or a brain turn.
+- **Other options** — Retry in the runner for every program, or treat every unrecognised Antigravity error as unavailable.
+
+- **Chosen** — A used-up Codex quota is one reported at 100 percent, the latest of their reset times wins, and without one the provider is held for the short hold.
+  Codex's spend limits count as used-up quota, and its internal server error counts as an overload like a dropped stream.
+- **Why** — Codex does not name the quota that was reached, and returning at the other quota's reset fails again.
+- **Other options** — Take the reset of the fullest window, or read the limits again when a turn fails.
+
+- **Chosen** — The bridge to Antigravity removes every `pattern` with lookaround from tool schemas.
+- **Why** — Antigravity is a Go program, whose regular expressions have no lookaround, so this is the likely but unproven cause of the refused schemas.
+- **Other options** — Rewrite the patterns, or change them in the servers that offer the tools.
+
+- **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
+- **Why** — Probing every program that often would start many processes for no change.
+- **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
 ## 2026-12-25 — Approvals wait in 等你, and one function decides its rows (#801)
 
 - **Chosen** — A flow approval and an adoption approval are `approval` cards in the waiting list, decided from 等你 through the routes the 流程 page and the ticket page already use.
