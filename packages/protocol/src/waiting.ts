@@ -30,6 +30,7 @@ export type HoldCard = z.infer<typeof HoldCard>;
 
 export const ChainBefore = z.object({
   id: TicketId,
+  waitingBatch: z.string().optional(),
   title: GeneratedText,
   repository: ProjectName.nullable(),
   state: TicketState,

@@ -520,7 +520,10 @@ describe("flow runs", () => {
     const run = await startRun(confirmedFlow());
     tickWork();
     const notices: number[] = [];
-    const silence = createWorkerSilence(hub.database, clock, hub.tickets, (ticket) => notices.push(ticket), () => undefined, () => readingBudget("gpt"));
+    const silence = createWorkerSilence(hub.database, clock, hub.tickets, (ticket) => notices.push(ticket), () => undefined, () => readingBudget("gpt"), {
+      online: (machine) => hub.runners.report(machine) !== undefined,
+      lastSeen: (machine) => hub.machines.get(machine)?.lastSeenAt ?? null,
+    });
     silence.connected("mac");
     const id = "00000000-0000-4000-8000-0000000000aa";
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });

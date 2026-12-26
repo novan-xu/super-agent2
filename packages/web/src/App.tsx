@@ -684,6 +684,7 @@ function RoutedPage({ address, controller, page, waitingList, appearance, choose
         <>
           <CanvasWorkbench
             waitingList={waitingList}
+            now={now}
             history={() => navigate({ view: "settings", section: "history" })}
             streamName={(project, stream) => {
               const declared = page.settings?.machines.flatMap((machine) => machine.report?.localProjects ?? [])
