@@ -684,10 +684,16 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectTicketTopic = connection.prepare("SELECT c.id FROM tickets AS t JOIN conversations AS c ON c.id = t.conversation_id WHERE t.id = ?");
   const updateTicketTopic = connection.prepare("UPDATE tickets SET conversation_id = ? WHERE id = ?");
   const selectIssues = connection.prepare("SELECT * FROM ticket_issues WHERE ticket_id = ? ORDER BY position");
-  const selectWaits = connection.prepare("SELECT waits_for, deployment, waived_at FROM ticket_waits WHERE ticket_id = ? ORDER BY waits_for");
+  const selectWaits = connection.prepare(`SELECT w.waits_for, w.deployment, w.waived_at, l.batch, c.state IS 'merged' AS batch_merged
+    FROM ticket_waits w LEFT JOIN batch_lanes l ON l.ticket_id = w.waits_for AND l.merged_sha IS NOT NULL
+    LEFT JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket
+    WHERE w.ticket_id = ? ORDER BY w.waits_for`);
   const selectStartBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
   const selectClosing = connection.prepare("SELECT code, last_lane AS lastLane FROM batches WHERE closing_ticket = ?");
-  const selectLane = connection.prepare("SELECT batch, late, previous_base, merged_sha FROM batch_lanes WHERE ticket_id = ?");
+  const selectLane = connection.prepare(`SELECT l.batch, l.late, l.previous_base, l.merged_sha, c.state IS 'merged' AS batch_merged
+    FROM batch_lanes l JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket WHERE l.ticket_id = ?`);
+  const batchFollowers = connection.prepare(`SELECT DISTINCT w.ticket_id FROM batch_lanes l JOIN ticket_waits w ON w.waits_for = l.ticket_id
+    JOIN tickets t ON t.id = w.ticket_id WHERE l.batch = ? AND w.waived_at IS NULL AND t.state IN ('pending','waiting')`);
   const selectBegin = connection.prepare("SELECT failure FROM ticket_begins WHERE ticket_id = ? AND failed_at IS NOT NULL AND done_at IS NULL");
   const selectMoves = connection.prepare("SELECT * FROM ticket_moves WHERE ticket_id = ? ORDER BY seq");
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
@@ -811,7 +817,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     });
     const waits = selectWaits.all(value.id).map((entry) => {
       const wait = WaitRow.parse(entry);
-      return { ticket: wait.waits_for, reference: references.get(wait.waits_for), deployment: wait.deployment === 1, waived: wait.waived_at !== null };
+      return {
+        ticket: wait.waits_for, reference: references.get(wait.waits_for), deployment: wait.deployment === 1, waived: wait.waived_at !== null,
+        ...(entry["batch"] === null ? {} : { integrated: { batch: entry["batch"], batchMerged: entry["batch_merged"] === 1 } }),
+      };
     });
     const lane = selectLane.get(value.id);
     const begin = selectBegin.get(value.id);
@@ -829,7 +838,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       id: value.id,
       closingBatch: selectClosing.get(value.id),
       ...(lane === undefined ? {} : { lane: {
-        batch: lane["batch"], late: lane["late"] === 1,
+        batch: lane["batch"], batchMerged: lane["batch_merged"] === 1, late: lane["late"] === 1,
         previousBase: lane["previous_base"] ?? undefined, merged: lane["merged_sha"] ?? undefined,
       } }),
       code: value.code,
@@ -1340,6 +1349,12 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         const now = clock.now();
         updateState.run(to, now, id, current.state);
         recordMove(id, current.state, to, reason, now);
+        if (to === "merged" && current.lane) {
+          for (const row of selectRedirected.all(id)) touched.add(Number(row["ticket_id"]));
+        }
+        if (to === "merged" && current.closingBatch) {
+          for (const row of batchFollowers.all(current.closingBatch.code)) touched.add(Number(row["ticket_id"]));
+        }
         if (to === "stopped" && reason !== undefined) {
           updateStopReason.run(reason.en, reason.zh, id);
         }

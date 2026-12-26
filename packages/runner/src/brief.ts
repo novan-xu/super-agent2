@@ -43,7 +43,10 @@ function branchLine(task: WorkTask, place: BriefPlace): string {
       : `Update and hand back the same pull request #${task.batchClose.pullRequest}.`,
     "Include a separate Closes #<number> line for every open issue below. Do not split this batch. Capture screenshots for the combined change.",
   ].join("\n");
-  if (task.integrationBranch) return `Lane branch: ${task.branch}. Integration branch: ${task.integrationBranch}.`;
+  if (task.integrationBranch) return [
+    `Lane branch: ${task.branch}. Integration branch: ${task.integrationBranch}.`,
+    ...(task.mergeDefault ? ["This lane depends on work merged into the default branch. Before editing, finish any pending merge and ensure your lane contains both the default branch and the integration branch. Resolve conflicts on your lane."] : []),
+  ].join("\n");
   const wave = task.contributor;
   if (wave === undefined) return `Branch: ${task.branch}, made from ${place.base}, which is the default branch`;
   return wave.pullRequest === null
