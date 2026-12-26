@@ -118,7 +118,7 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
         return { kind: "waiting", reason: `Waiting for an available runner with ${request.repository}${notes}` };
       }
       const id = randomUUID();
-      const assignment = { id, ticket_id: request.ticket, entry, head: request.head, machine: selected.name, assigned_at: clock.now(), result: null };
+      const assignment = { id, ticket_id: request.ticket, entry, repository: request.repository, head: request.head, machine: selected.name, assigned_at: clock.now(), result: null };
       store.run(id, request.ticket, entry, request.repository, request.head, selected.name, assignment.assigned_at);
       runners?.sendCheck(selected.name, { type: "check.run", ...request, id });
       return { kind: "waiting", reason: `Waiting for the check on ${selected.name}`, assignment };

@@ -758,13 +758,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
       const held = holder === undefined ? null : holdReason(ticket, holder);
-      const reason = usbReason ?? (report === undefined ? held ?? phoneReason ?? offlineQueueReason(attempt.machine, lastSeen(attempt.machine))
+      const blocker = usbReason ?? (report === undefined ? held ?? phoneReason
         : missingPen ? `${attempt.machine} has not reported Pen installed.`
           : held ?? (loaded ? loadQueueReason(attempt.machine) : phoneReason));
+      const reason = blocker ?? (report === undefined ? offlineQueueReason(attempt.machine, lastSeen(attempt.machine)) : null);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (reason !== null) continue;
+      if (blocker !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));

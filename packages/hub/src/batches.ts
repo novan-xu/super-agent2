@@ -1,7 +1,7 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { type Ticket, ticketReference, unmetWaits } from "@super-agent2/protocol";
+import { type Ticket, ticketReference, unmetWaits, waitMet } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
@@ -175,8 +175,8 @@ export function createBatches(options: BatchOptions) {
   function standing(ticket: Ticket): string {
     if (ticket.state === "stuck") return "stuck and waiting for the owner";
     if (ticket.state !== "working") {
-      const before = tickets.waitingFor === undefined ? [] : ticket.waits.filter((wait) => !wait.waived).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
-      return `${ticket.state}${before.length === 0 ? "" : `, after ticket ${before.join(", ")}`}`;
+      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket))).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
+      return [ticket.state, before.length ? "after ticket " + before.join(", ") : null, ticket.startBlock?.en].filter(Boolean).join(", ");
     }
     const latest = attempt(ticket.id);
     if (latest === undefined) return "not started";
@@ -201,7 +201,7 @@ export function createBatches(options: BatchOptions) {
     const key = `batch-stall:${code}:${rest.map((lane) => lane.id).join(",")}`;
     if (notices.sent(key)) return;
     options.tell(rest[0]!.id, text("notice.batchStalled", { tickets: rest.map((lane) => lane.code).join("、") }), [
-      `[hub] Every other lane of batch ${code} of ${repository} is merged into batch/${code}, and the batch cannot close while these lanes are not moving:`,
+      `[hub] Batch ${code} of ${repository} has changes merged into batch/${code}, and the batch cannot close while these lanes are not moving:`,
       ...rest.map((lane) => `- ticket ${ticketReference(lane)} (${lane.title.en}): ${standing(lane)}`),
       "To ship the merged lanes now, defer each of these with move_lane_to_next_batch, dependent lanes first. Otherwise unblock them, and tell the owner in Chinese what waits for what.",
     ].join("\n"));
@@ -248,7 +248,7 @@ export function createBatches(options: BatchOptions) {
         const lane = failure.lane === null ? undefined : tickets.get(failure.lane);
         return `- ${lane === undefined ? "the batch itself" : `lane of ticket ${ticketReference(lane)} (${lane.title.en})`}: ${String(failure.error)}`;
       }),
-      `The hub keeps retrying${lanes.length === 0 ? "" : " and integrates the other lanes meanwhile. A lane that cannot be integrated can be deferred with move_lane_to_next_batch"}. Read the ticket and tell the owner in Chinese what is blocked and why.`,
+      `The hub keeps retrying${lanes.length === 0 ? "" : " and integrates the other lanes meanwhile. Outside a fast-forward, a lane can be deferred with move_lane_to_next_batch"}. Read the ticket and tell the owner in Chinese what is blocked and why.`,
     ].join("\n"));
     for (const failure of due) notices.mark(`batch-error:${code}:${failure.lane ?? "batch"}:`);
   }
