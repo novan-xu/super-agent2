@@ -52,7 +52,7 @@ describe("pickWindow", () => {
   });
 
   it("skips a window that shows a file preview in its own tab, which ignores where it is told to go", () => {
-    const address = { route: { view: "home" as const }, preview: { file: { url: `/api/attachments/${"a".repeat(32)}`, name: "plan.pdf", size: 3 }, standalone: true as const } };
+    const address = { route: { view: "home" as const }, preview: { file: { url: `/api/attachments/${"a".repeat(32)}`, name: "plan.pdf", size: 3, mime: "application/pdf" }, standalone: true as const } };
     const preview = { name: "preview", url: `https://hub.example.com/${previewHash(address.preview)}`, focused: true, visibilityState: "visible" };
     const inPlace = { ...preview, name: "in place", url: `https://hub.example.com/${previewHash({ file: address.preview.file })}` };
     expect(pickWindow([preview, ...pages.slice(0, 1)])?.name).toBe("a");
