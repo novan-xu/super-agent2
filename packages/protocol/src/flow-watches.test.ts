@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FlowTrigger } from "./flows.js";
-import { flowWatchKey, nameMatcher, parseTriggerValue } from "./flow-watches.js";
+import { flowWatchKey, nameMatcher, parseTriggerValue, readTriggerValue } from "./flow-watches.js";
 
 describe("folder and flow triggers", () => {
   it("accept a folder pattern for direct children and a source flow", () => {
@@ -28,5 +28,6 @@ describe("folder and flow triggers", () => {
     expect(parseTriggerValue(JSON.stringify({ item: { path: "../Shop DWGs/A-102.dwg" } }))).toEqual({ item: { path: "../Shop DWGs/A-102.dwg" } });
     expect(parseTriggerValue(JSON.stringify({ item: { path: "/escape" } }))).toBeUndefined();
     expect(parseTriggerValue(JSON.stringify({ item: { path: "C:/escape" } }))).toBeUndefined();
+    expect(readTriggerValue(JSON.stringify({ item: { path: "/escape" } }))).toMatchObject({ ok: false, problem: expect.stringContaining("item") });
   });
 });
