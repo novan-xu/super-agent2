@@ -18,7 +18,7 @@ export const WorkRequest = z.strictObject({
 export type WorkRequest = z.infer<typeof WorkRequest>;
 
 const bodyLimit = 40_000;
-const statuses = { no_active_schedule: 409, idempotency_conflict: 409, rate_limited: 429, queue_full: 429 } as const;
+const statuses = { no_active_schedule: 409, idempotency_conflict: 409, rate_limited: 429, queue_full: 429, too_large: 413 } as const;
 
 function reply(response: ServerResponse, status: number, body: { id: string } | { error: string }): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });

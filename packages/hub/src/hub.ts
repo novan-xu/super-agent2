@@ -74,6 +74,7 @@ import { createFlowProposals, type FlowProposals } from "./flow-proposals.js";
 import { createModuleLibrary, type ModuleForge, type ModuleLibrary } from "./module-library.js";
 import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
 import { createFlowTriggers, type FlowTriggers } from "./flow-triggers.js";
+import { createRefusalNotices } from "./work-refusals.js";
 import { FlowRefused } from "./flows.js";
 import { ScheduleRefused } from "./schedules.js";
 import { randomUUID as newId } from "node:crypto";
@@ -761,6 +762,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     schedules = createSchedules({
       inbox: environment.HUB_LARK_INBOX, publicUrl: environment.HUB_PUBLIC_URL,
       database, clock, conversations, tickets, chains, owner: ownerEmail, ticker: options.scheduleTicker,
+      flowRequests: triggers.requestTargets,
       report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       finished: (run) => {
         const topic = told.get(run.topic);
@@ -1055,11 +1057,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (config.workRequests !== undefined) {
       const { port, directory } = config.workRequests;
       const scheduled = schedules;
+      const refused = createRefusalNotices({ database, clock, flows, conversations });
       const workRequests = createWorkRequestServer(directory, {
         requestWork: (source, key, body) => {
-          const started = triggers.request(source);
           const result = scheduled.requestWork(source, key, body);
-          return "error" in result && result.error === "no_active_schedule" && started > 0 ? { id: newId() } : result;
+          if ("error" in result && result.error === "no_active_schedule") refused(source);
+          return result;
         },
       }, options.report ?? ((line) => process.stderr.write(`${line}\n`)));
       workRequestAddress = await workRequests.listen(port, host);
