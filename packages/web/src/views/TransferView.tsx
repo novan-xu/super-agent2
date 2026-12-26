@@ -116,9 +116,10 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
         if (!response.ok) throw new Error();
       } finally { window.clearTimeout(limit); }
       sent = true;
-      attaching.clear(); following.current = true; await load();
+      attaching.clear(); following.current = true;
     } catch { setError(t("transfer.sendFailed")); }
     finally { finish(sent); }
+    if (sent) await load();
   };
   const remove = async (seq: number) => {
     if (!window.confirm(t("transfer.deleteConfirm"))) return;

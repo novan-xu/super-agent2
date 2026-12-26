@@ -49,6 +49,15 @@ describe("composer drafts", () => {
     for (const id of made) expect(SendId.safeParse(id).success).toBe(true);
   });
 
+  it("migrates the previous transfer text alongside a saved retry id", () => {
+    const attempt = { id: "4f0c1d2e-3b4a-4c5d-8e6f-708192a3b4c5", content: "notes" };
+    saveComposerDraft("transfer", { text: "", attempt });
+    localStorage.setItem("transfer.draft", "notes");
+    expect(loadComposerDraft("transfer")).toEqual({ text: "notes", attempt });
+    saveComposerDraft("transfer", { text: "" });
+    expect(loadComposerDraft("transfer")).toEqual({ text: "" });
+  });
+
   it("drops drafts older than thirty days", () => {
     saveComposerDraft("ticket:42", { text: "old" }, 10_000);
 

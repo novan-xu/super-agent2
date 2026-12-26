@@ -54,8 +54,9 @@ const queues = new Map<string, ReturnType<typeof createQueue>>();
 function restore(key: string, path: (id: string) => string) {
   const items: Pending[] = [];
   if (remoteName() !== undefined) return { items, lost: false };
+  let value: string | null;
+  try { value = localStorage.getItem(key); } catch { return { items, lost: false }; }
   try {
-    const value = localStorage.getItem(key);
     if (!value) return { items, lost: false };
     const saved = savedFiles.parse(JSON.parse(value));
     if (Date.now() - saved.updated > 30 * 24 * 60 * 60 * 1000) return { items, lost: true };

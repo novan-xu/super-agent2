@@ -51,8 +51,11 @@ function readAll(now: number): DraftMap {
 
 export function loadComposerDraft(key: string, now = Date.now()): ComposerDraft {
   const draft = readAll(now)[key]?.draft;
-  if (!draft && key === "transfer") {
-    try { return { text: storage()?.getItem("transfer.draft") ?? "" }; } catch {}
+  if (key === "transfer" && !draft?.text) {
+    try {
+      const legacy = storage()?.getItem("transfer.draft");
+      if (legacy) return { ...draft, text: legacy };
+    } catch {}
   }
   return draft ?? { text: "" };
 }
