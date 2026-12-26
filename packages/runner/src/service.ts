@@ -278,7 +278,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log(`Load limits: ${limits.lowPriority ? "below-normal priority" : "normal priority"}, ${limits.testWorkerPercent}% of the cores for tests, ${limits.heavyJobs} heavy job(s) at a time`);
     },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
-    setFlowWatches: (watches) => folderWatches?.set(watches),
+    setFlowWatches: (message) => folderWatches?.set(message.watches, message.unresolved),
+    flowArrived: (ack) => folderWatches?.acknowledge(ack),
     scaffold: (request) => startProject(async () => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
       const result = await scaffoldLocalProject(request.project, { platform });

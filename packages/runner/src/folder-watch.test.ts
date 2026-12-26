@@ -1,10 +1,10 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type FlowArrival, type FlowGraph, FlowRunPlan, type FlowWatch, flowWatchKey } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { advanceFlow, type FlowPlace, initialFlowState } from "./flow-engine.js";
-import { createFolderWatches, listWatchItems, observeFolder } from "./folder-watch.js";
+import { createFolderWatches, type FolderWatchOptions, listWatchItems, observeFolder } from "./folder-watch.js";
 
 let root: string;
 
@@ -50,14 +50,24 @@ describe("folder watches", () => {
   const watchOf = (): FlowWatch => ({ ...base, root, key: flowWatchKey({ ...base, root }) });
   let tick: () => void;
   let online: boolean;
+  let acknowledging: boolean;
   const sent: FlowArrival[] = [];
-  const start = () => createFolderWatches({
-    file: join(root, ".runner", "flow-watches.json"), send: (message) => sent.push(message), connected: () => online, log: () => undefined, platform: "linux",
-    ticker: (run) => { tick = run; return () => undefined; },
-  });
+  const start = (measure?: FolderWatchOptions["measure"]) => {
+    const watches = createFolderWatches({
+      file: join(root, ".runner", "flow-watches.json"), connected: () => online, log: () => undefined, platform: "linux",
+      send: (message) => {
+        sent.push(message);
+        if (acknowledging) watches.acknowledge(message);
+      },
+      measure,
+      ticker: (run) => { tick = run; return () => undefined; },
+    });
+    return watches;
+  };
 
   beforeEach(() => {
     online = true;
+    acknowledging = true;
     sent.length = 0;
   });
 
@@ -103,6 +113,66 @@ describe("folder watches", () => {
     tick();
     tick();
     expect(sent).toEqual([]);
+  });
+
+  it("keeps what it has seen while the hub cannot resolve the folder, and reports what arrived meanwhile", () => {
+    const hold = { flow: base.flow, node: base.node };
+    const before = start();
+    before.set([watchOf()]);
+    before.close();
+    const watches = start();
+    watches.set([], [hold]);
+    mkdirSync(join(root, "inputs", "2026-11-29_drawings"));
+    tick();
+    expect(sent).toEqual([]);
+    watches.set([watchOf()]);
+    tick();
+    tick();
+    tick();
+    expect(sent.map((message) => message.item)).toEqual(["inputs/2026-11-29_drawings"]);
+  });
+
+  it("sends a report again until the hub acknowledges it, also after a restart", () => {
+    acknowledging = false;
+    const watches = start();
+    watches.set([watchOf()]);
+    mkdirSync(join(root, "inputs", "2026-11-29_drawings"));
+    tick();
+    tick();
+    rmSync(join(root, "inputs", "2026-11-29_drawings"), { recursive: true });
+    tick();
+    expect(sent.map((message) => message.item)).toEqual(["inputs/2026-11-29_drawings", "inputs/2026-11-29_drawings"]);
+    watches.close();
+
+    sent.length = 0;
+    const restarted = start();
+    restarted.set([watchOf()]);
+    expect(sent.map((message) => message.item)).toEqual(["inputs/2026-11-29_drawings"]);
+    restarted.acknowledge(sent[0]!);
+    tick();
+    restarted.set([watchOf()]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not walk the contents of entries it has already seen or reported", () => {
+    mkdirSync(join(root, "inputs", "2026-11-01_survey"));
+    acknowledging = false;
+    const measured: string[] = [];
+    const watches = start((path) => {
+      measured.push(basename(path));
+      return { size: 1, modified: 1 };
+    });
+    watches.set([watchOf()]);
+    tick();
+    expect(measured).toEqual([]);
+    mkdirSync(join(root, "inputs", "2026-11-29_drawings"));
+    tick();
+    tick();
+    expect(measured).toEqual(["2026-11-29_drawings", "2026-11-29_drawings"]);
+    tick();
+    watches.acknowledge(sent[0]!);
+    tick();
+    expect(measured).toHaveLength(2);
   });
 });
 

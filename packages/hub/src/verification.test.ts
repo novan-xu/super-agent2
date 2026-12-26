@@ -680,6 +680,63 @@ describe("repository checks", () => {
     busy.closed();
   });
 
+  it("names the checks behind an offline holder and releases the repository on revocation", async () => {
+    withWoodpecker = false;
+    const first = verifying([145], 41, head, ["src/app.ts"]);
+    forge.file(repository, head, checkFile, declaration);
+    const worker = online("pc");
+    await settle();
+    expect(sent("pc").ticket).toBe(first.id);
+    worker.closed();
+    const next = verifying([146], 42, later, ["src/app.ts"]);
+    forge.file(repository, later, checkFile, declaration);
+    const backup = online("backup");
+    await settle();
+    clock.advance(121 * 60_000);
+    await poll();
+    await poll();
+    expect(told.filter(({ ticket }) => ticket === first.id)).toHaveLength(1);
+    expect(told.filter(({ ticket }) => ticket === next.id)).toMatchObject([{ prompt: expect.stringContaining(ticketReference(first)) }]);
+    const notices = told.filter(({ prompt }) => prompt.includes("wait behind"));
+    expect(notices).toMatchObject([{ ticket: first.id, prompt: expect.stringContaining(ticketReference(next)) }]);
+    expect(notices[0]?.prompt).toContain("offline since");
+    clock.advance(119 * 60_000);
+    await poll();
+    expect(told.filter(({ ticket }) => ticket === first.id)).toHaveLength(2);
+    expect(told.filter(({ ticket }) => ticket === next.id)).toHaveLength(2);
+    runners.revoke("pc");
+    await settle();
+    const job = sent("backup");
+    if (job.ticket === first.id) {
+      complete(backup, job.id, 0);
+      await poll();
+    }
+    expect(sent("backup").ticket).toBe(next.id);
+  });
+
+  it.each(["revoked", "superseded"])("releases a %s offline check without waiting for a reply", async (reason) => {
+    withWoodpecker = false;
+    const ticket = verifying([145], 41, head, ["src/app.ts"]);
+    forge.file(repository, head, checkFile, declaration);
+    const worker = online("pc");
+    await settle();
+    const old = sent("pc");
+    worker.closed();
+    online("backup");
+    if (reason === "revoked") {
+      runners.revoke("pc");
+      await settle();
+    } else {
+      forge.repository(repository).pulls.get(41)!.head = later;
+      forge.file(repository, later, checkFile, declaration);
+      await poll();
+      online("pc");
+      expect(wire.some(({ message }) => message.type === "check.cancel" && message.id === old.id)).toBe(true);
+    }
+    expect(sent("backup")).toMatchObject({ ticket: ticket.id, head: reason === "revoked" ? head : later });
+    expect(sent("backup").id).not.toBe(old.id);
+  });
+
   it("waits through reconnects and hub restart with the same assignment", async () => {
     withWoodpecker = false;
     const ticket = verifying([145], 41, head, ["src/app.ts"]);
