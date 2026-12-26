@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
-import type { QuestionAnswer, QuestionEntry } from "@super-agent2/protocol";
-import { useId, useState, type ReactNode } from "react";
+import type { QuestionEntry } from "@super-agent2/protocol";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { useQuestionDraft } from "../live/device-drafts.js";
 import { hubApi } from "../hub/api.js";
 import { Icon } from "../parts/icons.js";
 import { cardAddress } from "../parts/app-path.js";
@@ -15,7 +16,8 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
   readonly onSubmitted?: ((id: string) => void) | undefined;
 }) {
   const inputGroup = useId();
-  const [draft, setDraft] = useState<Readonly<Record<string, QuestionAnswer>>>({});
+  const { draft, update, clear } = useQuestionDraft(entry.id);
+  useEffect(() => { if (entry.answer !== null) clear(); }, [entry.answer, clear]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -33,7 +35,6 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
   if (reply !== null || submitted) return null;
   const answers = entry.questions.map((question) => draft[question.id] ?? { question: question.id, options: [], text: "" });
   const ready = entry.questions.every((question, index) => !question.required || !!answers[index]?.text.trim() || (answers[index]?.options.length ?? 0) > 0);
-  const update = (answer: QuestionAnswer) => setDraft((current) => ({ ...current, [answer.question]: answer }));
   const dismiss = async () => {
     if (busy) return;
     setBusy(true);
@@ -41,6 +42,7 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
     setBusy(false);
     setFailed(!result.ok);
     if (result.ok) {
+      clear();
       setClosed(result.value.answer);
       if (board) onSubmitted?.(entry.id);
     }
@@ -52,6 +54,7 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
     setBusy(false);
     setFailed(!result.ok);
     if (result.ok) {
+      clear();
       setSubmitted(true);
       onSubmitted?.(entry.id);
     }

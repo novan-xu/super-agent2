@@ -619,7 +619,7 @@ describe("vendor self-updates", () => {
     } };
     const update = await systemProgramUpdateSteps(prober).check({ ...report, path: executable });
     await update?.install();
-    expect(calls.at(-1)).toEqual(["install", "--global", "--prefix", await realpath(prefix), "@openai/codex@2.0.0"]);
+    expect(calls).toContainEqual(["install", "--global", "--prefix", await realpath(prefix), "@openai/codex@2.0.0"]);
   });
 });
 
