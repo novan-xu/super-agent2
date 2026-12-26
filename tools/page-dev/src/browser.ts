@@ -2555,6 +2555,8 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
     }
   }
   await page.setViewportSize(viewports[width]);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await stream.locator(".stream-item:not([data-settled])").first().waitFor({ state: "detached" });
   if (problems.length) throw new Error(problems.join("\n"));
 }
 
