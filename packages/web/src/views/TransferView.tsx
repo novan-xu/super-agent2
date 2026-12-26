@@ -1,4 +1,5 @@
-import { appPath, remoteName } from "../parts/app-path.js";
+import { useComposerDraft } from "../live/composer.js";
+import { appPath } from "../parts/app-path.js";
 import { text as t } from "@super-agent2/catalog";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -11,7 +12,7 @@ import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
 import { suspectSession } from "../hub/suspicion.js";
 import { defaultSendLimit } from "../hub/controller.js";
-import { loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
+import { sendAttempt } from "../live/drafts.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
 import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
@@ -98,10 +99,8 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   const deviceTransfer = useFeature("deviceTransfer");
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
-  const [draft, setDraft] = useState(() => { try { return remoteName() === undefined ? localStorage.getItem("transfer.draft") ?? "" : ""; } catch { return ""; } });
-  const [attempt, setAttempt] = useState(() => loadComposerDraft("transfer").attempt);
+  const { draft: { text: draft, attempt }, sending, update, begin } = useComposerDraft("transfer");
   const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
   const rows = useComposerRows("transfer");
   const picker = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -126,8 +125,8 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     }
     anchor.current = null;
   }, [items]);
-  const attaching = useAttachments("transfer", uploadApi);
-  const compact = attaching.items.length === 0;
+  const attaching = useAttachments("transfer", uploadApi, filePath);
+  const compact = !attaching.lost && attaching.items.length === 0;
   useLayoutEffect(() => { rows.fit(); }, [compact, deviceTransfer, draft]);
   const show = useCallback((next: Page) => {
     const element = scroller.current;
@@ -164,25 +163,25 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     } catch { failed(); }
   };
   useEffect(() => { const changed = () => { void refresh(); }; changed(); window.addEventListener("transfer.changed", changed); return () => window.removeEventListener("transfer.changed", changed); }, [refresh]);
-  const keepAttempt = (next: typeof attempt) => { setAttempt(next); saveComposerDraft("transfer", { text: "", attempt: next }); };
   const send = async (event: FormEvent) => {
     event.preventDefault(); if (sending || (draft.length === 0 && attaching.items.length === 0)) return;
-    setSending(true);
+    const finish = begin();
+    let sent = false;
     try {
       const files = await attaching.settle();
       if (files === undefined) throw new Error();
       const current = sendAttempt(attempt, JSON.stringify([draft, files]));
-      keepAttempt(current);
+      update({ attempt: current });
       const abort = new AbortController();
       const limit = window.setTimeout(() => abort.abort(), defaultSendLimit);
       try {
         await changeTransfer("/api/transfer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: current.id, text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }), signal: abort.signal });
       } finally { window.clearTimeout(limit); }
-      keepAttempt(undefined);
-      setDraft(""); try { if (remoteName() === undefined) localStorage.removeItem("transfer.draft"); } catch {}
-      attaching.clear(); following.current = true; await refresh();
+      sent = true;
+      attaching.clear(); following.current = true;
     } catch { suspectSession(); setError(t("transfer.sendFailed")); }
-    finally { setSending(false); }
+    finally { finish(sent); }
+    if (sent) await refresh();
   };
   const remove = async (seq: number) => {
     if (!window.confirm(t("transfer.deleteConfirm"))) return;
@@ -212,7 +211,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     <div className="transfer-error">{error === "" ? null : <p className="field-err" role="alert">{error}</p>}</div>
     {deviceTransfer ? <div className="composer-wrap"><form ref={rows.form} className="composer" data-compact={compact ? "true" : undefined} data-has-attachments={compact ? undefined : ""} onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
       <PendingList attaching={attaching} />
-      <label className="composer-input-label" ref={rows.label}><textarea className="composer-editor-surface" rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} /></label>
+      <label className="composer-input-label" ref={rows.label}><textarea className="composer-editor-surface" rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => update({ text: event.target.value })} /></label>
       <div className="composer-foot composer-toolbar"><AttachButton add={attaching.add} className="composer-button" /><span className="spacer" /><div className="composer-primary-actions"><button className="composer-action composer-send" type="submit" aria-label={t("transfer.send")} title={t("transfer.send")} aria-busy={sending || undefined} disabled={sending}>{sending ? <Spinner size="sm" /> : <Icon name="send" />}</button></div></div>
     </form></div> : null}
   </div>

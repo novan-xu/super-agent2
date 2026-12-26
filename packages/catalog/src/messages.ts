@@ -928,6 +928,7 @@ export const messages = {
   "attach.add": "添加附件",
   "attach.remove": "移除 {name}",
   "attach.retry": "重新上传 {name}",
+  "attach.lost": "部分附件未能保存，请重新添加。",
   "message.waiting": "还没送到大脑",
   "tool.input": "输入",
   "tool.output": "输出",

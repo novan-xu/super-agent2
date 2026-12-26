@@ -1,10 +1,11 @@
+import { sendAttempt } from "../live/drafts.js";
 import { providerNoteText, text } from "@super-agent2/catalog";
 import { type AdoptionDecision, cardKey, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { Component, type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, hasOlderWork, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
-import { loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
+import { useComposerDraft } from "../live/composer.js";
 import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
@@ -696,11 +697,9 @@ function Panel({ ticket, known, actions, openApproval, now }: { readonly openApp
 
 function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[], id: string) => Promise<boolean> }) {
   const draftKey = `ticket:${ticket}`;
-  const [draft, setDraft] = useState(() => loadComposerDraft(draftKey).text);
-  const [attempt, setAttempt] = useState(() => loadComposerDraft(draftKey).attempt);
-  const [sending, setSending] = useState(false);
+  const { draft: { text: draft, attempt }, sending, update, begin } = useComposerDraft(draftKey);
   const field = useRef<HTMLTextAreaElement>(null);
-  const attaching = useAttachments(String(ticket));
+  const attaching = useAttachments(draftKey);
   const empty = draft.trim() === "" && attaching.items.length === 0;
 
   useLayoutEffect(() => {
@@ -711,28 +710,21 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
     }
   }, [draft]);
 
-  useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft, attempt });
-  }, [attempt, draft, draftKey]);
-
   const submit = async () => {
     const message = draft.trim();
     if (empty || sending) {
       return;
     }
-    setSending(true);
+    const finish = begin();
     const attachments = await attaching.settle();
     let sent = false;
     if (attachments !== undefined) {
       const current = sendAttempt(attempt, JSON.stringify([message, attachments]));
-      setAttempt(current);
-      saveComposerDraft(draftKey, { text: draft, attempt: current });
+      update({ attempt: current });
       sent = await send(message, attachments, current.id);
     }
-    setSending(false);
+    finish(sent);
     if (sent) {
-      setDraft("");
-      setAttempt(undefined);
       attaching.clear();
     }
     field.current?.focus();
@@ -764,11 +756,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
           rows={1}
           value={draft}
           aria-label={text("ticket.reply")}
-          onChange={(event) => {
-            const value = event.target.value;
-            setDraft(value);
-            saveComposerDraft(draftKey, { text: value, attempt });
-          }}
+          onChange={(event) => update({ text: event.target.value })}
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />

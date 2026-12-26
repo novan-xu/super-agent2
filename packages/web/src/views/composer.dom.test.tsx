@@ -534,3 +534,27 @@ it("shows as the default the model the next turn will use", async () => {
   await render(async () => undefined, send, { routing: undefined, brain: brain(later + 1, later) });
   expect(pill()).toContain("Claude Opus 5.6");
 });
+
+describe("edits during delivery", () => {
+  it.each([
+    ["First then more", " then more"],
+    ["Replacement", "Replacement"],
+    ["Edited First", "Edited First"],
+  ])("keeps %s across a remount while awaiting the response", async (edited, expected) => {
+    const result = Promise.withResolvers<boolean>();
+    const send = vi.fn<Props["send"]>().mockReturnValue(result.promise);
+    const preview = vi.fn<Preview>();
+    await render(preview, send, { routing: undefined });
+    await type("First");
+    await submit();
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(sendButton().disabled).toBe(true);
+    await type(edited);
+    await act(async () => result.resolve(true));
+    expect(field().value).toBe(expected);
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(field().value).toBe(expected);
+  });
+});

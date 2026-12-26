@@ -1,3 +1,4 @@
+import { checkComposers } from "./composer-check.js";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -3137,6 +3138,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (box === null || box.x < 0 || box.x + box.width > viewports[width].width) throw new Error("The conversation hold card actions leave the viewport");
     }
     if (mode.kind === "check") {
+      if (phone && name === "ticket") await checkComposers(page, url, fixture);
       if (issues.length > 0) throw new Error(issues.join("\n"));
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
