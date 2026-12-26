@@ -2168,7 +2168,8 @@ export const migrations: readonly Migration[] = [
       DROP TABLE schedule_proposals;
     `,
   },
-  { version: 127, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
+  { version: 128, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

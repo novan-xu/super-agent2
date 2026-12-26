@@ -350,18 +350,6 @@ Each entry says what was chosen, why, and what the other options were, so it can
 - **Why:** The hub is the one place that survives every restart and sees every provider, so it can hand over exactly what a provider missed.
 - **Other options:** The brain keeping its own state on a volume; giving every provider the whole conversation each time; summarising the conversation for a handover.
 
-## 2026-11-17 — Choosing a provider
-
-- **Chosen:** Each turn starts with the first provider in the configured order that is not known to be out until a later time.
-  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
-  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn and tried again at the next.
-  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
-  When none is left, the turn fails with each provider's reason.
-  Nothing is decided from how long anything takes.
-- **Why:** The issue says the next one answers when the current one is out of allowance or failing, from what the program reports.
-  Trying a failed provider again at the next turn lets the preferred one return without a timer.
-- **Other options:** Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
-
 ## 2026-11-17 — The hub's tools for the brain
 
 - **Chosen:** The hub serves MCP itself at `/brain/mcp`: stateless Streamable HTTP with JSON responses, written by hand (`initialize`, `ping`, `tools/list`, `tools/call`; a notification gets 202 and `GET` gets 405), for protocol versions `2025-11-25` back to `2024-11-05`.
@@ -6216,6 +6204,30 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
 - **Why** — Old receipts still tell the owner to undo the task in TickTick.
   Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
 - **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
+
+## 2026-12-25 — Choosing a provider, and waiting for one to recover (#783)
+
+This replaces “Choosing a provider” of 2026-11-17.
+
+- **Chosen** — Each turn starts with the first provider in the configured order that is not known to be out until a later time, and the page reports exactly those as unavailable.
+  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
+  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn, stays reported as available and is tried again at the next.
+  Mail review still passes such a provider over until it succeeds again.
+  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
+  When none is left and some provider reported a reset time, the turn stays open and continues by itself at the earliest one, and the topic shows that time.
+  While it waits, the owner can cancel it, resend it with another model or send more words, which join it.
+  A model the owner picks for it is tried even when its provider is marked as out.
+  A waiting turn holds no program slot, does not delay program updates and is ended by a topic merge.
+  When no reset time is known, the turn fails with each provider's reason.
+  Mail review is not kept waiting in this way, and keeps its own retry.
+  Nothing is decided from how long anything takes.
+- **Why** — A message sent while every allowance is used up has to be answered without the owner watching for the reset.
+  Keeping the turn open lets the next provider continue from the work already done without repeating its commands.
+  An ordinary failure says nothing about the next turn, so reporting it as an outage showed the wrong default.
+  A reset time can be for one model only, so the owner's explicit pick is worth a try.
+- **Other options** — Ending the turn and putting the message back in the queue, which can run the same commands twice.
+  Failing at once and leaving the owner to resend.
+  Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
 
 ## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
 

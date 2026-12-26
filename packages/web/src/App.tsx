@@ -495,6 +495,10 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
   const stop = useCallback(() => void controller.interrupt(), [controller]);
+  const held = useMemo(() => ({
+    cancel: (conversation: string) => void controller.interrupt(conversation),
+    retry: (conversation: string, choice: BrainChoice) => void controller.retryWaiting(conversation, choice),
+  }), [controller]);
   const cardActions = useMemo(
     () => ({
       stop: (ticket: number) => controller.stopTicket(ticket),
@@ -663,6 +667,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           send={send}
           previewStream={previewStream}
           stop={stop}
+          held={held}
           topicActions={topicActions}
           loadOlder={() => controller.loadOlderStream()}
           now={now}
@@ -708,7 +713,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+              send={sendFromFlows} previewStream={previewStream} stop={stop} held={held} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
             />} />
         </>
       ) : route.view === "remote" ? (
