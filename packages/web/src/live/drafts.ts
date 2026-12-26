@@ -51,10 +51,9 @@ function readAll(now: number): DraftMap {
 
 export function loadComposerDraft(key: string, now = Date.now()): ComposerDraft {
   const draft = readAll(now)[key]?.draft;
-  if (key === "transfer" && !draft?.text) {
+  if (key === "transfer") {
     try {
-      const legacy = storage()?.getItem("transfer.draft");
-      if (legacy) return { ...draft, text: legacy };
+      return { ...draft, text: storage()?.getItem("transfer.draft") ?? "" };
     } catch {}
   }
   return draft ?? { text: "" };
@@ -63,12 +62,18 @@ export function loadComposerDraft(key: string, now = Date.now()): ComposerDraft 
 export function saveComposerDraft(key: string, draft: ComposerDraft, now = Date.now()): void {
   const target = storage();
   if (target === undefined) return;
+  if (key === "transfer") {
+    try {
+      if (draft.text) target.setItem("transfer.draft", draft.text);
+      else target.removeItem("transfer.draft");
+    } catch {}
+    draft = { ...draft, text: "" };
+  }
   const all = readAll(now);
   if (draft.brainChoice === undefined && draft.text === "" && draft.quote === undefined && draft.destination === undefined && draft.attempt === undefined) delete all[key];
   else all[key] = { updatedAt: now, draft };
   try {
     target.setItem(storageKey, JSON.stringify(all));
-    if (key === "transfer") target.removeItem("transfer.draft");
   } catch {}
 }
 

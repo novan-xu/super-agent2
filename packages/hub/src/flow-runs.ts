@@ -38,6 +38,10 @@ type RunRow = z.infer<typeof RunRow>;
 const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
 const DecisionRow = z.object({ id: z.string(), approved: z.number().int(), comment: z.string().nullable() });
 
+export const flowWorkEvents = `FROM ticket_work_events INDEXED BY ticket_work_events_for_flows
+  WHERE ticket_id = ? AND json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals')`;
+export const listedRuns = 50;
+
 export type FlowMessage = (ticket: number, text: string, turn?: TicketTurn) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 interface FlowRunOptions {
@@ -94,12 +98,13 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const activeRows = `FROM flow_runs r JOIN tickets t ON t.id = r.ticket
     WHERE r.flow = ? AND t.state IN (${openTicketStates.map(() => "?").join(", ")})`;
   const selectActive = connection.prepare(`SELECT t.code, t.code_date AS codeDate ${activeRows} ORDER BY r.created_at DESC, r.ticket DESC LIMIT 1`);
-  const selectRuns = connection.prepare(`SELECT * FROM (SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50)
+  const selectRuns = connection.prepare(`SELECT * FROM (SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT ${listedRuns})
     UNION SELECT r.* ${activeRows} ORDER BY created_at DESC, ticket DESC`);
   const activeTicket = (flow: string) => selectActive.get(flow, ...openTicketStates);
   const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
-  const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? ORDER BY attempt, seq");
-  const lastFailure = connection.prepare(`SELECT event FROM ticket_work_events WHERE ticket_id = ? AND attempt = ?
+  const selectEvents = connection.prepare(`SELECT attempt, event ${flowWorkEvents} AND json_extract(event, '$.kind') <> 'delivered' ORDER BY attempt, seq`);
+  const selectDelivered = connection.prepare(`SELECT event ${flowWorkEvents} AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1`);
+  const lastFailure = connection.prepare(`SELECT event ${flowWorkEvents} AND attempt = ?
     AND json_extract(event, '$.kind') = 'flow.node' AND json_extract(event, '$.state') = 'failed' ORDER BY seq DESC LIMIT 1`);
   const previousRun = connection.prepare("SELECT failure_key, failure_count FROM flow_runs WHERE flow = ? AND ticket < ? ORDER BY ticket DESC LIMIT 1");
   const recordFailure = connection.prepare("UPDATE flow_runs SET failure_key = ?, failure_count = ? WHERE ticket = ?");
@@ -108,7 +113,6 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
     if (typeof count !== "number" || count < 1) return null;
     return text("flows.run.failureCount", { count }) + (count >= 3 ? text("flows.run.repairSuggestion") : "");
   };
-  const selectDelivered = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1");
   const selectDecision = connection.prepare("SELECT id, approved, comment FROM flow_approvals WHERE id = ?");
   const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
 

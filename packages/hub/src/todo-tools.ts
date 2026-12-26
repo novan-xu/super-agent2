@@ -48,8 +48,8 @@ const tools = {
   undo_created: { schema: UndoCreated, description: "Undo a to-do you created in Super Agent when the owner asks. Use its receipt or omit it for the latest creation in this topic." },
 } satisfies Record<(typeof todoTools)[number], { schema: z.ZodType; description: string }>;
 
-export function todoDefinitions(writes: boolean) {
-  return todoTools.filter((name) => writes || name === "todo_lookup").map((name) => ({
+export function todoDefinitions() {
+  return todoTools.map((name) => ({
     name,
     description: tools[name].description,
     inputSchema: z.toJSONSchema(tools[name].schema, { io: "input" }),

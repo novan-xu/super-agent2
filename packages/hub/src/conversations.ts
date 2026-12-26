@@ -4,6 +4,7 @@ import { machineChats, type ChatOptions } from "./machine-chat.js";
 import type { MachineEngine } from "@super-agent2/protocol";
 import { ticketReferences } from "./ticket-codes.js";
 import { rearrangePrefix, rearrangePrompt } from "./rearrange.js";
+import { authorizingTurns } from "./owner-confirmation.js";
 import { scheduleAccess } from "./schedule-access.js";
 import { createHash, randomUUID } from "node:crypto";
 import { brainRestartPrompt, text } from "@super-agent2/catalog";
@@ -45,6 +46,7 @@ import {
   QuestionAnswers,
   Provider,
   protocolVersion,
+  quotePreview,
   largestMessageBytes,
   readingBudget,
   type ReadingBudget,
@@ -57,8 +59,14 @@ import {
   type StreamPreviewRequest,
   type StoredWorkEvent,
   streamPageSize,
+  summarizeTool,
+  type ToolEntry,
   type TopicHistoryUpdate,
+  type TopicResume,
+  type TopicResumed,
   type TopicMove,
+  type TopicWindow,
+  topicWindowSize,
   TopicScope,
   topicInScope,
   ticketProject,
@@ -100,8 +108,12 @@ export interface ConversationService {
   announce(id: string): void;
   announceEntry(id: string): void;
   taskProgress(event: StoredWorkEvent): void;
-  detail(id: string): ConversationDetail | undefined;
+  detail(id: string, from?: string): ConversationDetail | undefined;
+  topicPage(id: string, before: number, from?: string): TopicWindow | undefined;
+  resume(id: string, resume: TopicResume): Omit<TopicResumed, "type"> | undefined;
+  tool(conversation: string, id: string): ToolEntry | undefined;
   entries(id: string, after?: number): ConversationEntry[];
+  turns(id: string): Turn[];
   stream(before?: number, limit?: number, repository?: string | null | TopicScope): StreamPage;
   streamAfter(after: number, scope?: TopicScope): StreamPage;
   send(id: string, message: string, attachments?: readonly Attachment[], quotedMessage?: string): OwnerEntry | undefined;
@@ -343,13 +355,19 @@ const Body = z.looseObject({
 });
 
 const PendingInput = z.object({ id: z.string(), created_at: z.number().int(), body: z.string() });
+const PriorInput = z.object({
+  kind: z.enum(["owner", "notice", "delivery"]), prompt: z.string(), restart_of: z.string().nullable(), origin: z.string().nullable(), authorizes: z.number(),
+  carries: z.string().nullable().transform((value) => z.array(z.string()).parse(JSON.parse(value ?? "[]"))),
+});
 const PendingBody = z.object({ brainChoice: BrainChoice.nullable().optional(), delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
 
-const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int() });
+const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int(), turn_seen: z.string().nullable(), entries_seen: z.number().int(), tickets_seen: z.string() });
+const TicketLines = z.record(z.string(), z.string());
 
 const BrainCommandRow = z.object({ conversation_id: z.string(), held: z.number().int(), reported: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int() });
+const BoundaryRow = SeqRow.extend({ turn_id: z.string().nullable(), created_at: z.number().int() });
 const OpenQuestion = z.object({ card: z.string(), topic: z.string(), title: z.string(), prompt: z.string(), at: z.number().int(), position: z.number().int() });
 type OpenQuestion = z.infer<typeof OpenQuestion>;
 const StreamRow = EntryRow.extend({ stream_seq: z.number().int().positive(), topic_title: z.string(), repository: z.string().nullable(), needs_repository: z.number().int(), system: z.number().int(), code_system: z.number().int(), latest_owner: z.number().nullable() });
@@ -655,13 +673,14 @@ export function createConversationService(options: ConversationServiceOptions): 
   const scheduledInput = connection.prepare(`SELECT id FROM schedule_runs WHERE state = 'pending'
     AND ((entry = ? AND continuation_entry IS NULL) OR continuation_entry = ?)`);
   const continueSchedule = connection.prepare("UPDATE schedule_runs SET continuation_entry = ? WHERE id = ?");
-  const priorHubInputs = connection.prepare(`SELECT prompt, json_extract(body, '$.restartOf') AS restart_of
-    FROM conversation_entries WHERE turn_id = ? AND taken = 1 AND (kind IN ('notice', 'delivery') OR (kind = 'owner' AND json_extract(body, '$.origin') = 'todo')) AND prompt IS NOT NULL ORDER BY seq`);
+  const priorInputs = connection.prepare(`SELECT kind, prompt, json_extract(body, '$.restartOf') AS restart_of, json_extract(body, '$.carries') AS carries, json_extract(body, '$.origin') AS origin,
+    kind = 'owner' AND hidden = 0 AND json_extract(body, '$.delegated') IS NOT 1 AS authorizes
+    FROM conversation_entries WHERE turn_id = ? AND taken = 1 AND kind IN ('owner', 'notice', 'delivery') AND prompt IS NOT NULL ORDER BY seq`);
   const ownerAppInput = connection.prepare(`SELECT json_extract(body, '$.ownerSession') AS session FROM conversation_entries
-    WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' AND hidden = 0
+    WHERE conversation_id = ?1 AND turn_id IN ${authorizingTurns} AND taken = 1 AND kind = 'owner' AND hidden = 0
       AND json_extract(body, '$.delegated') IS NOT 1 ORDER BY stream_seq DESC LIMIT 1`);
   const flowFocusInput = connection.prepare(`SELECT json_extract(body, '$.flowFocus') AS focus FROM conversation_entries
-    WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' ORDER BY stream_seq DESC LIMIT 1`);
+    WHERE conversation_id = ?1 AND turn_id IN ${authorizingTurns} AND taken = 1 AND kind = 'owner' ORDER BY stream_seq DESC LIMIT 1`);
   const findMailReview = connection.prepare(`SELECT id FROM conversation_entries
     WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND hidden = 1 AND json_extract(body, '$.mailReview') = 1 LIMIT 1`);
   const mailReviewOf = (conversation: string, turn: string): string | undefined =>
@@ -674,7 +693,38 @@ export function createConversationService(options: ConversationServiceOptions): 
     `SELECT e.*, ${placement} FROM ${entrySource}
      WHERE e.conversation_id = ? AND e.hidden = 0 AND (e.seq > ? OR e.turn_id IN (SELECT id FROM turns WHERE conversation_id = ? AND state = 'running')) ORDER BY e.seq`,
   );
-  const selectAfter = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND seq > ? AND hidden = 0 AND (? OR taken IS NOT 0) ORDER BY seq");
+  const selectBoundaries = connection.prepare(`
+    SELECT seq, turn_id, created_at FROM conversation_entries
+    WHERE conversation_id = ? AND hidden = 0 AND kind <> 'tool' AND seq < ? ORDER BY seq DESC LIMIT ?
+  `);
+  const selectTurnStart = connection.prepare(`
+    SELECT seq, turn_id, created_at FROM conversation_entries
+    WHERE turn_id = ? AND conversation_id = ? AND hidden = 0 AND kind <> 'tool' AND seq >= ? ORDER BY seq LIMIT 1
+  `);
+  const selectPosition = connection.prepare("SELECT seq, turn_id, created_at FROM conversation_entries WHERE id = ? AND conversation_id = ? AND hidden = 0 AND seq < ?");
+  const selectAtSeq = connection.prepare("SELECT created_at FROM conversation_entries WHERE conversation_id = ? AND seq = ?");
+  const selectWindow = connection.prepare(`
+    SELECT e.*, ${placement} FROM ${entrySource}
+    WHERE e.conversation_id = ? AND e.hidden = 0 AND e.seq >= ? AND e.seq < ? AND (
+      e.kind <> 'tool'
+      OR NOT EXISTS (SELECT 1 FROM conversation_entries later WHERE later.turn_id = e.turn_id AND later.seq > e.seq AND later.hidden = 0)
+      OR (e.turn_id IN (SELECT id FROM turns WHERE conversation_id = e.conversation_id AND state = 'running') AND json_extract(e.body, '$.state') = 'running')
+    ) ORDER BY e.seq
+  `);
+  const selectEmptyEndings = connection.prepare(`
+    SELECT * FROM turns WHERE conversation_id = ? AND started_at >= ? AND started_at < ? AND state IN ('interrupted', 'failed')
+      AND NOT EXISTS (SELECT 1 FROM conversation_entries e WHERE e.turn_id = turns.id AND e.hidden = 0 AND e.kind <> 'owner')
+    ORDER BY started_at DESC LIMIT ?
+  `);
+  const selectPendingBefore = connection.prepare(`
+    SELECT e.*, ${placement} FROM ${entrySource}
+    WHERE e.conversation_id = ? AND e.hidden = 0 AND e.seq < ? AND (
+      e.kind = 'chains'
+      OR (e.kind = 'question' AND json_extract(e.body, '$.answer') IS NULL)
+      OR (e.kind = 'hold' AND json_extract(e.body, '$.state') = 'waiting')
+    ) ORDER BY e.seq
+  `);
+  const selectAfter = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND seq > ? AND hidden = 0 ORDER BY seq");
   const selectWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.taken = 0 ORDER BY e.created_at, e.rowid`);
   const selectTopicWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.conversation_id = ? AND e.taken = 0 ORDER BY e.seq`);
   const selectLastSeq = connection.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM conversation_entries WHERE conversation_id = ?");
@@ -707,19 +757,19 @@ export function createConversationService(options: ConversationServiceOptions): 
     LIMIT 1
   `);
   const isQuiet = (turn: string) => quietTurn.get(turn, turn) !== undefined;
-  const selectSession = connection.prepare("SELECT session, through, memory_seen, memory_offered, board_seen FROM program_sessions WHERE conversation_id = ? AND provider = ?");
+  const selectSession = connection.prepare("SELECT session, through, memory_seen, memory_offered, board_seen, turn_seen, entries_seen, tickets_seen FROM program_sessions WHERE conversation_id = ? AND provider = ?");
   const discardSession = connection.prepare("DELETE FROM program_sessions WHERE conversation_id = ? AND provider = ?");
   const upsertSession = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET session = excluded.session, through = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.through ELSE 0 END, memory_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.memory_seen ELSE 0 END, board_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.board_seen ELSE 0 END, updated_at = excluded.updated_at",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET session = excluded.session, through = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.through ELSE 0 END, memory_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.memory_seen ELSE 0 END, board_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.board_seen ELSE 0 END, turn_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.turn_seen END, updated_at = excluded.updated_at",
   );
   const advanceSession = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET through = excluded.through, memory_seen = MAX(program_sessions.memory_seen, program_sessions.memory_offered), board_seen = program_sessions.board_offered, updated_at = excluded.updated_at",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET through = excluded.through, memory_seen = MAX(program_sessions.memory_seen, program_sessions.memory_offered), board_seen = program_sessions.board_offered, turn_seen = ?, entries_seen = program_sessions.entries_offered, tickets_seen = program_sessions.tickets_offered, updated_at = excluded.updated_at",
   );
   const offerContext = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, memory_offered, board_offered, updated_at) VALUES (?, ?, NULL, 0, ?, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET memory_offered = excluded.memory_offered, board_offered = excluded.board_offered",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, turn_seen, memory_offered, board_offered, entries_offered, tickets_offered, updated_at) VALUES (?, ?, NULL, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET turn_seen = excluded.turn_seen, memory_offered = excluded.memory_offered, board_offered = excluded.board_offered, entries_offered = excluded.entries_offered, tickets_offered = excluded.tickets_offered",
   );
-  const seeMemory = connection.prepare(
-    "UPDATE program_sessions SET memory_seen = MAX(memory_seen, ?) WHERE conversation_id = ? AND provider = ?",
+  const offerMemory = connection.prepare(
+    "UPDATE program_sessions SET memory_offered = MAX(memory_offered, ?) WHERE conversation_id = ? AND provider = ?",
   );
   const selectConsumedSeq = connection.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM conversation_entries WHERE conversation_id = ? AND taken IS NOT 0");
   const insertBrainCommand = connection.prepare(
@@ -821,6 +871,108 @@ export function createConversationService(options: ConversationServiceOptions): 
     return row === undefined ? undefined : toEntry(EntryRow.parse(row));
   };
 
+  const withQuote = (entry: ConversationEntry): ConversationEntry => {
+    if (entry.kind !== "owner" || entry.quotedMessage === undefined) return entry;
+    const quoted = selectEntry.get(entry.quotedMessage);
+    if (quoted === undefined) return entry;
+    const row = EntryRow.parse(quoted);
+    const quotedText = row.hidden === 1 ? "" : quotePreview(toEntry(row));
+    return quotedText === "" ? entry : { ...entry, quotedText };
+  };
+
+  const pageStreamEntry = (row: unknown): StreamEntry => {
+    const item = toStreamEntry(row);
+    return { ...item, entry: withQuote(item.entry) };
+  };
+
+  const summarizedStreamEntry = (row: unknown): StreamEntry => {
+    const item = pageStreamEntry(row);
+    return { ...item, entry: summarizeTool(item.entry) };
+  };
+
+  const pageEntry = (row: unknown) => summarizeTool(withQuote(toEntry(EntryRow.parse(row))));
+
+  const windowStart = (topic: string, before: number, from: string | undefined): z.infer<typeof BoundaryRow> | undefined => {
+    const rows = selectBoundaries.all(topic, before, topicWindowSize * 2 + 1).map((row) => BoundaryRow.parse(row));
+    const named = from === undefined ? undefined : BoundaryRow.optional().parse(selectPosition.get(from, topic, before));
+    const recent = rows[topicWindowSize - 1];
+    let first = recent;
+    let furthest = rows[topicWindowSize * 2 - 1]?.seq ?? 0;
+    if (recent !== undefined && named !== undefined && named.seq < recent.seq) {
+      first = named;
+      furthest = BoundaryRow.optional().parse(selectBoundaries.all(topic, named.seq, topicWindowSize).at(-1))?.seq ?? 0;
+    }
+    if (first === undefined) return undefined;
+    const start = first.turn_id === null ? undefined : BoundaryRow.optional().parse(selectTurnStart.get(first.turn_id, topic, furthest));
+    const chosen = start !== undefined && start.seq < first.seq ? start : first;
+    return selectBoundaries.get(topic, chosen.seq, 1) === undefined ? undefined : chosen;
+  };
+
+  const topicWindow = (topic: string, before = Number.MAX_SAFE_INTEGER, from?: string): TopicWindow => {
+    const start = windowStart(topic, before, from);
+    const entries = selectWindow.all(topic, start?.seq ?? 0, before).map(pageEntry);
+    const following = z.object({ created_at: z.number() }).optional().parse(selectAtSeq.get(topic, before));
+    const found = new Map<string, Turn>();
+    for (const row of selectEmptyEndings.all(topic, start?.created_at ?? 0, following?.created_at ?? Number.MAX_SAFE_INTEGER, topicWindowSize)) {
+      const turn = toTurn(row);
+      found.set(turn.id, turn);
+    }
+    for (const entry of entries) {
+      const turn = entry.kind === "owner" || entry.turn === null || found.has(entry.turn) ? undefined : getTurn(entry.turn);
+      if (turn !== undefined) found.set(turn.id, turn);
+    }
+    const turns = [...found.values()].filter((turn) => !isQuiet(turn.id)).sort((a, b) => a.startedAt - b.startedAt);
+    return { turns, entries, before: start?.seq ?? null };
+  };
+
+  const pendingBefore = (topic: string, before: number | null): ConversationEntry[] => {
+    if (before === null) return [];
+    const found = selectPendingBefore.all(topic, Number.MAX_SAFE_INTEGER).map(pageEntry);
+    const rows = found.filter(({ seq }) => seq < before);
+    if (!rows.some((entry) => entry.kind === "chains")) return rows;
+    const unstarted = new Set(options.startCards?.().map((card) => card.ticket.id));
+    for (const entry of found) {
+      if (entry.kind === "chains" && entry.seq >= before) entry.chains.forEach(({ ticket }) => unstarted.delete(ticket));
+    }
+    return rows.reverse().filter((entry) => {
+      if (entry.kind !== "chains") return true;
+      const open = entry.chains.filter(({ ticket }) => unstarted.delete(ticket));
+      return open.length > 0;
+    }).reverse();
+  };
+
+  const latestWindow = (topic: string, from?: string): TopicWindow => {
+    const window = topicWindow(topic, undefined, from);
+    const running = selectRunningTurn.get(topic);
+    const current = running === undefined ? undefined : toTurn(running);
+    return current === undefined || isQuiet(current.id) || window.turns.some((turn) => turn.id === current.id)
+      ? window : { ...window, turns: [...window.turns, current] };
+  };
+
+  const topicRevision = (topic: string): number => z.object({ history_revision: z.number().int() }).parse(selectConversation.get(topic)).history_revision;
+
+  const resumeTopic = (id: string, { revision, after, before, open }: TopicResume): Omit<TopicResumed, "type"> | undefined => {
+    const conversation = get(id);
+    if (conversation === undefined || conversation.id !== id || topicRevision(id) !== revision) return undefined;
+    const window = latestWindow(id);
+    if (window.before !== null && window.before > after + 1) return undefined;
+    const known = new Set(open);
+    const changed = open.flatMap((entry) => {
+      const row = selectStreamEntry.get(entry);
+      const found = row === undefined ? undefined : summarizedStreamEntry(row).entry;
+      return found === undefined || found.conversation !== id || found.seq > after ? [] : [found];
+    });
+    const entries = [...changed, ...window.entries.filter(({ seq }) => seq > after)].sort((a, b) => a.seq - b.seq);
+    const seen = window.entries.findLast(({ seq }) => seq <= after)?.at ?? 0;
+    const touched = new Set(entries.flatMap((entry) => entry.kind === "owner" || entry.turn === null ? [] : [entry.turn]));
+    const turns = new Map(window.turns.filter((turn) => turn.state === "running" || turn.startedAt >= seen || known.has(turn.id) || touched.has(turn.id)).map((turn) => [turn.id, turn]));
+    for (const turn of [...known, ...touched]) {
+      const found = turns.has(turn) ? undefined : getTurn(turn);
+      if (found !== undefined && found.conversation === id && !isQuiet(turn)) turns.set(turn, found);
+    }
+    return { conversation, entries, turns: [...turns.values()].sort((a, b) => a.startedAt - b.startedAt), pending: pendingBefore(id, before) };
+  };
+
   const quoteOf = (id: string) => {
     const found = selectEntry.get(id);
     if (found === undefined) {
@@ -880,7 +1032,7 @@ export function createConversationService(options: ConversationServiceOptions): 
   const emitEntry = (id: string) => {
     const row = selectStreamEntry.get(id);
     if (row !== undefined) {
-      const item = toStreamEntry(row);
+      const item = pageStreamEntry(row);
       if (item.entry.kind !== "tool") announce(item.topic.id);
       emit({ type: "entry", ...item });
     }
@@ -1083,15 +1235,22 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const writeRestartNotice = (turn: Turn): string | undefined => {
     if (mailReviewOf(turn.conversation, turn.id) !== undefined) return undefined;
-    const inputs = z.array(z.object({ prompt: z.string(), restart_of: z.string().nullable() })).parse(priorHubInputs.all(turn.id));
-    if (turn.waitingUntil === undefined && inputs.some((input) => input.restart_of !== null)) return undefined;
+    const inputs = z.array(PriorInput).parse(priorInputs.all(turn.id));
+    const waited = turn.waitingUntil !== undefined;
+    const remaining = waited ? inputs : inputs.filter((input) => input.restart_of === null);
+    const partial = remaining.length < inputs.length;
+    if (partial && remaining.length === 0) return undefined;
+    const carries = waited ? inputs.flatMap((input) => input.restart_of === null ? [] : [input.restart_of, ...input.carries]) : [];
     const run = schedules.forTurn({ id: turn.id, conversation: turn.conversation });
     if (run !== undefined && !run.authorized) return undefined;
-    const priorPrompts = inputs.map((input) => input.prompt);
+    const hubPrompts = remaining.filter((input) => input.kind !== "owner" || input.origin === "todo").map((input) => input.prompt);
     const id = writeEntry({
       conversation: turn.conversation, kind: "notice", turn: null,
-      body: { text: text("notice.brainRestartContinuation"), restartOf: turn.id, ...(priorPrompts.some((prior) => prior.startsWith(rearrangePrefix)) ? { rearrange: true } : {}) },
-      prompt: brainRestartPrompt(turn.id, priorPrompts),
+      body: { text: text("notice.brainRestartContinuation"), restartOf: turn.id, ...(carries.length === 0 ? {} : { carries }), ...(hubPrompts.some((prior) => prior.startsWith(rearrangePrefix)) ? { rearrange: true } : {}) },
+      prompt: brainRestartPrompt(turn.id, {
+        ownerAuthorized: partial ? remaining.some((input) => input.authorizes === 1) : ownerAppInput.get(turn.conversation, turn.id) !== undefined,
+        ...(partial ? { remaining: remaining.map(({ kind, prompt }) => ({ owner: kind === "owner", prompt })) } : { hubInputs: hubPrompts }),
+      }),
       ...(isQuiet(turn.id) ? { hidden: true } : {}),
     });
     if (run !== undefined) continueSchedule.run(id, run.id);
@@ -1144,7 +1303,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       finishTurn.run(outcome, reason, clock.now(), id);
       topics.finish(turn.conversation, id, outcome);
       if (applied && mailReviewOf(turn.conversation, id) === undefined) {
-        advanceSession.run(turn.conversation, turn.provider, SeqRow.parse(selectConsumedSeq.get(turn.conversation)).seq, clock.now());
+        advanceSession.run(turn.conversation, turn.provider, SeqRow.parse(selectConsumedSeq.get(turn.conversation)).seq, clock.now(), id);
       }
       updateWorkState.run(runningTurnOf(turn.conversation) === undefined ? "idle" : "working", clock.now(), turn.conversation);
       corrections.archiveAfterTurn(turn.conversation);
@@ -1162,9 +1321,9 @@ export function createConversationService(options: ConversationServiceOptions): 
     corrections.finishOfflineMerges();
   };
 
-  const history = (conversation: string, through: number, exclude: ReadonlySet<string>, includeWaiting: boolean): HistoryItem[] =>
+  const history = (conversation: string, through: number, exclude: ReadonlySet<string>): HistoryItem[] =>
     selectAfter
-      .all(conversation, through, Number(includeWaiting))
+      .all(conversation, through)
       .map((row) => EntryRow.parse(row))
       .filter((row) => !exclude.has(row.id))
       .map(toHistoryItem);
@@ -1282,7 +1441,7 @@ export function createConversationService(options: ConversationServiceOptions): 
           ? markTaken.get(message.turn, message.input, message.conversation) : undefined;
         if (turn !== undefined && entry !== undefined) {
           if (message.memoryRevision !== undefined) {
-            seeMemory.run(message.memoryRevision, message.conversation, turn.provider);
+            offerMemory.run(message.memoryRevision, message.conversation, turn.provider);
           }
           emitEntry(z.string().parse(entry["id"]));
           if (wasQuiet && !isQuiet(turn.id)) {
@@ -1419,16 +1578,19 @@ export function createConversationService(options: ConversationServiceOptions): 
         const given = session?.session ?? null;
         const memory = options.memory;
         const structured = message.seed !== undefined;
-        const snapshot = structured && !message.steer && (message.seed || given === null);
+        const turnSeen = session?.turn_seen ?? null;
+        const snapshot = structured && !message.steer && (message.seed || given === null || turnSeen === null);
+        const seen = snapshot || message.steer || !structured || session === undefined || turnSeen === null ? undefined
+          : { turn: turnSeen, entries: session.entries_seen, tickets: TicketLines.parse(JSON.parse(session.tickets_seen)) };
         const memoryRevision = memory?.revision() ?? 0;
-        const memorySeen = session === undefined || (given === null && !message.steer) ? null
+        const memorySeen = session === undefined || snapshot || (given === null && !message.steer) ? null
           : Math.max(session.memory_seen, message.steer ? session.memory_offered : 0);
-        const changedMemory = memory?.brief(message.conversation, memorySeen) ?? null;
-        const brief = changedMemory ?? (snapshot ? memory?.brief(message.conversation, null) ?? null : null);
+        const brief = memory?.brief(message.conversation, memorySeen) ?? null;
         const board = !structured || message.steer ? undefined
           : snapshot ? topics.seedBoard(clock.now()) : topics.boardChanges(session?.board_seen ?? 0);
         if (!message.steer && get(message.conversation) !== undefined) {
-          offerContext.run(message.conversation, message.provider, memoryRevision, board?.revision ?? session?.board_seen ?? 0, clock.now());
+          offerContext.run(message.conversation, message.provider, snapshot ? null : turnSeen, memoryRevision, board?.revision ?? session?.board_seen ?? 0,
+            SeqRow.parse(selectConsumedSeq.get(message.conversation)).seq, JSON.stringify(topics.openTicketLines()), clock.now());
         }
         const exclude = new Set(message.exclude);
         const prepared: Prepared = {
@@ -1436,10 +1598,11 @@ export function createConversationService(options: ConversationServiceOptions): 
           request: message.request,
           session: given,
           ...(topic?.["needs_classification"] === 1 ? { classificationPrompt } : {}),
-          history: snapshot || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude, !structured),
+          history: structured || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude),
           memory: brief,
           ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true, board?.omitted ?? 0) } : {}),
-          ...(board === undefined ? {} : { board: board.entries }),
+          ...(seen === undefined ? {} : { changes: topics.seed(message.conversation, exclude, message.continuing === true, 0, seen) }),
+          ...(board === undefined ? {} : { board: board.entries.map((entry) => seen !== undefined && entry.id === message.conversation ? { ...entry, status: "" } : entry) }),
           ...(!message.steer && topic?.["title_origin"] === "automatic" ? { automaticTitle: true as const } : {}),
           ...(message.steer ? { memoryRevision } : {}),
         };
@@ -1606,7 +1769,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const publishOwner = (id: string): StreamEntry => {
     const row = selectStreamEntry.get(id);
-    const item = toStreamEntry(row);
+    const item = pageStreamEntry(row);
     announce(item.topic.id);
     emit({ type: "entry", ...item });
     deliver(EntryRow.parse(row));
@@ -1759,7 +1922,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const named = request.conversation ?? (request.proposal === undefined && request.newTopic !== true ? request.topic : undefined);
     const row = selectStreamEntry.get(id);
     if (row !== undefined) {
-      const item = toStreamEntry(row);
+      const item = pageStreamEntry(row);
       const { entry } = item;
       const same = entry.kind === "owner"
         && sameMessage({ text: entry.text, attachments: entry.attachments, quote: entry.quotedMessage ?? null, delegated: JSON.parse(StreamRow.parse(row).body).delegated === true }, request)
@@ -1950,17 +2113,24 @@ export function createConversationService(options: ConversationServiceOptions): 
     archiveForBrain: corrections.archiveForBrain,
     archiveIdle: corrections.archiveIdle,
     historyRevision: corrections.revision,
-    detail: (id) => {
+    detail: (id, from) => {
       const conversation = get(id);
       if (conversation === undefined) {
         return undefined;
       }
-      return {
-        conversation,
-        turns: selectTurns.all(conversation.id).map(toTurn).filter((turn) => !isQuiet(turn.id)),
-        entries: selectEntries.all(conversation.id, 0, conversation.id).map((row) => toEntry(EntryRow.parse(row))),
-      };
+      const window = latestWindow(conversation.id, conversation.id === id ? from : undefined);
+      return { conversation, ...window, pending: pendingBefore(conversation.id, window.before), revision: topicRevision(conversation.id) };
     },
+    resume: resumeTopic,
+    topicPage: (id, before, from) => {
+      const conversation = get(id);
+      return conversation === undefined ? undefined : topicWindow(conversation.id, before, from);
+    },
+    tool: (conversation, id) => {
+      const entry = getEntry(id);
+      return entry?.kind === "tool" && entry.conversation === corrections.resolve(conversation) ? entry : undefined;
+    },
+    turns: (id) => selectTurns.all(corrections.resolve(id) ?? id).map(toTurn).filter((turn) => !isQuiet(turn.id)),
     entries: (id, after = 0) => {
       const topic = corrections.resolve(id);
       return topic === undefined ? [] : selectEntries.all(topic, after, topic).map((row) => toEntry(EntryRow.parse(row)));
@@ -1970,14 +2140,14 @@ export function createConversationService(options: ConversationServiceOptions): 
         : typeof repository === "string" ? { kind: "repository", repository } : repository;
       const rows = scope === undefined ? selectStreamPage.all(before, limit + 1)
         : selectStreamScoped.all(before, scope.kind, scope.kind === "repository" ? scope.repository : null, limit + 1);
-      const entries = rows.slice(0, limit).reverse().map(toStreamEntry);
+      const entries = rows.slice(0, limit).reverse().map(summarizedStreamEntry);
       const next = rows.length > limit ? (entries[0]?.position ?? null) : null;
       return { entries, turns: streamTurns(entries, scope), before: next };
     },
     streamAfter: (after, scope) => {
       const rows = scope === undefined ? selectStreamAfter.all(after)
         : selectScopedAfter.all(after, scope.kind, scope.kind === "repository" ? scope.repository : null);
-      const entries = rows.map(toStreamEntry);
+      const entries = rows.map(summarizedStreamEntry);
       return { entries, turns: streamTurns(entries, scope), before: null };
     },
     askOwner: (conversation, turn, questions) => {

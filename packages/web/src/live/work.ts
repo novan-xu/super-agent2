@@ -8,7 +8,6 @@ export type LogItem =
       readonly at: number;
       readonly name: string;
       readonly input: string;
-      readonly output: string;
       readonly state: ToolState;
     }
   | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[]; readonly waiting: boolean }
@@ -57,165 +56,161 @@ export function lastEventId(log: WorkLog): number {
   return log.events.at(-1)?.id ?? 0;
 }
 
-function hasEvent(events: readonly StoredWorkEvent[], id: number): boolean {
+function hasEvent(events: readonly StoredWorkEvent[], incoming: StoredWorkEvent): boolean {
+  const { id } = incoming;
   let low = 0;
   let high = events.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const found = events[middle]?.id ?? 0;
-    if (found === id) {
-      return true;
-    }
-    if (found < id) {
+    const found = events[middle];
+    if (found === undefined) return false;
+    if (found.id === id) return (found.from ?? found.id) <= (incoming.from ?? id);
+    if (found.id < id) {
       low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
-  return false;
+  return (events[low]?.from ?? Infinity) <= id;
 }
 
-function findFromEnd(items: readonly LogItem[], key: string): number {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (items[index]?.key === key) {
-      return index;
-    }
-  }
-  return -1;
+interface Draft {
+  readonly items: LogItem[];
+  readonly places: Map<string, number>;
+  changed: boolean;
+  ended: boolean;
 }
 
-function replaced(items: readonly LogItem[], index: number, item: LogItem): LogItem[] {
-  const next = [...items];
-  next[index] = item;
-  return next;
+function draftOf(items: readonly LogItem[], ended: boolean): Draft {
+  return { items: [...items], places: new Map(items.map((item, index) => [item.key, index])), changed: false, ended };
 }
 
-function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly LogItem[] {
-  const { event, attempt, at } = stored;
-  switch (event.kind) {
-    case "question":
-      return [...items, { kind: "text", key: `${attempt}:question:${event.id}`, at, text: event.text }];
-    case "text": {
-      const key = `${attempt}:text:${event.block}`;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      if (found?.kind === "text") {
-        return replaced(items, index, { ...found, text: found.text + event.delta });
-      }
-      return [...items, { kind: "text", key, at, text: event.delta }];
-    }
-    case "tool.started": {
-      const key = `${attempt}:tool:${event.call}`;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      if (found?.kind === "tool") {
-        return replaced(items, index, { ...found, name: event.name, input: event.input });
-      }
-      return [...items, { kind: "tool", key, at, name: event.name, input: event.input, output: "", state: "running" }];
-    }
-    case "tool.output": {
-      const key = `${attempt}:tool:${event.call}`;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      if (found?.kind === "tool") {
-        return replaced(items, index, { ...found, output: found.output + event.delta });
-      }
-      return [...items, { kind: "tool", key, at, name: "", input: "", output: event.delta, state: "running" }];
-    }
-    case "tool.finished": {
-      const key = `${attempt}:tool:${event.call}`;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      const state: ToolState = event.ok ? "done" : "failed";
-      if (found?.kind === "tool") {
-        return replaced(items, index, { ...found, output: event.output ?? found.output, state });
-      }
-      return [...items, { kind: "tool", key, at, name: "", input: "", output: event.output ?? "", state }];
-    }
-    case "adoption.plan":
-      return [...items, { kind: "adoption", key: `${attempt}:adoption:${event.id}`, at, id: event.id, counts: event.counts, plan: event.plan, decision: null, comment: "" }];
-    case "message": {
-      const decision = event.from === "owner" ? parseAdoptionDecision(event.text) : undefined;
-      if (decision !== undefined) {
-        const index = findFromEnd(items, `${attempt}:adoption:${decision.id}`);
-        const found = items[index];
-        if (found?.kind === "adoption") return replaced(items, index, { ...found, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
-      }
-      const key = `${attempt}:message:${event.id}`;
-      const waiting = event.waiting === true;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      if (found?.kind === "message") return replaced(items, index, { ...found, waiting });
-      return [...items, { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting }];
-    }
-    case "finished":
-      return [...items, { kind: "finished", key: `${attempt}:end:${stored.seq}`, at, pullRequest: event.pullRequest, url: event.url, report: event.report }];
-    case "delivered":
-      return [
-        ...items,
-        { kind: "delivered", key: `${attempt}:end:${stored.seq}`, at, failed: event.outcome === "failed", text: event.text, files: event.files.map((file) => ({ name: file.name, size: file.size })), report: event.report },
-      ];
-    case "failed":
-      return [...items, { kind: "failed", key: `${attempt}:end:${stored.seq}`, at, failure: event.failure, reason: event.reason }];
-    case "stopped":
-      return [...items, { kind: "stopped", key: `${attempt}:end:${stored.seq}`, at, saved: event.saved }];
-    case "cleanup":
-    case "phase": {
-      if (event.kind === "phase" && event.phase !== "removed") return items;
-      const key = `${attempt}:cleanup`;
-      const index = findFromEnd(items, key);
-      const found = items[index];
-      const item = event.kind === "cleanup" ? { kind: "cleanup" as const, key, at, state: event.state, path: event.path, reason: event.reason } : undefined;
-      if (found?.kind === "cleanup") return replaced(items, index, item ?? { ...found, at, state: "removed" });
-      return item?.state === "failed" ? [...items, item] : items;
-    }
-    default:
-      return items;
-  }
+function found<K extends LogItem["kind"]>(draft: Draft, key: string, kind: K): Extract<LogItem, { readonly kind: K }> | undefined {
+  const item = draft.items[draft.places.get(key) ?? -1];
+  return item?.kind === kind ? item as Extract<LogItem, { readonly kind: K }> : undefined;
+}
+
+function put(draft: Draft, item: LogItem): void {
+  const place = draft.places.get(item.key) ?? draft.items.length;
+  draft.places.set(item.key, place);
+  draft.items[place] = item;
+  draft.changed = true;
 }
 
 const endings = new Set(["finished", "delivered", "failed", "stopped", "settled"]);
 
-function withoutMoved(attempts: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
-  const event = stored.event;
-  if (event.kind !== "message") return attempts;
-  return attempts.map((entry) => {
-    const moved = (item: LogItem) => item.kind === "message" && item.waiting && item.key === `${entry.attempt}:message:${event.id}`;
-    return entry.attempt < stored.attempt && entry.items.some(moved) ? { ...entry, items: entry.items.filter((item) => !moved(item)) } : entry;
+function apply(draft: Draft, stored: StoredWorkEvent): void {
+  const { event, attempt, at } = stored;
+  if (!draft.ended && endings.has(event.kind)) {
+    draft.ended = true;
+    draft.changed = true;
+  }
+  switch (event.kind) {
+    case "question":
+      put(draft, { kind: "text", key: `${attempt}:question:${event.id}`, at, text: event.text });
+      return;
+    case "text": {
+      const key = `${attempt}:text:${event.block}`;
+      const before = found(draft, key, "text");
+      put(draft, before === undefined ? { kind: "text", key, at, text: event.delta } : { ...before, text: before.text + event.delta });
+      return;
+    }
+    case "tool.started": {
+      const key = `${attempt}:tool:${event.call}`;
+      const before = found(draft, key, "tool");
+      put(draft, { kind: "tool", key, at: before?.at ?? at, name: event.name, input: event.input, state: before?.state ?? "running" });
+      return;
+    }
+    case "tool.finished": {
+      const key = `${attempt}:tool:${event.call}`;
+      const before = found(draft, key, "tool");
+      put(draft, { kind: "tool", key, at: before?.at ?? at, name: before?.name ?? "", input: before?.input ?? "", state: event.ok ? "done" : "failed" });
+      return;
+    }
+    case "adoption.plan":
+      put(draft, { kind: "adoption", key: `${attempt}:adoption:${event.id}`, at, id: event.id, counts: event.counts, plan: event.plan, decision: null, comment: "" });
+      return;
+    case "message": {
+      const decision = event.from === "owner" ? parseAdoptionDecision(event.text) : undefined;
+      const plan = decision === undefined ? undefined : found(draft, `${attempt}:adoption:${decision.id}`, "adoption");
+      if (decision !== undefined && plan !== undefined) {
+        put(draft, { ...plan, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
+        return;
+      }
+      const key = `${attempt}:message:${event.id}`;
+      const before = found(draft, key, "message");
+      const waiting = event.waiting === true;
+      put(draft, before === undefined ? { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting } : { ...before, waiting });
+      return;
+    }
+    case "finished":
+      put(draft, { kind: "finished", key: `${attempt}:end:${stored.seq}`, at, pullRequest: event.pullRequest, url: event.url, report: event.report });
+      return;
+    case "delivered":
+      put(draft, { kind: "delivered", key: `${attempt}:end:${stored.seq}`, at, failed: event.outcome === "failed", text: event.text, files: event.files.map((file) => ({ name: file.name, size: file.size })), report: event.report });
+      return;
+    case "failed":
+      put(draft, { kind: "failed", key: `${attempt}:end:${stored.seq}`, at, failure: event.failure, reason: event.reason });
+      return;
+    case "stopped":
+      put(draft, { kind: "stopped", key: `${attempt}:end:${stored.seq}`, at, saved: event.saved });
+      return;
+    case "cleanup":
+    case "phase": {
+      if (event.kind === "phase" && event.phase !== "removed") return;
+      const key = `${attempt}:cleanup`;
+      const before = found(draft, key, "cleanup");
+      if (event.kind === "cleanup" && (before !== undefined || event.state === "failed")) {
+        put(draft, { kind: "cleanup", key, at, state: event.state, path: event.path, reason: event.reason });
+      } else if (event.kind === "phase" && before !== undefined) {
+        put(draft, { ...before, at, state: "removed" });
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function sameItem(before: LogItem, item: LogItem): boolean {
+  const values = new Map<string, unknown>(Object.entries(before));
+  return Object.entries(item).every(([name, value]) => (typeof value === "object" && value !== null) || value === values.get(name));
+}
+
+function keepItems(before: readonly LogItem[], items: readonly LogItem[]): LogItem[] {
+  const known = new Map(before.map((item) => [item.key, item]));
+  return items.map((item) => {
+    const held = known.get(item.key);
+    return held !== undefined && sameItem(held, item) ? held : item;
   });
 }
 
-function fold(known: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
-  const attempts = withoutMoved(known, stored);
-  const position = attempts.findIndex((entry) => entry.attempt === stored.attempt);
-  const current: AttemptLog = attempts[position] ?? { attempt: stored.attempt, first: stored.at, items: [], ended: false };
-  const items = foldItems(current.items, stored);
-  const ended = current.ended || endings.has(stored.event.kind);
-  if (position >= 0 && items === current.items && ended === current.ended) {
-    return attempts;
-  }
-  const next: AttemptLog = { ...current, items, ended };
-  if (position >= 0) {
-    const copy = [...attempts];
-    copy[position] = next;
-    return copy;
-  }
-  return [...attempts, next].sort((a, b) => a.attempt - b.attempt);
+function foldAttempt(current: AttemptLog | undefined, attempt: number, events: readonly StoredWorkEvent[], rebuild: boolean): AttemptLog {
+  const draft = rebuild || current === undefined ? draftOf([], false) : draftOf(current.items, current.ended);
+  for (const event of events) apply(draft, event);
+  if (current !== undefined && !rebuild && !draft.changed) return current;
+  const items = rebuild && current !== undefined ? keepItems(current.items, draft.items) : draft.items;
+  const first = rebuild || current === undefined ? events[0]?.at ?? 0 : current.first;
+  return { attempt, first, items, ended: draft.ended };
 }
 
-function rebuild(ticket: number, events: readonly StoredWorkEvent[]): WorkLog {
-  let attempts: readonly AttemptLog[] = [];
-  for (const event of events) {
-    attempts = fold(attempts, event);
+function mergeRanges(known: readonly StoredWorkEvent[], fresh: readonly StoredWorkEvent[]): StoredWorkEvent[] {
+  const combined = [...known, ...fresh].sort((a, b) => b.id - a.id || (a.from ?? a.id) - (b.from ?? b.id));
+  const kept: StoredWorkEvent[] = [];
+  let before = Infinity;
+  for (const event of combined) {
+    if (event.id >= before) continue;
+    kept.push(event);
+    before = event.from ?? event.id;
   }
-  return { ticket, events, attempts };
+  return kept.reverse();
 }
 
 export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]): WorkLog {
   const fresh: StoredWorkEvent[] = [];
   const seen = new Set<number>();
   for (const event of incoming) {
-    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event.id)) {
+    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event)) {
       continue;
     }
     seen.add(event.id);
@@ -226,12 +221,22 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   }
   fresh.sort((a, b) => a.id - b.id);
   const last = lastEventId(log);
-  if ((fresh[0]?.id ?? 0) > last) {
-    let attempts = log.attempts;
-    for (const event of fresh) {
-      attempts = fold(attempts, event);
-    }
-    return { ticket: log.ticket, events: [...log.events, ...fresh], attempts };
+  const rebuild = fresh.some((event) => (event.from ?? event.id) <= last);
+  const events = rebuild ? mergeRanges(log.events, fresh) : [...log.events, ...fresh];
+  const attempts = new Map(log.attempts.map((attempt) => [attempt.attempt, attempt]));
+  for (const attempt of new Set(fresh.map((event) => event.attempt))) {
+    const own = (rebuild ? events : fresh).filter((event) => event.attempt === attempt);
+    attempts.set(attempt, foldAttempt(attempts.get(attempt), attempt, own, rebuild));
   }
-  return rebuild(log.ticket, [...log.events, ...fresh].sort((a, b) => a.id - b.id));
+  if (attempts.size > 1 && (rebuild || fresh.some(({ event }) => event.kind === "message"))) {
+    const latest = new Map<string, number>();
+    for (const { event, attempt } of rebuild ? events : fresh) {
+      if (event.kind === "message") latest.set(event.id, Math.max(attempt, latest.get(event.id) ?? 0));
+    }
+    for (const [attempt, entry] of attempts) {
+      const items = entry.items.filter((item) => item.kind !== "message" || !item.waiting || (latest.get(item.key.slice(`${attempt}:message:`.length)) ?? 0) <= attempt);
+      if (items.length !== entry.items.length) attempts.set(attempt, { ...entry, items });
+    }
+  }
+  return { ticket: log.ticket, events, attempts: [...attempts.values()].sort((a, b) => a.attempt - b.attempt) };
 }

@@ -46,6 +46,9 @@ export interface Brain {
   status(): BrainProviders;
   setModels(provider: Provider, models: ProgramModel[]): void;
   readonly providers: ProviderChoice;
+  drain(): void;
+  reopen(): void;
+  turnsRunning(): number;
   settled(): Promise<void>;
   close(): Promise<void>;
 }
@@ -245,6 +248,7 @@ export function createBrain(options: BrainOptions): Brain {
   let arrivals = 0;
   let cancelIdle: (() => void) | undefined;
   let closing = false;
+  let draining = false;
 
   const track = (promise: Promise<void>) => {
     const tracked = promise.catch(() => undefined).finally(() => work.delete(tracked));
@@ -358,7 +362,7 @@ export function createBrain(options: BrainOptions): Brain {
     turn.started = false;
     void dropLive(state);
     sendWaiting(state, turn, until);
-    const latest = gather(state, turn);
+    const latest = draining ? undefined : gather(state, turn);
     tell();
     return { held, latest };
   };
@@ -597,18 +601,18 @@ export function createBrain(options: BrainOptions): Brain {
     const live = state.live;
     const turn = state.turn;
     if (live === undefined || turn === undefined || isolated(turn.inputs[0])
-      || live.attempt !== turn.current || !turn.started || state.steering || state.pause !== undefined) {
+      || live.attempt !== turn.current || !turn.started || state.steering || state.pause !== undefined || draining) {
       return;
     }
     state.steering = true;
     try {
-      while (state.queue.length > 0 && state.turn === turn && state.live === live && !turn.interrupting && state.pause === undefined) {
+      while (state.queue.length > 0 && state.turn === turn && state.live === live && !turn.interrupting && state.pause === undefined && !draining) {
         const input = state.queue[0];
         if (input === undefined || isolated(input) || !sameChoice(turn.chosen, input.brainChoice)) {
           return;
         }
         const prepared = await transport.prepare({ conversation: state.id, provider: live.provider, images: imageIds([input]), exclude: [], fresh: false, steer: true });
-        if (state.turn !== turn || state.live !== live || turn.interrupting || state.pause !== undefined) {
+        if (state.turn !== turn || state.live !== live || turn.interrupting || state.pause !== undefined || draining) {
           return;
         }
         if (state.queue[0] !== input) {
@@ -646,19 +650,13 @@ export function createBrain(options: BrainOptions): Brain {
       images: imageIds(turn.inputs),
       exclude: turn.inputs.flatMap((input) => input.quote === undefined ? [input.entry ?? input.id] : [input.entry ?? input.id, input.quote.id]),
       fresh: freshSession,
-      seed: state.live?.provider !== provider || freshSession || mode === "continue",
+      seed: freshSession,
       continuing: mode === "continue",
     };
     const active = () => !closing && state.turn === turn && turn.current === attempt;
     let prepared: Prepared;
     try {
       prepared = await transport.prepare(call);
-      if (
-        active() && !turn.interrupting && prepared.board !== undefined && prepared.seed === undefined
-        && (state.live?.provider !== provider || state.live.session !== prepared.session)
-      ) {
-        prepared = await transport.prepare({ ...call, seed: true });
-      }
     } catch (error) {
       if (active()) {
         finishTurn(state, turn, "failed", messageOf(error));
@@ -711,7 +709,7 @@ export function createBrain(options: BrainOptions): Brain {
         state.live = live;
       }
       live.attempt = attempt;
-      transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.model, seed: (freshSession || prepared.session === null) ? (prompt.estimates ?? null) : null });
+      transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.model, seed: prepared.seed === undefined ? null : (prompt.estimates ?? null) });
       turn.started = true;
       attempt.checkClassification = prepared.classificationPrompt !== undefined;
       const words = prepared.classificationPrompt === undefined ? prompt.text : `${prepared.classificationPrompt}\n\n${prompt.text}`;
@@ -781,6 +779,7 @@ export function createBrain(options: BrainOptions): Brain {
       state.arrived = ++arrivals;
     }
     state.queue.push(input);
+    if (draining) return;
     if (state.turn === undefined) {
       pump();
       return;
@@ -908,7 +907,7 @@ export function createBrain(options: BrainOptions): Brain {
       }
     }
     const arrivedOf = (state: State) => state.turn?.arrived ?? state.arrived;
-    const ready = [...states.values()]
+    const ready = draining ? [] : [...states.values()]
       .filter((state) => (state.turn === undefined ? state.queue.length > 0 : state.turn.held !== undefined && released(state.turn.held))
         && state.retiring === undefined && !state.steering && state.pause === undefined && !merged.has(state.id))
       .sort((a, b) => arrivedOf(a) - arrivedOf(b));
@@ -1015,6 +1014,20 @@ export function createBrain(options: BrainOptions): Brain {
     },
     running: () =>
       [...states.values()].flatMap((state) => (state.turn === undefined ? [] : [{ conversation: state.id, turn: state.turn.id }])),
+    drain: () => {
+      draining = true;
+    },
+    reopen: () => {
+      if (!draining || closing) return;
+      draining = false;
+      for (const state of states.values()) {
+        const turn = state.turn;
+        if (turn?.held !== undefined) nudge(turn, turn.held, gather(state, turn));
+        else track(steerQueued(state));
+      }
+      pump();
+    },
+    turnsRunning: () => [...states.values()].filter(working).length,
     settled: async () => {
       while (work.size > 0) {
         await Promise.all([...work]);

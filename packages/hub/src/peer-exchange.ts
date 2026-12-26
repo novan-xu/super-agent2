@@ -4,6 +4,7 @@ import type { Readable } from "node:stream";
 import { FlowDefinition, FlowId, largestMessageBytes, ProjectName, MemoryId, principleLimit, RepositoryName, Revision, sharedMemoryLimit } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { z } from "zod";
+import { type Clock, systemClock } from "./clock.js";
 import { holdsCredential } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
 
@@ -54,6 +55,7 @@ export interface Refusal {
 export type PeerOutcome = (() => void) | Refusal | undefined;
 
 export interface PeerQueueHooks {
+  readonly clock?: Clock;
   readonly delivered?: (target: string, payload: PeerPayload) => (() => void) | undefined;
   readonly refused?: (target: string, payload: PeerPayload, reason: string) => (() => void) | undefined;
   readonly report?: (line: string) => void;
@@ -120,6 +122,7 @@ export interface PeerQueue {
 
 export function createPeerQueue(database: HubDatabase, targets: () => readonly string[], hooks: PeerQueueHooks = {}): PeerQueue {
   const db = database.connection;
+  const clock = hooks.clock ?? systemClock;
   const enqueue = db.prepare(`
     INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)
     ON CONFLICT (target, item) DO UPDATE SET id = excluded.id, payload = excluded.payload
@@ -130,7 +133,7 @@ export function createPeerQueue(database: HubDatabase, targets: () => readonly s
   `);
   const ack = db.prepare("DELETE FROM peer_outbox WHERE target = ? AND id = ? RETURNING payload");
   const receiptOf = db.prepare("SELECT refusal FROM peer_receipts WHERE source = ? AND id = ?");
-  const receipt = db.prepare("INSERT INTO peer_receipts (source, id) VALUES (?, ?)");
+  const receipt = db.prepare("INSERT INTO peer_receipts (source, id, received_at) VALUES (?, ?, ?)");
   const refuseReceipt = db.prepare("UPDATE peer_receipts SET refusal = ? WHERE source = ? AND id = ?");
   const transaction = <T>(write: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -193,7 +196,7 @@ export function createPeerQueue(database: HubDatabase, targets: () => readonly s
       if (parsed.success) {
         try {
           transaction(() => {
-            receipt.run(source.id, delivery.id);
+            receipt.run(source.id, delivery.id, clock.now());
             const outcome = apply(parsed.data);
             if (typeof outcome === "function") publish = outcome;
             else if (outcome !== undefined) {
@@ -206,14 +209,14 @@ export function createPeerQueue(database: HubDatabase, targets: () => readonly s
           refusal = clean(text("peer.refused.failed", { detail: error instanceof Error ? error.message : String(error) }));
           publish = undefined;
           transaction(() => {
-            receipt.run(source.id, delivery.id);
+            receipt.run(source.id, delivery.id, clock.now());
             refuseReceipt.run(refusal!, source.id, delivery.id);
           });
         }
       } else {
         refusal = clean(unreadable(parsed.error));
         transaction(() => {
-          receipt.run(source.id, delivery.id);
+          receipt.run(source.id, delivery.id, clock.now());
           refuseReceipt.run(refusal!, source.id, delivery.id);
         });
       }

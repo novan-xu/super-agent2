@@ -1022,6 +1022,22 @@ describe("light tasks", () => {
     expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
   });
 
+  it("relays the owner's answer from the turn that resumes the one a brain restart cut off", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "Who receives the email?" });
+    turn(link, topic, [owner(topic, "To Maya")]);
+
+    const restarted = connectBrain();
+    const resume = turn(restarted.link, topic, [restarted.inputs.at(-1)!.id]);
+    const response = await resume.call("answer_worker", { ticket: ticketReference(ticket) });
+    expect(response.isError, response.text).toBe(false);
+    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ from: "owner", text: "To Maya" }]);
+  });
+
   it("delivers one instruction to the worker when the owner dismisses its question", async () => {
     const { link } = connectBrain();
     const run = connectRunner();
@@ -1098,7 +1114,7 @@ describe("light tasks", () => {
     }
     expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "stopped", round: 3 });
     expect(entries(topic).filter((entry) => entry.kind === "notice")).toMatchObject([{ text: "任务「写一封邮件」未能完成。" }]);
-    expect(hub.conversations.detail(topic)?.turns).toHaveLength(1);
+    expect(hub.conversations.turns(topic)).toHaveLength(1);
     expect(hub.waiting.cards()).toEqual([]);
   });
 });

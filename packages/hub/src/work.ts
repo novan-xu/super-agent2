@@ -71,6 +71,7 @@ import type { AttachmentStore } from "./attachments.js";
 import { mergedCommitFor, short } from "./task-tickets.js";
 import { createWorkerMessages } from "./worker-messages.js";
 import { createWorkerSilence } from "./worker-silence.js";
+import { createWorkLog, WorkLogRow } from "./work-log.js";
 import { switchOf, type TicketService, type TicketWork, type TicketWrites } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
@@ -207,6 +208,7 @@ export interface WorkService extends TicketWork {
   queueWorkerAnswer(ticket: number, text: string): (() => void) | undefined;
   answerWorkerQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
   events(ticket: number, after?: number, limit?: number): StoredWorkEvent[];
+  page(ticket: number, before?: number, limit?: number, after?: number): WorkEventPage;
   output(ticket: number, limit?: number): string;
   lastActivity(ticket: number): number | null;
   activeOn(machine: string): number;
@@ -241,13 +243,19 @@ const Attempt = z.object({
 });
 type Attempt = z.infer<typeof Attempt>;
 
-const EventRow = z.object({ id: z.number().int(), ticket_id: z.number().int(), attempt: z.number().int(), seq: z.number().int(), at: z.number().int(), event: z.string() });
-
 const CountRow = z.object({ count: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
 const defaultEventLimit = 5_000;
+
+export const workPageEvents = 200;
+export const workPageScan = 2_000;
+
+export interface WorkEventPage {
+  readonly events: StoredWorkEvent[];
+  readonly before: number | null;
+}
 
 function isActive(state: string): boolean {
   return (activeWorkStates as readonly string[]).includes(state);
@@ -362,7 +370,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const markAllUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = ? WHERE state IN ('preparing', 'running') AND unreachable_since IS NULL");
   const clearUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = NULL WHERE machine = ? AND unreachable_since IS NOT NULL");
   const insertEvent = connection.prepare("INSERT OR IGNORE INTO ticket_work_events (ticket_id, attempt, seq, at, event, received_at) VALUES (?, ?, ?, ?, ?, ?)");
-  const selectEvents = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND id > ? ORDER BY id LIMIT ?");
+  const workLog = createWorkLog(options.database, log);
   const selectRecent = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? ORDER BY id DESC LIMIT ?");
   const selectCleanupFailure = connection.prepare(
     "SELECT 1 FROM ticket_work_events e JOIN ticket_attempts a ON a.ticket_id = e.ticket_id AND a.attempt = e.attempt WHERE e.ticket_id = ? AND a.machine = ? AND json_extract(e.event, '$.kind') = 'cleanup' AND json_extract(e.event, '$.state') = 'failed' LIMIT 1",
@@ -397,16 +405,69 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const storedOf = (row: unknown): StoredWorkEvent | undefined => {
-    const value = EventRow.parse(row);
+    const value = WorkLogRow.parse(row);
     const event = WorkEvent.safeParse(JSON.parse(value.event));
     if (!event.success) {
       return undefined;
     }
-    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, event: event.data });
+    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, ...(value.first_id === null ? {} : { from: value.first_id }), event: event.data });
+  };
+
+  const runningTool = (ticket: number, attempt: number, before: number, finished: ReadonlySet<string>): StoredWorkEvent | undefined => {
+    const ended = new Set(finished);
+    for (const row of workLog.before(ticket, before, workPageScan)) {
+      const stored = storedOf(row);
+      if (stored === undefined) continue;
+      if (stored.attempt !== attempt) return undefined;
+      if (stored.event.kind === "tool.finished") ended.add(stored.event.call);
+      if (stored.event.kind === "tool.started" && !ended.has(stored.event.call)) return stored;
+    }
+    return undefined;
+  };
+
+  const pageOf = (ticket: number, before: number | undefined, limit: number, after: number): WorkEventPage => {
+    const events: StoredWorkEvent[] = [];
+    const finished = new Set<string>();
+    let cursor = before ?? Number.MAX_SAFE_INTEGER;
+    let scanned = 0;
+    let more = false;
+    let running = false;
+    for (const row of workLog.before(ticket, cursor, workPageScan + 1)) {
+      const { id } = row;
+      if (id <= after) break;
+      const stored = storedOf(row);
+      const event = stored?.event;
+      const oldest = events.at(-1);
+      const continues = event?.kind === "text" && oldest?.event.kind === "text" && oldest.attempt === stored?.attempt && oldest.event.block === event.block;
+      if (scanned === workPageScan || (events.length >= limit && !continues)) {
+        more = true;
+        break;
+      }
+      scanned += 1;
+      cursor = id;
+      if (stored === undefined || event === undefined) continue;
+      if (event.kind === "tool.output") {
+        if (before === undefined && events.length === 0) events.push({ ...stored, event: { ...event, delta: "" } });
+      } else if (event.kind === "tool.finished") {
+        finished.add(event.call);
+        events.push({ ...stored, event: { ...event, output: null } });
+      } else if (event.kind === "tool.started" && finished.has(event.call)) {
+        events.push({ ...stored, event: { ...event, input: "" } });
+      } else {
+        running ||= event.kind === "tool.started";
+        events.push(stored);
+      }
+    }
+    const latest = before === undefined && more && !running ? latestOf(ticket) : undefined;
+    if (latest !== undefined && isActive(latest.state) && (events.at(-1)?.attempt ?? latest.attempt) === latest.attempt) {
+      const opening = runningTool(ticket, latest.attempt, cursor, finished);
+      if (opening !== undefined) events.push(opening);
+    }
+    return { events: events.reverse(), before: more ? cursor : null };
   };
 
   const outputOf = (ticket: number, attempt: number, limit: number): string => {
-    const rows = selectRecent.all(ticket, attempt, defaultEventLimit).reverse();
+    const rows = workLog.recent(ticket, attempt, defaultEventLimit);
     const parts: string[] = [];
     const streamed = new Map<string, string>();
     for (const row of rows) {
@@ -2369,10 +2430,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return result;
     },
     events: (ticket, after = 0, limit = defaultEventLimit) =>
-      selectEvents.all(ticket, after, limit).flatMap((row) => {
+      workLog.page(ticket, after, limit).flatMap((row) => {
         const stored = storedOf(row);
         return stored === undefined ? [] : [stored];
       }),
+    page: (ticket, before, limit = workPageEvents, after = 0) => pageOf(ticket, before, limit, after),
     output: (ticket, limit = budget(tickets.get(ticket)?.conversation ?? null).report) => {
       const latest = latestOf(ticket);
       return latest === undefined ? "" : outputOf(ticket, latest.attempt, limit);

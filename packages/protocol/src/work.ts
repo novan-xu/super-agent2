@@ -350,6 +350,7 @@ export const StoredWorkEvent = z.object({
   attempt: Attempt,
   seq: Seq,
   at: z.number().int(),
+  from: z.number().int().positive().optional(),
   event: WorkEvent,
 });
 export type StoredWorkEvent = z.infer<typeof StoredWorkEvent>;
@@ -384,6 +385,7 @@ export type WorkerMessage = z.infer<typeof WorkerMessage>;
 
 export const WorkEventList = z.object({
   events: z.array(StoredWorkEvent),
+  before: z.number().int().positive().nullable().optional(),
 });
 export type WorkEventList = z.infer<typeof WorkEventList>;
 

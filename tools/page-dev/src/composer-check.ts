@@ -4,7 +4,7 @@ import type { LayoutFixture } from "./layout-fixture.js";
 
 export async function checkComposers(page: Page, url: string, { replyTicket, codeTopic }: LayoutFixture) {
   page.setDefaultTimeout(45_000);
-  const topic = pagePath({ view: "conversations", conversation: codeTopic });
+  const topic = pagePath({ view: "code", conversation: codeTopic });
   const form = page.locator(".composer:visible, .steer:visible");
   const field = form.locator("textarea");
   const button = form.locator("button[type=submit]");
@@ -33,7 +33,7 @@ export async function checkComposers(page: Page, url: string, { replyTicket, cod
     if (route.request().postDataJSON().text !== "First") throw new Error(`Unexpected message at ${path}`);
     if (leaveBeforeSuccess) await leave();
     else await field.pressSequentially(" later");
-    await route.fulfill({ json: { id: "sent", entry: { id: "sent", conversation: codeTopic, seq: 10000, at: Date.now(), kind: "owner", text: "First", taken: false } } });
+    await route.fulfill({ json: path === "/api/transfer" ? { ok: true } : { id: "sent", entry: { id: "sent", conversation: codeTopic, seq: 10000, at: Date.now(), kind: "owner", text: "First", taken: false } } });
     await page.unroute(match);
     if (leaveBeforeSuccess) await returnToTopic();
     await form.locator("button[type=submit]:not([aria-busy=true]):not(.is-busy)").waitFor();
