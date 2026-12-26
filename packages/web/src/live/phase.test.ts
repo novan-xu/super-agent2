@@ -1,3 +1,4 @@
+import { fetchingArticleReason } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { ticket, verification, workStatus } from "./fixtures.js";
 import { panelOffers, phaseLooks, ticketGroups, ticketPhase, ticketProblem, whereOf } from "./phase.js";
@@ -20,6 +21,12 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketPhase(ticket(1, { state: "verifying", work: workStatus({ state: "finished" }) }))).toBe("verifying");
   });
 
+  it("says the hub is fetching the file, with no worker left to reply to", () => {
+    const fetching = ticket(1, { state: "working", work: workStatus({ reason: fetchingArticleReason, unreachableSince: 5 }) });
+    expect(ticketPhase(fetching)).toBe("fetching");
+    expect(panelOffers(ticket(1, { state: "working", work: workStatus({ reason: fetchingArticleReason }) }))).toEqual({ stop: true, reassign: true, reply: false });
+  });
+
   it("says a ticket waits for a provider when its program was unavailable and nothing could take over", () => {
     const waiting = ticket(1, { state: "working", work: workStatus({ state: "unavailable", reason: "You've hit your limit" }) });
     expect(ticketPhase(waiting)).toBe("providerWaiting");
@@ -32,7 +39,7 @@ describe("what a ticket's row and panel say", () => {
     const moving = Object.entries(phaseLooks)
       .filter(([, look]) => look.live)
       .map(([phase]) => phase);
-    expect(moving).toEqual(["preparing", "running"]);
+    expect(moving).toEqual(["preparing", "running", "fetching"]);
     expect(phaseLooks.failed.tone).toBe("bad");
     expect(phaseLooks.beginFailed.tone).toBe("bad");
     expect(phaseLooks.unreachable.tone).toBe("warn");
