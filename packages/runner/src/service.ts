@@ -579,6 +579,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     close: async () => {
       closed = true;
       ready = false;
+      updater?.close();
       applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);
@@ -592,7 +593,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       await checks.close();
       await works.close();
       await link.close();
-      updater?.close();
       await phone?.close();
     },
   };

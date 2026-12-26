@@ -6076,3 +6076,27 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
+
+## 2026-12-26 — Rolling back a failed program update, and retrying a failed runner update (#784)
+
+- **Chosen** — Before an npm update the runner renames the installed package aside, and npm installs into the empty place.
+  A failure renames it back.
+  When Windows refuses the rename, the package is left as it is and that pass reports a failure.
+- **Why** — A rename either moves the whole folder or nothing, and it works while an executable inside is running.
+  Deleting and copying back removed part of the package and then failed.
+- **Other options** — Copy a backup and repair the package file by file, or kill the processes that hold it, which could end the owner's own sessions.
+
+- **Chosen** — A newly installed npm package must answer `--version`, or the previous one is restored.
+  Vendor launchers were already checked this way.
+- **Why** — An npm run can succeed and leave a program that does not start, for instance when its platform package is missing.
+- **Other options** — Trust npm's exit code, as before.
+
+- **Chosen** — The runner waits up to 30 seconds for its own probes and allowance readings of a program to exit, and skips that update when one is still running.
+  Worker and brain sessions are not tracked.
+- **Why** — Updates already start only while no worker runs, and the rename tolerates a running executable.
+- **Other options** — Track every process the adapters start.
+
+- **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
+- **Why** — An hour is the interval the updater already used to accept another attempt.
+- **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -138,7 +138,6 @@ describe("a failed program update", () => {
     await mkdir(stash, { recursive: true });
     await writeFile(join(stash, "executable-0"), "old %~dp0\\node_modules\\@openai\\codex\\cli.js");
     await writeFile(join(stash, "manifest.json"), JSON.stringify({ shims: [{ path: binary, present: true }], done: false }));
-    const { rename } = await import("node:fs/promises");
     await rename(folder, join(stash, "package"));
     await rm(shims[0]!);
     const leftover = join(modules, "@openai", ".codex-iJksdDYu");
@@ -150,6 +149,37 @@ describe("a failed program update", () => {
     expect(await readFile(binary, "utf8")).toContain("old");
     expect((await steps.repair!([report])).changed).toBe(false);
     expect(await readdir(join(modules, "@openai"))).toEqual(["codex"]);
+  });
+
+  it("repairs an interrupted update whose launcher is not spelled as npm spells its prefix", async () => {
+    const { root, modules, folder, report, stash } = await installation();
+    const launcher = join(root, "linked-bin", windows ? "Codex.CMD" : "codex");
+    await mkdir(join(root, "linked-bin"));
+    await mkdir(stash, { recursive: true });
+    await writeFile(join(stash, "executable-0"), "old launcher");
+    await writeFile(join(stash, "manifest.json"), JSON.stringify({ shims: [{ path: launcher, present: true }], done: false }));
+    await rename(folder, join(stash, "package"));
+    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "" }, root);
+    expect((await steps.repair!([report])).changed).toBe(true);
+    expect(await readFile(join(folder, "cli.js"), "utf8")).toBe("old");
+    expect(await readFile(launcher, "utf8")).toBe("old launcher");
+  });
+
+  it.runIf(windows)("removes a backup that is still in use later, without losing track of it", async () => {
+    const { modules, folder, binary, report, stash, root } = await installation();
+    const kept = join(stash, "package");
+    await mkdir(join(kept, "bin"), { recursive: true });
+    await writeFile(join(kept, "package.json"), JSON.stringify({ version: "0.9.0" }));
+    await writeFile(join(stash, "executable-0"), "older launcher");
+    await writeFile(join(stash, "manifest.json"), JSON.stringify({ shims: [{ path: binary, present: true }], done: false }));
+    const holder = await hold(process.execPath, join(kept, "bin"));
+    const steps = systemProgramUpdateSteps({ find: () => "npm", capture: async (_path, args) => args[0] === "root" ? modules : "" }, root);
+    expect(await steps.repair!([report])).toEqual({ lines: [], changed: false });
+    expect(await readdir(stash)).toContain("manifest.json");
+    await stop(holder);
+    expect(await steps.repair!([report])).toEqual({ lines: [], changed: false });
+    expect(await readFile(join(folder, "cli.js"), "utf8")).toBe("old");
+    await expect(readdir(stash)).rejects.toThrow("ENOENT");
   });
 
   it("restores the old package when the newly installed one does not run", async () => {

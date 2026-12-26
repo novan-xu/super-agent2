@@ -2113,11 +2113,13 @@ Before installation the runner waits for its probes and quota readers for that e
 It saves the launchers and renames the package in place so that a locked executable cannot cause a partial deletion of the working copy.
 If npm fails or the new command cannot report its version, the runner logs the original error and restores the package and launchers.
 If a lock prevents recovery, the runner keeps the backup, reports its location and retries recovery on the next CLI update pass.
+An update that was interrupted is restored the same way on that pass.
 The runner removes leftover npm temporary folders for recognised packages once it can read the installed version.
 The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
 Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
 A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
 It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
+The copy of that launcher stays next to it until the update succeeds or the launcher is restored.
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
 Installations without a verified safe updater are reported with their path.

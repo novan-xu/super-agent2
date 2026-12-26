@@ -37,12 +37,14 @@ async function versionIn(folder: string): Promise<string | undefined> {
 }
 
 async function retire(stash: string, folder: string): Promise<void> {
+  const manifest = await readManifest(stash);
+  if (manifest?.done === false) await writeFile(manifestIn(stash), JSON.stringify({ ...manifest, done: true })).catch(() => undefined);
   const trash = trashFor(folder);
   try {
     await move(stash, trash);
     await discard(trash);
   } catch {
-    await discard(stash);
+    if (await discard(packageIn(stash))) await discard(stash);
   }
 }
 
@@ -81,10 +83,9 @@ export async function repairPackage(folder: string, runs: Runs): Promise<"restor
   if (!await present(stash)) return undefined;
   const manifest = await readManifest(stash);
   const kept = await present(packageIn(stash));
-  const prefix = dirname(dirname(dirname(folder)));
   const command = basename(folder) === "claude-code" ? "claude" : basename(folder);
-  const allowed = new Set([join(prefix, command), join(prefix, command + ".cmd"), join(prefix, command + ".ps1"), join(dirname(prefix), "bin", command)]);
-  if (manifest?.shims.some((shim) => !allowed.has(shim.path)) || (!manifest && kept)) {
+  const launchers = new Set([command, `${command}.cmd`, `${command}.ps1`]);
+  if (manifest?.shims.some((shim) => !launchers.has(basename(shim.path).toLowerCase())) || (!manifest && kept)) {
     throw new RestoreFailed(new Error("An earlier update did not finish"), new Error("Invalid launcher manifest"), stash);
   }
   if (manifest?.done === true || (manifest === undefined && !kept) || (manifest !== undefined && kept && await superseded(folder, stash, manifest, runs))) {
@@ -103,6 +104,7 @@ export async function replacePackage(options: { readonly folder: string; readonl
   const { folder, executable } = options;
   await repairPackage(folder, options.runs);
   const stash = stashFor(folder);
+  if (await present(stash)) throw new Error(`The backup of an earlier update at ${stash} is still in use`);
   const paths = /\.cmd$/i.test(executable) ? [executable, executable.slice(0, -4), `${executable.slice(0, -4)}.ps1`] : [executable];
   const manifest: Manifest = { shims: [], done: false };
   await mkdir(stash);
@@ -128,7 +130,6 @@ export async function replacePackage(options: { readonly folder: string; readonl
     }
     throw error;
   }
-  await writeFile(manifestIn(stash), JSON.stringify({ ...manifest, done: true })).catch(() => undefined);
   await retire(stash, folder);
 }
 
