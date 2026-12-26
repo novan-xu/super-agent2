@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fingerprintOf, type Hub, type Job, type Target } from "@super-agent2/hub";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, startTestHub, TestClock, testConfig, testCredentials } from "@super-agent2/hub/testing";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Brain, type BrainOptions, createBrain } from "./brain.js";
+import { createDrain, requestDrain, serveDrain } from "./drain.js";
 import { createHubLink, type HubLink, type Schedule } from "./link.js";
 import { claudeAdapter, codexAdapter, type OpenOptions } from "@super-agent2/programs";
 import { fakeClaudeSource, fakeCodexSource, writeFake } from "../../programs/src/testing/programs.js";
@@ -301,6 +302,83 @@ describe("classification of to-do hand-offs", () => {
     expect(handle.prompts).toHaveLength(2);
     expect(hub.conversations.needsClassification(topic)).toBe(false);
     expect(Boolean(hub.conversations.get(topic)?.needsRepository)).toBe(classifies);
+  });
+});
+
+describe("owner requests in hub-started and resumed turns", () => {
+  const rename = (handle: { options: OpenOptions }, topic: string, title: string) =>
+    callTool(handle.options, "topic_action", { action: "rename", ownerRequested: true, topic, input: { title } });
+  const refused = "This tool requires an active owner turn.";
+
+  async function listTools({ tools }: OpenOptions): Promise<string[]> {
+    const response = await fetch(tools!.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${tools!.token}`, "content-type": "application/json", [conversationHeader]: tools!.conversation, [turnHeader]: tools!.turn },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    return ((await response.json()) as { result: { tools: { name: string }[] } }).result.tools.map(({ name }) => name);
+  }
+
+  it("runs an owner tool for a message injected into a turn the hub started", async () => {
+    const hub = await startHub();
+    startBrain();
+    const topic = hub.conversations.tell(null, "A notice", "Read this notice.");
+    const { handle } = await programs.gpt.next();
+    const before = await listTools(handle.options);
+    expect(before).toContain("topic_action");
+    expect(await rename(handle, topic, "Refused")).toBe(refused);
+
+    await say(topic, "Rename this topic.");
+    await programs.gpt.next("steer");
+    await until(() => detail(topic).entries.some((entry) => entry.kind === "owner" && entry.taken));
+    expect(await listTools(handle.options)).toEqual(before);
+    expect(await rename(handle, topic, "Renamed in the same turn")).toContain("Renamed in the same turn");
+    expect(detail(topic).turns).toHaveLength(1);
+    expect(detail(topic).conversation.title).toBe("Renamed in the same turn");
+  });
+
+  it("finishes an interrupted owner request with an owner tool and does not resume it twice", async () => {
+    await startHub();
+    startBrain();
+    const { id: topic } = await newConversation();
+    await say(topic, "Rename this topic.");
+    await programs.gpt.next();
+    await stopBrain();
+    startBrain();
+    const resume = await programs.gpt.next();
+    expect(resume.text).toContain("A brain restart cut off turn");
+    expect(await rename(resume.handle, topic, "Renamed by the resume")).toContain("Renamed by the resume");
+    await stopBrain();
+    startBrain();
+    await turnEnded(topic, 2);
+    await say(topic, "What happened?");
+    const next = await programs.gpt.next();
+    expect(next.text).not.toContain("A brain restart cut off turn");
+    expect(detail(topic).entries.filter((entry) => entry.kind === "notice")).toHaveLength(1);
+  });
+
+  it("answers a message that joined a resume when a second restart cuts that resume off", async () => {
+    await startHub();
+    startBrain();
+    const { id: topic } = await newConversation();
+    await say(topic, "Start the long task.");
+    await programs.gpt.next();
+    await stopBrain();
+    startBrain();
+    const resume = await programs.gpt.next();
+    await say(topic, "Rename this topic too.");
+    await programs.gpt.next("steer");
+    await until(() => detail(topic).entries.filter((entry) => entry.kind === "owner" && entry.taken).length === 2);
+    expect(detail(topic).turns).toHaveLength(2);
+    expect(resume.handle.steers).toHaveLength(1);
+    await stopBrain();
+    startBrain();
+    const answer = await programs.gpt.next();
+    expect(answer.text).toContain("Owner message:\nRename this topic too.");
+    expect(await rename(answer.handle, topic, "Renamed after two restarts")).toContain("Renamed after two restarts");
+    answer.handle.finish("Renamed.");
+    const turns = await turnEnded(topic, 3);
+    expect(turns.map(({ state }) => state)).toEqual(["interrupted", "interrupted", "completed"]);
   });
 });
 
@@ -1581,5 +1659,92 @@ describe("topic corrections across the brain link", () => {
     expect(restored.handle.options.session).toBeNull();
     expect(restored.text).toContain("The source request was about a Monday release.");
     expect(restored.text).not.toContain("Owner: The destination request asked for the checklist.");
+  });
+});
+
+describe("draining before a deployment", () => {
+  const draining = () => createDrain({ brain: brain!, link: link!, pollMilliseconds: 5 });
+
+  it("waits for a running turn over the control socket and records it completed", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    await say(topic.id, "Finish before the deployment");
+    const { handle } = await programs.gpt.next();
+    const drain = draining();
+    const socket = process.platform === "win32" ? `\\\\.\\pipe\\${basename(dataDir)}` : join(dataDir, "drain.sock");
+    const control = serveDrain(socket, drain, () => undefined);
+    await control.listening;
+    let settled = false;
+    const report = requestDrain(socket, 60_000).finally(() => { settled = true; });
+    await vi.waitFor(() => expect(handle.running).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(settled).toBe(false);
+    handle.finish("Done before the deployment");
+    expect(await report).toEqual({ turns: 1, remaining: 0 });
+    await turnEnded(topic.id, 1);
+    await control.close();
+    drain.close();
+    await stopBrain();
+    startBrain();
+    await vi.waitFor(() => expect(running().conversations.brainStatus().linked).toBe(true));
+    expect(detail(topic.id).turns).toMatchObject([{ state: "completed" }]);
+  });
+
+  it("gives up when the wait runs out and leaves the turn to be recorded as interrupted", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    await say(topic.id, "Outlast the deployment");
+    await programs.gpt.next();
+    const drain = draining();
+    expect(await drain.drain(50)).toEqual({ turns: 1, remaining: 1 });
+    drain.close();
+    await stopBrain();
+    startBrain();
+    const turns = await turnEnded(topic.id, 1);
+    expect(turns[0]).toMatchObject({ state: "interrupted", reason: "大脑在这一轮结束前重启了，这一轮被中断" });
+  });
+
+  it("keeps a message sent during the drain out of the running turn and delivers it after the restart", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    const other = await newConversation();
+    await say(topic.id, "First message");
+    const { handle } = await programs.gpt.next();
+    const drain = draining();
+    const report = drain.drain(60_000);
+    await say(topic.id, "Sent into the running topic");
+    await say(other.id, "Sent to an idle topic");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(handle.steers).toEqual([]);
+    handle.finish("First answer");
+    expect(await report).toEqual({ turns: 1, remaining: 0 });
+    await turnEnded(topic.id, 1);
+    expect(programs.gpt.handles).toHaveLength(1);
+    expect(handle.prompts).toHaveLength(1);
+    expect(detail(other.id).turns).toEqual([]);
+    drain.close();
+    await stopBrain();
+    programs = freshPrograms();
+    startBrain();
+    const prompts = [(await programs.gpt.next()).text, (await programs.gpt.next()).text].join("\n");
+    expect(prompts).toContain("Sent into the running topic");
+    expect(prompts).toContain("Sent to an idle topic");
+  });
+
+  it("takes new turns again when the services were not stopped after all", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    const drain = createDrain({ brain: brain!, link: link!, reopenMilliseconds: 50 });
+    expect(await drain.drain(1000)).toEqual({ turns: 0, remaining: 0 });
+    await say(topic.id, "Wait for the brain to reopen");
+    const { handle, text } = await programs.gpt.next();
+    expect(text).toContain("Wait for the brain to reopen");
+    handle.finish();
+    await turnEnded(topic.id, 1);
+    drain.close();
   });
 });

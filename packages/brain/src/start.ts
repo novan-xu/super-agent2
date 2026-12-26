@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { brainToolsPath, type Provider, providers } from "@super-agent2/protocol";
 import { type Brain, createBrain } from "./brain.js";
+import { createDrain, serveDrain } from "./drain.js";
 import type { Clock } from "@super-agent2/programs";
 import { type BrainConfig, loadBrainConfig } from "./config.js";
 import { createHubLink, type HubLink } from "./link.js";
@@ -75,6 +76,9 @@ export function startBrain(config: BrainConfig, environment: Readonly<Record<str
   const stopUpdates = programDir === undefined ? () => undefined : startProgramUpdates(systemProgramUpdateSteps(programDir), report, refresh);
   link.bind({ receive: (message) => brain.receive(message), running: () => brain.running(), status: () => brain.status() });
   link.connect();
+  const socket = environment.BRAIN_CONTROL_SOCKET;
+  const drain = createDrain({ brain, link, report });
+  const control = socket ? serveDrain(socket, drain, report) : undefined;
   return {
     brain,
     link,
@@ -82,6 +86,8 @@ export function startBrain(config: BrainConfig, environment: Readonly<Record<str
       closed = true;
       clearInterval(timer);
       stopUpdates();
+      drain.close();
+      await control?.close();
       await link.close();
       await brain.close();
     },
