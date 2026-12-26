@@ -87,7 +87,7 @@ compose() {
 ensure_volumes() {
   local existing name
   existing=$(docker_cli volume ls --format '{{.Name}}') || return 1
-  for name in hub-data hub-home brain-link brain-codex brain-claude brain-dsh brain-programs brain-workspace; do
+  for name in hub-data hub-backups hub-home brain-link brain-codex brain-claude brain-dsh brain-programs brain-workspace; do
     if ! grep -qxF -- "$project-$name" <<< "$existing"; then
       docker_cli volume create "$project-$name" > /dev/null || return 1
     fi
