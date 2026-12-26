@@ -167,6 +167,15 @@ describe("release and rollback, run by bash", () => {
     expect(tar.status, tar.stderr?.toString()).toBe(0);
   }
 
+  function targetMigrations(level: number) {
+    const dist = join(home, "target", "packages", "hub", "dist");
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(dist, "package.json"), `{ "type": "module" }\n`);
+    const versions = Array.from({ length: level }, (_, index) => `{ version: ${index + 1} }`);
+    writeFileSync(join(dist, "migrations.js"), `export const migrations = [${versions.join(", ")}];\n`);
+    archive();
+  }
+
   function database(folder = join(root, "data")) {
     return new DatabaseSync(join(folder, "hub.sqlite"));
   }
@@ -184,6 +193,15 @@ describe("release and rollback, run by bash", () => {
     }
   }
 
+  function writes(folder?: string) {
+    const db = database(folder);
+    try {
+      return db.prepare("SELECT source FROM writes ORDER BY rowid").all().map(row => row["source"]);
+    } finally {
+      db.close();
+    }
+  }
+
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "deploy release-"));
     root = join(home, "superagent2-test");
@@ -193,7 +211,7 @@ describe("release and rollback, run by bash", () => {
     }
     writeFileSync(join(root, "volumes"), volumeNames.map(name => `superagent2-test-${name}\n`).join(""));
     const db = database();
-    db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY); INSERT INTO migrations VALUES (102)");
+    db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY); INSERT INTO migrations VALUES (102); CREATE TABLE writes (source TEXT NOT NULL)");
     db.close();
     writeFileSync(join(root, "instance.env"), "HUB_PORT=18999\n");
     writeFileSync(join(root, "src", ".revision"), `${previous}\n`);
@@ -206,11 +224,14 @@ describe("release and rollback, run by bash", () => {
       'start_services() {\n  printf "target startup\\n" >> "$TEST_LOG"',
     );
     writeFileSync(join(home, "target", "deploy", "deploy.sh"), targetScript);
-    archive();
+    targetMigrations(103);
     writeFileSync(join(home, "bin", "docker"), `#!/bin/bash
 set -eu
 cd "$SUPERAGENT2_ROOT"
 printf '%s\\n' "$*" >> "$TEST_LOG"
+written() {
+  [ -z "\${WRITES:-}" ] || node -e 'new (require("node:sqlite").DatabaseSync)("data/hub.sqlite").prepare("INSERT INTO writes VALUES (?)").run(process.argv[1])' "$1"
+}
 case " $* " in
   *' config --services '*) printf 'hub\\nbrain\\n'; if grep -q new compose.yaml; then printf 'converter\\n'; fi ;;
   *' volume ls '*) cat volumes ;;
@@ -228,6 +249,7 @@ case " $* " in
     fi
     if [ -n "\${FAIL_BUILD:-}" ]; then exit 1; fi ;;
   *' stop brain hub '*)
+    written 'old hub until its stop'
     if [ -n "\${INTERRUPT:-}" ]; then
       kill -TERM "$(sed -n 's/^pid=//p' "releases/$(cat latest-release)/state")"
     fi
@@ -237,17 +259,20 @@ case " $* " in
     fi ;;
   *' image inspect '*':previous '*) if [ -n "\${NO_PREVIOUS:-}" ]; then exit 1; fi ;;
   *' up -d --no-deps hub '*)
+    if grep -q new compose.yaml; then written 'new hub'; fi
     if [ -n "\${MIGRATE:-}" ] && grep -q new compose.yaml; then
       node -e 'new (require("node:sqlite").DatabaseSync)("data/hub.sqlite").exec("INSERT OR IGNORE INTO migrations VALUES (103)")'
     fi ;;
   *' inspect -f '*) echo started ;;
   *' logs --since '*) echo 'Linked to the hub' ;;
   *' run --rm '*)
+    if [ -n "\${FAIL_BACKUP:-}" ] && [ "\${!#}" = backup ]; then exit 1; fi
+    if [ -n "\${FAIL_LATE_READ:-}" ] && [ "\${!#}" = read ] && grep -q new compose.yaml; then exit 1; fi
     while [ "$1" != --entrypoint ]; do
       if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
       shift
     done
-    if [ -z "\${backup:-}" ]; then exec "$2" "\${@:4}"; fi
+    if [ -z "\${backup:-}" ]; then MSYS2_ARG_CONV_EXCL='*' exec "$2" "$4" "$(printf '%s' "$5" | sed "s|/app/|./src.next/|g")"; fi
     folder=\${backup#"$SUPERAGENT2_ROOT"/}
     code=$(printf '%s' "$5" | sed "s|/data|./data|g; s|/backup|./$folder|g")
     MSYS2_ARG_CONV_EXCL='*' "$2" "$4" "$code" "\${@:6}" ;;
@@ -421,6 +446,76 @@ esac
     expect(calls).toContain("up -d --no-deps brain");
     expect(command(["wait", basename(latest())]).status).toBe(10);
     expect(command(["wait", "../src"]).status).not.toBe(0);
+  });
+
+  describe("a release that adds no migration", () => {
+    beforeEach(() => targetMigrations(102));
+
+    it("backs up the database while the hub still runs and states the stopped time", () => {
+      const result = release({ WRITES: "yes" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("adds no migration");
+      expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+      expect(result.stderr.indexOf("backed up the hub's database")).toBeLessThan(result.stderr.indexOf("to switch"));
+      expect(writes(latest())).toEqual([]);
+      expect(writes()).toEqual(["old hub until its stop", "new hub"]);
+      const state = readFileSync(join(latest(), "state"), "utf8");
+      expect(state).toContain("backup_kind=live");
+      expect(state).toContain("backup_level=102");
+      expect(state).toMatch(/^stopped_seconds=\d+$/m);
+    });
+
+    it.each([
+      ["its level can be read", {}],
+      ["its level cannot be read", { FAIL_LATE_READ: "yes" }],
+    ])("rolls back by itself keeping the data written since the backup when %s", (_, env) => {
+      const result = release({ WRITES: "yes", MISSING_SERVICE: "yes", ...env });
+      expect(result.status, result.stderr).toBe(11);
+      expect(result.stderr).toContain("The database was kept as it was");
+      expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+      expect(writes()).toEqual(["old hub until its stop", "new hub", "old hub until its stop"]);
+      expect(existsSync(join(latest(), "replaced"))).toBe(false);
+    });
+
+    it("rolls back by hand keeping the data written since the backup, without asking to discard any", () => {
+      expect(release({ WRITES: "yes", MISSING_SERVICE: "yes", NO_PREVIOUS: "yes" }).status).toBe(12);
+      const result = command(["rollback"], { UNHEALTHY: "yes", WRITES: "yes" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(writes()).toEqual(["old hub until its stop", "new hub", "old hub until its stop"]);
+      expect(existsSync(join(latest(), "replaced"))).toBe(false);
+    });
+
+    it("leaves the running version alone when the database cannot be backed up", () => {
+      const result = release({ FAIL_BACKUP: "yes" });
+      expect(result.status, result.stderr).toBe(10);
+      expect(readFileSync(log, "utf8")).not.toContain("stop brain hub");
+      expect(result.stderr).not.toContain("were stopped for");
+    });
+  });
+
+  it("stops the services before the backup of a release with a new migration and restores it on rollback", () => {
+    const result = release({ WRITES: "yes", MIGRATE: "yes", MISSING_SERVICE: "yes" });
+    expect(result.status, result.stderr).toBe(11);
+    expect(result.stderr).toContain("to back up the hub's database");
+    expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain("backup_kind=stopped");
+    expect(writes(latest())).toEqual(["old hub until its stop"]);
+    expect(writes()).toEqual(["old hub until its stop"]);
+    expect(readData()).toEqual([102]);
+  });
+
+  it("keeps the stopped backup when the migrations of the release cannot be read", () => {
+    rmSync(join(home, "target", "packages"), { recursive: true });
+    archive();
+    const result = release({ WRITES: "yes" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("cannot compare the migrations");
+    expect(writes(latest())).toEqual(["old hub until its stop"]);
+  });
+
+  it("reads the migrations of a release where the hub image holds them", () => {
+    expect(repositoryFile("deploy/deploy.sh")).toContain('import("/app/packages/hub/dist/migrations.js")');
+    expect(existsSync(repositoryPath("packages/hub/src/migrations.ts"))).toBe(true);
   });
 
   it("refuses an ancestor before building unless explicitly forced", () => {

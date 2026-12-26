@@ -6325,3 +6325,20 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   When the hub already has later numbers than the file, the runner continues after the hub's.
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
+
+## 2026-12-26 — A release without a new migration backs up while the hub runs (#796)
+
+This changes when the release of "The NAS owns a release through recovery" backs up the database.
+
+- **Chosen** — Before stopping anything, compare the highest migration applied to the database with the highest one in the new hub image.
+  Without a new migration, take the `VACUUM INTO` backup while the hub runs and stop only to switch.
+  With a new migration, a first release, or a comparison that fails, stop first as before.
+  Record the kind as `backup_kind`, and never restore a live backup without `--discard-newer-data`.
+  An unreadable migration level on the automatic way back keeps the database of such a release.
+- **Why** — The stopped time grew with the database, while the way back of a release without a migration keeps the database anyway.
+  A live backup can miss the latest writes, so restoring it unasked would lose what the old hub accepted before it stopped.
+  The image is what will run, and migrations are numbered without gaps, so the highest number is enough.
+- **Other options** — Comparing with the running source, which can differ from what the database holds.
+  Reading the migrations from the source text, which depends on how the file is written.
+  No full backup for such a release, which would leave no recent copy from around the switch.
+  The SQLite backup API, which starts over when another process writes and so may not finish on a busy hub.
