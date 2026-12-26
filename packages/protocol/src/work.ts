@@ -82,6 +82,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     delivery: z.enum(["steered", "queued"]),
+    waiting: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("finished"),
