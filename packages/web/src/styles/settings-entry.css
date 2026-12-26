@@ -1,0 +1,19 @@
+.body--bare {
+  grid-template-rows: minmax(0, 1fr);
+}
+.settings-nav-count {
+  flex: none;
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.settings-nav-count.is-hot {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--openbot-radius-pill);
+  background: var(--accent);
+  color: var(--accent-on);
+  font-weight: var(--openbot-weight-medium);
+  line-height: 18px;
+  text-align: center;
+}

@@ -18,6 +18,7 @@ import { Decisions } from "./Decisions.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { clockOf, DeliveryBody, LiveStatus, TextBody } from "./Entries.js";
 import { engineName, momentOf, PhaseStatus, problemLines, problemTone, pullRequestTones, RepairChip } from "./TicketParts.js";
+import "../styles/views/ticket.css";
 
 export type { TicketOrigin } from "../parts/route.js";
 

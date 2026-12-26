@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import react from "@vitejs/plugin-react";
 import { build, defineConfig } from "vite";
+import { checkScriptBudget, scriptBudget } from "./size-budget.js";
 import { versionThemeScript } from "./theme-version.js";
 
 export default defineConfig({
@@ -43,12 +44,20 @@ export default defineConfig({
     const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
     mkdirSync("dist/pdfjs", { recursive: true });
     for (const folder of ["cmaps", "standard_fonts"]) cpSync(join(root, folder), join("dist/pdfjs", folder), { recursive: true });
+  } }, { name: "size-budget", writeBundle(options, bundle) {
+    checkScriptBudget(options.dir!, Object.values(bundle).filter((output) => output.type === "chunk"), scriptBudget);
   } }],
   experimental: { renderBuiltUrl: (_filename, { hostType }) => hostType === "js" ? { relative: true } : undefined },
   build: {
     rolldownOptions: {
       input: { index: "index.html", sw: "src/worker/sw.ts" },
       output: {
+        codeSplitting: {
+          groups: [
+            { name: "framework", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 2, includeDependenciesRecursively: false },
+            { name: "contract", test: /(node_modules[\\/]zod|packages[\\/](protocol|catalog))[\\/]/, priority: 1, includeDependenciesRecursively: false },
+          ],
+        },
         entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
       },
     },

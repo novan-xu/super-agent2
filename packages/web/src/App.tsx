@@ -3,7 +3,7 @@ import { text } from "@super-agent2/catalog";
 import { defaultHiddenLevels, knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type BrainChoice, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Failure, flowApi, hubApi } from "./hub/api.js";
+import { type Failure, hubApi } from "./hub/api.js";
 import { PageController } from "./hub/controller.js";
 import { browserPush } from "./hub/browser-push.js";
 import { PushController } from "./hub/push.js";
@@ -29,21 +29,18 @@ import { type Project, ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
 import { sidebarEntries } from "./views/sidebar-order.js";
 import { ConversationView } from "./views/ConversationView.js";
-import { TransferView } from "./views/TransferView.js";
 import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.js";
-import { HistoryView } from "./views/HistoryView.js";
-import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
-import { type TicketActions, TicketView } from "./views/TicketView.js";
+import type { MemoryActions } from "./views/MemoryView.js";
+import type { TicketActions } from "./views/TicketView.js";
 import { repositoryOptions, shortRepositoryName } from "./views/RepositoryFilter.js";
 import { projectLabel } from "./views/ProjectSelect.js";
 import { type ProjectItem, transferRow } from "./views/ProjectTabs.js";
-import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
-import { CanvasWorkbench } from "./views/CanvasWorkbench.js";
-import { type SettingsActions, settingsRoute, settingsSectionEnabled, SettingsView, type ToastTone } from "./views/SettingsView.js";
+import type { SettingsActions, ToastTone } from "./views/SettingsView.js";
+import { settingsRoute, settingsSectionEnabled } from "./views/settings-sections.js";
+import { CanvasWorkbench, FlowsView, HistoryView, MemoryView, preloadOnIntent, preloadWhenIdle, SettingsView, TicketView, TodosView, TransferView } from "./views/lazy-views.js";
 import { RemoteView } from "./views/RemoteView.js";
 import { MoreView } from "./views/MoreView.js";
-import { TodosView } from "./views/TodosView.js";
 
 const toastDuration = 4000;
 
@@ -194,6 +191,7 @@ export function App() {
   }, []);
   const showFailure = useCallback((failure: Failure) => showToast(failureText(failure)), [showToast]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  useEffect(() => preloadOnIntent(), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
   const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation();
@@ -216,6 +214,11 @@ export function App() {
   const [pushController] = useState(() => new PushController({ api: hubApi, browser: browserPush(), onFailure: showFailure }));
   const pushFacts = useSyncExternalStore(pushController.store.subscribe, pushController.store.getState, () => initialPushFacts);
   const togglePush = useCallback(() => void pushController.toggle(), [pushController]);
+  const connected = page.status === "open";
+  useEffect(() => {
+    if (connected) return preloadWhenIdle();
+    return undefined;
+  }, [connected]);
   useEffect(() => {
     if (page.status === "open" && pushEnabled) void pushController.start();
   }, [page.status, pushController, pushEnabled]);
@@ -540,8 +543,10 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       return;
     }
     let active = true;
-    void flowApi.legacyProposal(legacySchedules).then((answer) => {
+    void import("./hub/flow-api.js").then(({ flowApi }) => flowApi.legacyProposal(legacySchedules)).then((answer) => {
       if (active) navigate(answer.ok ? { view: "flows", flow: answer.value.flow } : { view: "flows", filter: "triggers" }, true);
+    }, () => {
+      if (active) navigate({ view: "flows", filter: "triggers" }, true);
     });
     return () => { active = false; };
   }, [legacySchedules, navigate]);

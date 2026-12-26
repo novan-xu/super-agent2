@@ -2,9 +2,10 @@ import { text } from "@super-agent2/catalog";
 import { ClientMessage, type Conversation, EngineTableBody, type ServerMessage, settingsSections, type StreamEntry } from "@super-agent2/protocol";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.js";
 import { settingsSnapshot, ticket, workStatus } from "../live/fixtures.js";
+import { loadEveryView } from "./lazy-views.js";
 
 const at = Date.UTC(2026, 10, 19);
 const repositories = ["owner/one", "owner/two"];
@@ -60,6 +61,8 @@ class TestSocket {
 
 let host: HTMLDivElement;
 let root: Root;
+
+beforeAll(loadEveryView);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

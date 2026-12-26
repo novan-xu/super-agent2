@@ -497,6 +497,8 @@ export const messages = {
   "navigation.more": "其他",
   "navigation.back": "返回",
   "navigation.backToMore": "返回其他",
+  "page.chunkFailed": "这个页面没有加载成功。",
+  "page.reload": "重新加载",
   "todo.view.today": "今天",
   "todo.view.planned": "计划",
   "todo.view.inbox": "收件箱",

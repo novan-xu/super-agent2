@@ -17,16 +17,15 @@ import "./styles/openbot/conversation-header.css";
 import "./styles/openbot/composer.css";
 import "./styles/openbot/question-prompt.css";
 import "./styles/openbot/tab-shape.css";
-import "./styles/openbot/settings.css";
+import "./styles/openbot/settings-links.css";
 import "./styles/components.css";
 import "./styles/views.css";
 import "./styles/page.css";
-import "./styles/todos.css";
 import "./styles/workspace.css";
 import "./styles/shell.css";
 import "./styles/topics.css";
 import "./styles/utility-pages.css";
-import "./styles/settings.css";
+import "./styles/settings-entry.css";
 import "./styles/annotations.css";
 
 document.title = text("app.name");

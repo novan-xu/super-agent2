@@ -1086,6 +1086,9 @@ This is the complete list.
 14. **USB phone access.**
     The owner requires work that needs the phone over USB to start only on the desktop where it is attached.
     The hub admits one USB ticket at a time and the desktop runner verifies the assigned serial before starting work.
+15. **First-load size of the web page.**
+    The owner explicitly required the conversation view to load first and every other view to load when it is opened.
+    The production build of the page fails when the entry script is larger than 615,000 bytes, or when the entry script and the scripts it imports before the first screen are together larger than 1,000,000 bytes.
 
 ## Personal app gateway
 

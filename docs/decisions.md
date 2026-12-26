@@ -5932,3 +5932,20 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Views load on demand and the build caps the first load (#762)
+
+- **Chosen** — The conversation view, the composer and the navigation stay in the first load.
+  Flows, the settings pages, memory, history, to-dos, transfer, the ticket view, the workbench, the file viewer and the image annotation editor each load with their own script and style sheet.
+  They load when opened, and before that when the page is idle or when the pointer or a finger reaches a link to them.
+  React and the shared schema and message packages are separate chunks of the first load.
+  The build caps the entry script at 615,000 bytes and all first-load script at 1,000,000 bytes.
+  A view whose chunk cannot be fetched reloads the page, at most once for each build of the page, and offers a reload button after that.
+- **Why** — The owner finds launch and refresh slow.
+  The entry cap alone could be met by moving code into chunks that the first screen still loads, so the total is capped too.
+  The first screen needs React, the schemas that check every server message, the message catalog and Markdown, which together already exceed 615,000 bytes.
+  A separate React chunk keeps its name across deployments that do not upgrade it, so a refresh after such a deployment reuses the cached copy.
+  `React.lazy` shows its fallback even for a module that has already arrived, and React then holds back the content for a moment, so a small loader renders an arrived view at once.
+- **Other options** — `React.lazy` with `Suspense`, as the issue suggested.
+  A single cap on the entry, which leaves the total free to grow.
+  Getting all first-load script under 615,000 bytes needs a smaller schema library, message catalogs split by view or validation that starts after the first screen, all outside this change.
