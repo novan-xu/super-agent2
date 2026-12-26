@@ -88,7 +88,6 @@ const pathExamples: Record<string, string> = {
 
 const examplePath = (path: string) => path.replace(/:([a-z]+)/g, (_, name: string) => pathExamples[name]!);
 
-/** Stands in for a hub service: every member can be read and called, and a call succeeds unless `answers` gives its result. */
 function succeeding(answers: Record<string, unknown>, member: string): unknown {
   return new Proxy(() => undefined, {
     get: (_, key) => key === "then" ? undefined : key === "ok" ? true : succeeding(answers, `${member}.${String(key)}`),
