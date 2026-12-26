@@ -256,9 +256,6 @@ button.flow-chip:hover, button.flow-port-name:hover, .flow-add-port:hover, .flow
 .flows-resume { justify-self: start; }
 .flows-approval { display: grid; gap: var(--space-2); min-width: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .flows-approval h3 { margin: 0; font-size: var(--text-base); }
-.flows-approval-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
-.flows-approval-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
-.flows-approval-images img { display: block; width: 100%; height: auto; border-radius: 6px; }
 .flows-proposals { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .flows-proposals h3 { margin: 0; font-size: var(--text-base); }
 .flows-proposals ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }

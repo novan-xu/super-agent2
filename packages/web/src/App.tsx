@@ -15,6 +15,7 @@ import { initialPage, type PageState } from "./live/page.js";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
+import { useWaitingList, waitingFlows } from "./live/waiting-rows.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceDetails, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
@@ -154,6 +155,7 @@ type OpenAddress = ReturnType<typeof useNavigation>["open"];
 type OpenBoardTicket = ReturnType<typeof useNavigation>["openBoardTicket"];
 
 interface RoutedPageProps extends ReturnType<typeof useAppearance> {
+  readonly waitingList: ReturnType<typeof useWaitingList>;
   readonly address: Address;
   readonly controller: PageController;
   readonly cache: PageCache;
@@ -271,8 +273,9 @@ export function App({ cache: stored }: { readonly cache?: PageCache }) {
   const title = fullscreenPreview !== undefined ? `${fullscreenPreview.file.name} · ${text("app.name")}`
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
+  const waitingList = useWaitingList({ waiting: page.waiting, tickets: page.tickets.open, topics: page.list, batches: page.board?.batches });
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { ...appearance, cache, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
+  const routed = { ...appearance, cache, waitingList, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -313,7 +316,7 @@ export function App({ cache: stored }: { readonly cache?: PageCache }) {
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
         toast={notice === "expired" ? null : toast}
         notice={<PageNotice kind={notice} act={act} />}
-        waiting={page.waiting.cards.length + page.list.reduce((count, topic) => count + (topic.pendingQuestions?.length ?? 0), 0)} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
+        waiting={waitingList.rows.length} flowsWaiting={waitingFlows(page.waiting).size} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
         allowance={<AllowanceRings report={page.allowance} now={now} />}
         status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />}
         content={desktop ? contents : <><div className="phone-page" hidden={fullscreenPreview !== undefined}>{contents}</div>{previewPage}</>} />
@@ -328,12 +331,15 @@ export function App({ cache: stored }: { readonly cache?: PageCache }) {
   </AnnotationHost></HiddenLevelsContext.Provider></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, cache, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, cache, page, waitingList, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
   const historyScroll = useRef(0);
   const peer = remoteName();
+
+  const awaitingFlows = useMemo(() => waitingFlows(page.waiting), [page.waiting]);
+  const openApproval = useCallback((card: string) => openAddress({ route: { view: "tickets" }, card }), [openAddress]);
 
   const linkedClick = (event: MouseEvent) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -522,6 +528,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
       answer: (key: string, verdict: Verdict) => void controller.answer(key, verdict),
       start: (keys: readonly string[], fingerprints?: Readonly<Record<string, string>>) => void controller.startChains(keys, fingerprints),
       choose: (key: string, change: ChoiceChange) => void controller.chooseChain(key, change),
+      answerApproval: (key: string, approved: boolean, comment: string) => void controller.answerApproval(key, approved, comment),
       answerStuck: (key: string, verdict: StuckAnswer, words: string) => void controller.answerStuck(key, verdict, words),
     }),
     [controller],
@@ -702,6 +709,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
       ) : inWorkbench ? (
         <>
           <CanvasWorkbench
+            waitingList={waitingList}
             now={now}
             history={() => navigate({ view: "settings", section: "history" })}
             streamName={(project, stream) => {
@@ -717,6 +725,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
             topicHref={conversationHref}
             openTopic={openConversation}
             selected={selectedTicket}
+            openFlow={(flow) => changePage({ view: "flows", flow })}
             openTicket={(ticket, detail) => openBoardTicket(pane, tabId, ticket.id, detail)}
             ticketHref={ticketHref}
             openLinked={openLinked}
@@ -731,7 +740,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
       ) : route.view === "flows" ? (
         <>
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
-            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged} connections={page.connections}
+            awaiting={awaitingFlows} flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged} connections={page.connections}
             conversation={flowTopic === null ? null : <ConversationView key={flowTopic} brain={page.settings?.brain}
               phone={!desktop}
               mediaOpen={mediaOpen}
@@ -749,7 +758,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
           navigate={navigate} topicRoute={topicRoute} online={page.status === "open"} update={page.todosChanged} now={now} />
       ) : route.view === "ticket" ? (
         <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} popup={popup} backLabel={desktop ? undefined : text("navigation.back")}
-          backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
+          backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} openApproval={openApproval} now={now} />
       ) : inMore || phoneSettingsIndex ? (
         <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory} peers={page.peers ?? []} settingsOnly={phoneSettingsIndex}
           allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
