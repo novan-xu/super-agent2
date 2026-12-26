@@ -2125,6 +2125,13 @@ export const migrations: readonly Migration[] = [
       INSERT INTO notified_cards (key) VALUES ('');
     `,
   },
+  {
+    version: 122,
+    sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

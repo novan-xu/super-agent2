@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { AttachmentId, type Attachment, type DeliveredFile } from "@super-agent2/protocol";
+import { AttachmentId, SendId, type Attachment, type DeliveredFile } from "@super-agent2/protocol";
 import { z } from "zod";
 import { createAttachmentStore, type AttachmentStore } from "./attachments.js";
 import { serveAttachments } from "./attachments-api.js";
@@ -10,9 +10,10 @@ import type { HubDatabase } from "./database.js";
 
 export const transferFileBytes = 100 * 1024 * 1024;
 export const transferFileCount = 30;
-export const TransferPost = z.object({ text: z.string(), device: z.enum(["phone", "desktop"]), files: z.array(AttachmentId).max(transferFileCount) });
+export const TransferPost = z.object({ id: SendId.optional(), text: z.string(), device: z.enum(["phone", "desktop"]), files: z.array(AttachmentId).max(transferFileCount) });
 const row = z.object({ seq: z.number(), text: z.string(), device: z.enum(["phone", "desktop"]), created_at: z.number(), title: z.string().nullable() });
 const fileRow = z.object({ file: z.string() });
+const sentRow = z.object({ seq: z.number(), text: z.string() });
 const stores = new WeakMap<HubDatabase, ReturnType<typeof createAttachmentStore>>();
 
 export function transferStore(database: HubDatabase) {
@@ -35,14 +36,25 @@ export function transferUploadAllowed({ connection }: HubDatabase, id: string): 
   return connection.prepare("SELECT 1 FROM transfer_entry_files WHERE file = ?").get(id) === undefined ? 200 : 409;
 }
 
+function repeatedTransfer(database: HubDatabase, id: string, data: z.infer<typeof TransferPost>) {
+  const found = database.connection.prepare("SELECT seq, text FROM transfer_entries WHERE send_id = ?").get(id);
+  if (found === undefined) return undefined;
+  const { seq, text } = sentRow.parse(found);
+  const files = database.connection.prepare("SELECT file FROM transfer_entry_files WHERE entry = ? ORDER BY rowid").all(seq).map((file) => fileRow.parse(file).file);
+  const same = text === data.text && files.length === data.files.length && files.every((file, index) => file === data.files[index]);
+  return same ? { status: 201, body: { ok: true, entry: seq } } : { status: 409, body: { error: "conflict" } };
+}
+
 function writeTransfer(database: HubDatabase, data: z.infer<typeof TransferPost>) {
   const { connection } = database;
   const store = transferStore(database);
   if ((data.text.length === 0 && data.files.length === 0) || new Set(data.files).size !== data.files.length) return { status: 400, body: { error: "bad_request" } };
+  const repeated = data.id === undefined ? undefined : repeatedTransfer(database, data.id, data);
+  if (repeated !== undefined) return repeated;
   if (data.files.some((id) => store.writing(id) || !store.complete(id) || transferUploadAllowed(database, id) !== 200)) return { status: 409, body: { error: "conflict" } };
-  const seq = Number(connection.prepare("INSERT INTO transfer_entries (text, device, created_at) VALUES (?, ?, ?)").run(data.text, data.device, Date.now()).lastInsertRowid);
+  const seq = Number(connection.prepare("INSERT INTO transfer_entries (text, device, created_at, send_id) VALUES (?, ?, ?, ?)").run(data.text, data.device, Date.now(), data.id ?? null).lastInsertRowid);
   for (const id of data.files) connection.prepare("INSERT INTO transfer_entry_files (entry, file) VALUES (?, ?)").run(seq, id);
-  return { status: 201, body: { ok: true } };
+  return { status: 201, body: { ok: true, entry: seq } };
 }
 
 export function publishTransfer(database: HubDatabase, data: z.infer<typeof TransferPost>, changed: () => void) {
