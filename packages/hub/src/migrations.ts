@@ -2134,6 +2134,15 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 123, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
+  {
+    version: 124,
+    sql: `
+      ALTER TABLE flow_runs ADD COLUMN failure_key TEXT;
+      ALTER TABLE flow_runs ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mail_messages ADD COLUMN review_group TEXT;
+      ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

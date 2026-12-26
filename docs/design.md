@@ -1228,14 +1228,19 @@ New mail waits for a Claude or Codex brain that supports mail review.
 These turns use an isolated session, the owner's memory, and untrusted JSON containing the message IDs, senders, subjects and snippets.
 Their hub tools are limited to reading messages in the current batch and reporting its triage result.
 The brain reads bodies only for mail that may need attention.
-The hub keeps unfinished mail queued for retry and clears the private prompt when that review attempt ends.
+The hub clears each finished attempt's private prompt and retries an invalid or failed review with its already filtered representatives.
+Review retries start after one minute and double up to one hour.
+On the third failure the hub alerts the owner once and halves the batch, keeping the groups and failure counts across restarts.
+Each further failure splits only the affected group.
+If a single representative fails on its own after reaching the threshold, the hub marks it checked, clears its private details, and asks the owner to review it in the mailbox with a provider link when available.
+Other groups continue independently of that skipped message.
 
 The brain writes one short Simplified Chinese paragraph per actionable message or group, starting with who and what happened and giving conditional advice, deadlines and reply guidance.
 Grouped reminders include the count and New York time range.
 The hub removes model links and addresses and only appends credential-free HTTPS message links supplied by the provider on known Gmail and Outlook hosts.
 Sender authentication is unavailable, so the hub excludes third-party links.
 The hub delivers a single Lark inbox file on channel `mail` per summary, keyed by the ordered message row IDs, with a short title for one item or a count for several.
-Intake and filter notices use the same channel.
+Intake, filter and review notices use the same channel.
 Routine mail produces no notice.
 The hub batches ordinary summaries at most once every 30 minutes, with a separate immediate path for mail the brain marks time-critical.
 Only a missing or failed inbox handoff routes the notice to the 日常 topic 邮件 with a generic push.
@@ -1528,6 +1533,8 @@ Its optional `channel` selects `mail`, `briefing`, `articles` or `automation` an
 The hub checks the output against the run revision and hands the full report to the NAS bot through its private inbox.
 The node records success at handoff or a failure with the reason, independently of the other outputs.
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
+Each failed run with a failed node records the node and normalized first nonempty line of its failure against the immediately preceding run of that flow.
+A successful run, a run without a node failure, a different node or a changed reason breaks the streak.
 The hub admits one active run per flow across all revisions and start paths, including the resumption of a stopped run.
 A start or resume request made while the flow has a non-terminal ticket receives a conflict naming the active run.
 The flow canvas shows the active run's node states and links to its pending approval even while the owner browses history.
@@ -1563,7 +1570,7 @@ A local project can add the built-in flow 整理 from 流程, which distils its 
 It follows the promotion ladder from run records to the workstream's status, standing rules and delivery checks, and to its flows, and every step needs the owner's acceptance.
 The model, the proposal formats and the template live in `packages/protocol/src/distillation.ts`.
 
-A run of 整理 receives the flow history from the hub as a JSON input: the project's flows with their nodes, the approvals and rejections with their comments, and the failures of flow checks, all since the last finished consolidation of that flow and bounded to 20,000 characters.
+A run of 整理 receives the flow history from the hub as a JSON input: the project's flows with their nodes, the approvals and rejections with their comments, and the failures of check, script and agent steps, all since the last finished consolidation of that flow and bounded to 20,000 characters.
 A run of 整理 works in one workstream, like every local project run, and its first script step, a runner built-in, reads the run records of that workstream's runs since then and lists the failure classes that two or more runs share.
 The paths in its proposals are relative to the workstream folder, and the hub prefixes them with the folder when it turns an accepted proposal into edits.
 A failure class is keyed by the failing check's name and its first problem line, normalised for numbers, run names, hashes, slashes, case and spacing, and the run check stores the keys of every failing attempt in `run.json`.
@@ -1722,6 +1729,10 @@ Proper nouns and technical terms may stay as they are.
 - Raw material is shown as it is: command output, logs, code and diffs.
 
 ## Notices
+
+Flow failure notices and enabled pushes show the consecutive count starting at one when a node fails.
+From the third matching failure they suggest pausing automatic triggers or asking the brain for a repair.
+Only the owner decides whether to take either action.
 
 - Regular ticket events, including merges, failures, stops, deliveries and deployments, go straight to the ticket's topic and appear in that topic's stream.
   An older ticket without a topic first inherits one from its repair lineage or a predecessor it waits for.
