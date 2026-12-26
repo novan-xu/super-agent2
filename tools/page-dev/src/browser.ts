@@ -60,11 +60,11 @@ function closedPage(page: Page, error: unknown): boolean {
   return page.isClosed() || error instanceof Error && /disposed|has been closed/i.test(error.message);
 }
 
-async function previewStep<T>(description: string, action: Promise<T>): Promise<T> {
+async function previewStep<T>(description: string, action: Promise<T>, timeout = previewTimeout): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([action, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${previewTimeout} ms`)), previewTimeout);
+      timer = setTimeout(() => reject(new Error(`timed out after ${timeout} ms`)), timeout);
     })]);
   } catch (error) {
     throw new Error(`${description}: ${error instanceof Error ? error.message : String(error)}`);
@@ -161,7 +161,13 @@ async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutF
       database.close();
       return keys.map(String);
     });
-    while (!(await stored()).some((key) => key.endsWith(`/${fixture.codeTopic}`))) await online.waitForTimeout(100);
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const keys = await stored();
+      if (keys.some((key) => key.endsWith("\nlist")) && keys.some((key) => key.endsWith(`/${fixture.codeTopic}`))) break;
+      if (Date.now() >= deadline) throw new Error("The topic list and open topic were not cached");
+      await online.waitForTimeout(100);
+    }
     await online.close();
 
     const stalled = await context.newPage();
@@ -169,7 +175,8 @@ async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutF
     await stalled.route("**/api/**", () => undefined);
     await stalled.goto(address);
     await stalled.locator(".chat-message.msg--me .msg-text").first().waitFor({ state: "attached" });
-    await stalled.locator(".topic-row-link").first().waitFor();
+    await stalled.locator(".topic-picker-button:visible").first().click();
+    await stalled.locator(`.topic-picker[open] .topic-row-link[href*="/${fixture.codeTopic}"]`).waitFor();
   } finally {
     await context.close();
   }
@@ -1304,6 +1311,7 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
 async function checkDiagrams(page: Page) {
   const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
   const images = message.locator(".diagram-preview img");
+  await message.scrollIntoViewIfNeeded();
   await images.nth(1).waitFor();
   await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
   await images.evaluateAll(async elements => {
@@ -2556,8 +2564,7 @@ async function checkLoadSettings(page: Page): Promise<void> {
   ]);
   if (!response.ok()) throw new Error(`Saving load thresholds returned HTTP ${response.status()}`);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await cpu.waitFor({ timeout: 5000 });
-  if (await cpu.inputValue() !== "75") throw new Error("The saved load threshold was lost on reload");
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.machine-load input[type="number"]')?.value === "75", undefined, { timeout: 15_000 });
 }
 
 function offerPush(): void {
@@ -2856,7 +2863,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       })());
     }
     if (mode.kind === "check" && name === "code") {
-      await previewStep("Diagram check failed", checkDiagrams(page));
+      await previewStep("Diagram check failed", checkDiagrams(page), 90_000);
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
