@@ -1267,7 +1267,7 @@ Conversations, attachments, delivered files, decisions and memory are not touche
 - When a ticket has ended, the streamed pieces of each text block that follow one another are merged into one row with the time of the first piece.
   A page that already holds some of the pieces replaces them with the merged text.
 - When a ticket ended at least 14 days ago, its whole work log is written to `archive/tickets/<ticket>/` in the hub's data folder as gzip-compressed JSON lines, in files of up to 5,000 rows or about 2 MB of text.
-  The database keeps every event except tool calls and tool output; of a finished tool call it keeps the status, and the last row of every attempt stays as it was.
+  The database keeps every event except tool calls and tool output; of a finished tool call it keeps the status, and the row at each attempt’s last sequence number stays in the database.
 - A ticket that an unfinished repair or follow-up ticket refers to, directly or through other tickets, is not archived.
 - When a command ended at least 30 days ago and printed more than 16 KB, its output is written to `archive/commands/<command>/`, and the database keeps the first and last 4,096 characters.
 - A file is read back and checked for its row count and SHA-256 before the rows are deleted, and the record of the file is written in the same transaction as the deletion.

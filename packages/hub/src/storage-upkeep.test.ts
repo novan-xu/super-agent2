@@ -179,6 +179,16 @@ describe("the work log of an ended ticket", () => {
     expect(lines).toEqual([]);
   });
 
+  it("archives a text-only log and keeps the merged text in the database", async () => {
+    const ticket = ended([{ kind: "text", block: "a", delta: "Only " }, { kind: "text", block: "a", delta: "text" }]);
+    clock.advance(14 * day);
+    await sweep();
+    await sweep();
+    expect(segments()).toBe(1);
+    expect(kinds(ticket.id)).toEqual(["text"]);
+    expect(work.output(ticket.id)).toBe("Only text");
+  });
+
   it("adds what arrives after the archive run to the same log", async () => {
     const ticket = ended();
     clock.advance(14 * day);
@@ -311,6 +321,22 @@ describe("the other growing tables", () => {
     const archived = files();
     await sweep();
     expect(files()).toEqual(archived);
+    await service.close();
+  });
+
+  it("keeps the full tail when the last command archive contains only a short final chunk", async () => {
+    const service = createCommandService({ database, clock, targets: [], credentials: testCredentials });
+    database.connection.prepare("INSERT INTO commands (id, target, command, account, state, created_at, ended_at) VALUES ('long', 'hub', 'x', 'novan-xu', 'exited', 0, ?)").run(clock.now());
+    const write = database.connection.prepare("INSERT INTO command_output (command_id, seq, stream, data, at) VALUES ('long', ?, 'stdout', ?, 0)");
+    write.run(1, "a".repeat(1_000_000));
+    write.run(2, "b".repeat(1_000_000));
+    write.run(3, "end");
+    const before = service.output("long");
+    clock.advance(30 * day);
+    await sweep();
+    expect(segments()).toBe(2);
+    expect(service.output("long")).toEqual(before);
+    expect(database.connection.prepare("SELECT data FROM command_output WHERE command_id = 'long' AND seq = 3").get()?.["data"]).toBe("b".repeat(4_093) + "end");
     await service.close();
   });
 

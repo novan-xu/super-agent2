@@ -84,17 +84,14 @@ export function createStorageUpkeep({ database, clock, idle = () => true, ticker
       SELECT ticket_id, repairs FROM ticket_repairs
       UNION ALL SELECT ticket_id, original FROM ticket_follow_ups
       UNION ALL SELECT ticket_id, previous FROM ticket_follow_ups
+      UNION ALL SELECT ticket_id, folder FROM ticket_follow_ups
     ), needed(id) AS (
       SELECT id FROM tickets WHERE state IN (${open})
       UNION SELECT l.target FROM links l JOIN needed n ON l.ticket = n.id
     )
     SELECT t.id FROM tickets t JOIN ticket_log_compactions c ON c.ticket_id = t.id
     WHERE t.state IN (${finished}) AND t.ended_at <= ? AND (?2 IS NULL OR t.id = ?2) AND t.id NOT IN (SELECT id FROM needed)
-      AND EXISTS (
-        SELECT 1 FROM ticket_work_events e WHERE e.ticket_id = t.id AND e.id <= c.through_id
-          AND e.id > coalesce((SELECT max(last_id) FROM log_archives WHERE source = 'ticket' AND owner = CAST(t.id AS TEXT)), 0)
-          AND ${kind} IN ('tool.started', 'tool.output', 'tool.finished')
-      )
+      AND c.through_id > coalesce((SELECT max(last_id) FROM log_archives WHERE source = 'ticket' AND owner = CAST(t.id AS TEXT)), 0)
     ORDER BY t.id
   `);
   const compactedThrough = connection.prepare("SELECT through_id AS through FROM ticket_log_compactions WHERE ticket_id = ?");
@@ -220,11 +217,19 @@ export function createStorageUpkeep({ database, clock, idle = () => true, ticker
     const ends = outputEnds.get(command);
     const opening = Number(ends?.["first"]);
     const closing = Number(ends?.["last"]);
+    let tail = text.slice(-keptOutput);
+    if (last.seq === closing && tail.length < keptOutput && start > 0) {
+      const previous = archives.segments("command", command).at(-1);
+      if (previous !== undefined) {
+        const prefix = archives.read(previous).map((row) => OutputRow.parse(row).data).join("");
+        tail = (prefix + tail).slice(-keptOutput);
+      }
+    }
+    tail = tail.toWellFormed();
     atomically(() => {
       archives.record("command", command, segment, clock.now());
       dropOutput.run(command, first.seq, last.seq, opening, closing);
       const head = text.slice(0, keptOutput).toWellFormed();
-      const tail = text.slice(-keptOutput).toWellFormed();
       if (opening === closing) setOutput.run(`${head}\n…\n${tail}`, command, opening);
       else {
         if (first.seq === opening) setOutput.run(head, command, opening);

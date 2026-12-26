@@ -336,8 +336,8 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     output: (id, after = 0) => {
       const segments = archives.segments("command", id);
       const rows = segments.filter((segment) => segment.last_id > after).flatMap((segment) => archivedOutput(id, segment));
-      rows.push(...selectOutput.all(id, Math.max(after, segments.at(-1)?.last_id ?? 0)));
-      return rows.map((row) => OutputChunk.parse({ command: id, ...OutputRow.parse(row) })).filter((chunk) => chunk.seq > after);
+      const live = selectOutput.all(id, Math.max(after, segments.at(-1)?.last_id ?? 0));
+      return rows.concat(live).map((row) => OutputChunk.parse({ command: id, ...OutputRow.parse(row) })).filter((chunk) => chunk.seq > after);
     },
     subscribe: (listener) => {
       listeners.add(listener);

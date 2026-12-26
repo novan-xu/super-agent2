@@ -110,6 +110,9 @@ describe("text the hub has merged", () => {
     const merged = receiveWork(partial, [piece(4, "one two three four", 1)]);
     expect(merged.events.map((event) => event.id)).toEqual([4]);
     expect(merged.attempts[0]?.items).toEqual([{ kind: "text", key: "1:text:a", at: 4, text: "one two three four" }]);
+    expect(receiveWork(merged, [piece(3, "three"), piece(4, " four")])).toBe(merged);
+    const live = receiveWork(partial, [piece(4, "four")]);
+    expect(receiveWork(live, merged.events)).toEqual(merged);
     expect(receiveWork(partial, [piece(3, "three")]).events.map((event) => event.id)).toEqual([1, 2, 3]);
   });
 });

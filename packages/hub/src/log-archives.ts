@@ -56,6 +56,10 @@ export function createLogArchives({ connection, dataDir }: HubDatabase) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const syncArchive = async (path: string): Promise<void> => {
+    for (const directory of [dirname(path), dirname(dirname(path)), folder, dirname(folder)]) await syncFolder(directory);
+  };
+
   const intact = async (path: string, segment: ArchiveSegment): Promise<boolean> => {
     try {
       linesOf(await readFile(path), segment);
@@ -79,7 +83,10 @@ export function createLogArchives({ connection, dataDir }: HubDatabase) {
       const file = `${source}s/${owner}/${range.first_id}-${range.last_id}-${sha256.slice(0, 16)}.jsonl.gz`;
       const segment: ArchiveSegment = { ...range, file, rows: rows.length, sha256 };
       const path = join(folder, file);
-      if (await intact(path, segment)) return segment;
+      if (await intact(path, segment)) {
+        await syncArchive(path);
+        return segment;
+      }
       await mkdir(dirname(path), { recursive: true });
       const partial = `${path}.partial`;
       const handle = await open(partial, "w");
@@ -91,7 +98,7 @@ export function createLogArchives({ connection, dataDir }: HubDatabase) {
       }
       linesOf(await readFile(partial), segment);
       await rename(partial, path);
-      for (let current = dirname(path); current.length >= dirname(folder).length; current = dirname(current)) await syncFolder(current);
+      await syncArchive(path);
       return segment;
     },
     record: (source: ArchiveSource, owner: string, segment: ArchiveSegment, at: number): void => {
