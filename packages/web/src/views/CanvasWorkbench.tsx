@@ -2,7 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { isDoneTicket, isOpenTicket, batchArrangement, type BoardBatch, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf } from "../live/canvas.js";
-import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBoard.js";
+import { BatchDetail, BatchRow, PastBatch, batchName, laneName, undelivered } from "./BatchBoard.js";
 import { BoardWork, Files } from "./BoardWork.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
@@ -206,7 +206,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
         return { title: row.ticket.title.zh, note: row.ticket.stuck?.where?.zh ?? text(`ticket.phase.${ticketPhase(row.ticket)}`),
           action: text("board.resolve"), execute: () => openTicket(row.ticket, true) };
       case "batch":
-        return { title: batchTitle(row.batch), note: text("board.blocked"), action: text("board.resolve"),
+        return { title: batchTitle(row.batch), note: undelivered(row.batch) ?? text("board.blocked"), action: text("board.resolve"),
           execute: () => openTicket({ id: row.batch.deployment ?? row.batch.closer ?? row.batch.lanes[0]!.id }, true) };
       case "start":
         return { title: row.batch ? batchTitle(row.batch) : row.card.ticket.title.zh, note: row.batch?.title ?? label(ticketProject(row.card.ticket)),

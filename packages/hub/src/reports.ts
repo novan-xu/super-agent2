@@ -103,6 +103,11 @@ export function repairLines(ticket: Ticket, get: (id: number) => Ticket | undefi
   return lines;
 }
 
+const undeliveredWords = {
+  stopped: "not on the default branch because the batch stopped",
+  abandoned: "not on the default branch because the batch was abandoned",
+};
+
 export function ticketLine(ticket: Ticket): string {
   const where = ticketProject(ticket) ?? "no repository";
   const merged = new Set(mergedIssueNumbers(ticket));
@@ -111,7 +116,7 @@ export function ticketLine(ticket: Ticket): string {
   const pulls = ticket.pullRequests.map((pull) => `#${pull.number} ${pull.state}`).join(", ");
   const task = ticket.form === "task" ? ` task${ticket.deploys ? " deploying" : ""}${ticket.commit === null ? (ticket.commitRef === null ? "" : ` at ${ticket.commitRef}`) : ` at ${ticket.commit.slice(0, 12)}`}` : "";
   const lane = ticket.lane;
-  const batch = lane ? `lane of batch/${lane.batch}${lane.merged ? ` integrated at ${lane.merged}` : ""}` : "";
+  const batch = lane ? `lane of batch/${lane.batch}${lane.merged ? ` integrated at ${lane.merged}` : ""}${lane.undelivered ? `, ${undeliveredWords[lane.undelivered]}` : ""}` : "";
   const links = [batch, repairWords(ticket), ticket.followUpOf === undefined ? "" : `follow-up of ticket ${ticket.followUpOf}`].filter(Boolean).join(", ");
   return `Ticket ${ticketReference(ticket)} [${ticket.state}] ${ticket.kind}${task} in ${where}${issues === "" ? "" : ` (issues ${issues}${pulls === "" ? "" : `; pull requests ${pulls}`})`}${links === "" ? "" : ` [${links}]`}: ${ticket.title.en}`;
 }
@@ -130,6 +135,9 @@ export function repairReport(ended: Ticket, repair: Ticket, followers: readonly 
       ? "It is the same task, in a new ticket, with the same material."
       : `It continues on branch ${repair.branch ?? "(none)"}${open === undefined ? "" : `, where pull request #${open.number} is open`}, and holds the issues still open: ${numbers(remaining)}. Its worker hands in that same pull request, or a new one if it sees fit. What is merged stays merged.`,
     `It keeps the kind (${repair.kind}), difficulty (${chosen(repair.difficulty)}), platform (${chosen(repair.platform)}) and repository (${repair.repository ?? "none"}) of ticket ${ticketReference(ended)}${requiredMachineFor(repair) === null ? "" : `, and runs only on ${requiredMachineFor(repair)}`}. Its worker is given the account of what was done and what failed (every guided round, your description of why it was stuck, the owner's words, the decisions recorded), and ticket ${ticketReference(ended)}'s folder is kept for it.`,
+    ...(repair.closingBatch === undefined ? [] : [
+      `It now closes batch ${repair.closingBatch.code}. When it merges, the lanes reach the default branch and the hub runs the batch's one deployment. Do not arrange another deployment.`,
+    ]),
     followers.length === 0
       ? "No other ticket waited for it."
       : `What waited for ticket ${ticketReference(ended)} now waits for ticket ${ticketReference(repair)}: ${followers.map((follower) => `ticket ${ticketReference(follower)} (${follower.state})`).join(", ")}. The owner's 开始 on ticket ${ticketReference(repair)} starts those not yet started with it, and the ones already started begin once it has merged or is done.`,
@@ -148,6 +156,7 @@ export function chainProgress(ticket: Ticket): string[] {
   }
   if (ticket.lane) {
     const destination = `batch/${ticket.lane.batch}`;
+    if (ticket.lane.undelivered) return [`Integrated into ${destination} at ${ticket.lane.merged}, but ${undeliveredWords[ticket.lane.undelivered]}.`];
     return [ticket.lane.merged
       ? `Integrated into ${destination} at ${ticket.lane.merged}. Issues await the batch pull request.`
       : `This lane hands back a checked commit for ${destination}.`];
