@@ -1,3 +1,4 @@
+import { holdsUnsentWork } from "../hub/shell-update.js";
 import { text } from "@super-agent2/catalog";
 import { type ComponentType, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
@@ -32,7 +33,7 @@ let reloading = false;
 
 export function reloadOnce(build: string = import.meta.url): boolean {
   if (reloading) return true;
-  if (navigator.onLine === false) return false;
+  if (navigator.onLine === false || holdsUnsentWork(document)) return false;
   try {
     if (window.sessionStorage.getItem(reloadedBuildKey) === build) return false;
     window.sessionStorage.setItem(reloadedBuildKey, build);

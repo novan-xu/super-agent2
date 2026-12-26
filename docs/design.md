@@ -2097,6 +2097,7 @@ The worker does not store API data, and the page paints its content from its own
 - The page then reloads itself if it is shown and the owner has not touched it since it was shown or for five minutes.
   A hidden page reloads when it is shown again.
 - It shows 有新版本 with 刷新 instead while the owner is using it, while a text field holds text, a file is attached, a dialog or an HTML preview is open, media plays, a question has a chosen answer, a flow or setting has unsaved edits, or a command that is shown only once is on the page.
+- If a view fails to load its script, the same checks for unsent work in every pane protect the page from an automatic reload.
 - A build reloads itself at most once in a browser tab, so a reload that does not bring the new build cannot repeat.
 
 ### Expired Access session
