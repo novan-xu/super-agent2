@@ -75,7 +75,7 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
   );
   const searchable = ["text", "name", "input", "output", "title.en", "title.zh", "report.en", "report.zh", "attachments"].map((field) => `coalesce(json_extract(body, '$.${field}'), '')`).join(" || char(10) || ");
   const selectMatches = `SELECT * FROM conversation_entries WHERE stream_seq < ? AND ${outsideMachines} AND (? IS NULL OR conversation_id = ?)
-      AND instr(lower(body), lower(?)) > 0
+      AND (? IS NULL OR instr(lower(body), lower(?)) > 0 OR instr(body, '\\u') > 0)
       AND (kind <> 'tool' OR coalesce(json_extract(body, '$.name'), '') NOT IN (SELECT value FROM json_each(?)))
       AND instr(lower(${searchable}), lower(?)) > 0 ORDER BY stream_seq DESC LIMIT ?`;
   const excludedTools = JSON.stringify(historyLookupTools.flatMap((name) => [name, `mcp__hub__${name}`]));
@@ -189,8 +189,8 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
     recent: (topic: string, before: number, limit: number) => references(selectRecent.all(resolve(topic), before, limit + 1), limit),
     search: async (query: string, topic: string | null, before: number, limit: number) => {
       const id = topic === null ? null : resolve(topic);
-      const storedVerbatim = /[\u0000-\u001f"\\]/u.test(query) ? "" : query;
-      const parameters = [before, id, id, storedVerbatim, excludedTools, query, limit + 1];
+      const storedVerbatim = /[\u0000-\u001f"\\/]/u.test(query) ? null : query;
+      const parameters = [before, id, id, storedVerbatim, storedVerbatim, excludedTools, query, limit + 1];
       return references(await scanOffThread({ filename: join(dataDir, databaseFileName), sql: selectMatches, parameters }), limit);
     },
   };

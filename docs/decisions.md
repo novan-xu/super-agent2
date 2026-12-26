@@ -5985,12 +5985,11 @@ Assuming a valid account from the installed executable could route a job to a si
 
 - **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
   A record whose stored JSON does not contain the query is skipped before its fields are parsed.
-  A query with a quote, a backslash or a control character is stored escaped, so it skips that shortcut and is scanned in full.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
   No index is added.
 - **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
-  On 65 MB of synthetic history the desktop takes about 0.2 s for an absent word and 0.55 s for a query that needs the full scan, and about 0.3 to 0.6 s and 1.2 s on a single efficiency core.
-  On 216 MB the desktop takes 0.6 to 0.7 s and 1.7 s.
-  At production size only the uncommon full scan on slow hardware passes the one-second mark that would justify an index, and the database does not grow.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
   The NAS itself was not measured.
 - **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
   One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.

@@ -1518,7 +1518,7 @@ describe("topic context", () => {
     const topic = running.conversations.create().id;
     running.database.connection.prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 30000)
       INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq)
-      SELECT 'bulk-' || n, ?, n, 'text', json_object('text', 'filler', 'unsearched', 'needle ' || hex(zeroblob(1000))), 1, n FROM numbers`).run(topic);
+      SELECT 'bulk-' || n, ?, n, 'text', json_object('text', n || hex(zeroblob(1000)), 'unsearched', 'needle'), 1, n FROM numbers`).run(topic);
     let finished = false;
     const search = running.conversations.topics.search("needle", null, Number.MAX_SAFE_INTEGER, 10).finally(() => {
       finished = true;
@@ -1540,6 +1540,10 @@ describe("topic context", () => {
     for (const query of ["期日", 'C:\\\\temp', "now,\\nthen", '"text"']) {
       expect(await found(query), query).toEqual([]);
     }
+    running.database.connection.prepare("UPDATE conversation_entries SET body = ? WHERE id = ?")
+      .run(String.raw`{"text":"\u65e5\u671f\/time"}`, entry.id);
+    expect(await found("日期")).toEqual([entry.id]);
+    expect(await found("/time")).toEqual([entry.id]);
   });
 
   it("exposes board, archived history, search and complete omitted records through MCP", async () => {
