@@ -711,16 +711,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         told.taskProgress(event);
       });
     }
+    const forge = (repository: string) => {
+      const found = credentials(accountOf(repository));
+      if (!found.ok) throw new Error(found.reason);
+      const token = found.credentials["GH_TOKEN"];
+      if (!token) throw new Error(`No GitHub token for ${repository}`);
+      return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
+    };
     chains = createChains({
+      forge,
       ...(options.ticketWork ? {} : { batches: createBatches({
-        database, tickets, clock, contributor,
-        forge: (repository) => {
-          const found = credentials(accountOf(repository));
-          if (!found.ok) throw new Error(found.reason);
-          const token = found.credentials["GH_TOKEN"];
-          if (!token) throw new Error(`No GitHub token for ${repository}`);
-          return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
-        },
+        database, tickets, clock, contributor, forge,
         deploy: (ticket) => taskTickets.deployBatch(ticket),
         deploymentBlocked: (ticket, reason) => told.tell(ticket.id, text("notice.batchDeploymentBlocked", { ticket: ticket.code }),
           `[hub] Ticket ${ticketReference(ticket)} merged but its automatic deployment could not start. ${reason} The hub will retry. Report the blocker and do not open a duplicate deployment.`),

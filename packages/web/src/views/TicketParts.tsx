@@ -69,6 +69,7 @@ export function problemLines(problem: TicketProblem, now: number): readonly stri
   switch (problem.kind) {
     case "waits":
       return [problem.before.map((entry) => entry.title ?? (entry.code ?? text("ticket.missing"))).join("、")];
+    case "deploymentWaiting":
     case "pinnedWaiting":
     case "beginFailed":
       return [problem.reason];

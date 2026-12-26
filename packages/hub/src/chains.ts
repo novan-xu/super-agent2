@@ -1,3 +1,5 @@
+import { createDeploymentOrder, isDeployment } from "./deployment-order.js";
+import type { GitHubApi } from "./github-api.js";
 import type { Batches } from "./batches.js";
 import { ticketProject, ticketReference } from "@super-agent2/protocol";
 import { createHash } from "node:crypto";
@@ -151,6 +153,7 @@ export interface Chains {
 }
 
 export interface ChainsOptions {
+  readonly forge?: (repository: string) => GitHubApi;
   readonly batches?: Batches;
   readonly database: HubDatabase;
   readonly clock: Clock;
@@ -293,6 +296,7 @@ function described(ticket: Ticket): string {
 export function createChains(options: ChainsOptions): Chains {
   const { tickets, clock, batches } = options;
   const { connection } = options.database;
+  const deployments = createDeploymentOrder(options.database, options.forge ?? (() => { throw new Error("GitHub is unavailable"); }));
   const scheduled = scheduleAccess(options.database);
   const owner = options.ownerEmail.toLowerCase();
   const tell: Tell = options.tell ?? (() => undefined);
@@ -419,7 +423,11 @@ export function createChains(options: ChainsOptions): Chains {
           if (!ticket.lane) return true;
           const batch = batches?.get(ticket.lane.batch);
           return batch?.state === "open" && batch.ready === 1;
-        }).map((ticket) => ticket.id);
+        });
+        const order = deployments.order(index, ready, (task) => {
+          const tracked = task.then(advance).finally(() => running.delete(tracked));
+          running.add(tracked);
+        });
         if (ready.length === 0) {
           continue;
         }
@@ -427,10 +435,30 @@ export function createChains(options: ChainsOptions): Chains {
         const free = (name: string) => (options.freeSlots?.(name) ?? Infinity) - (reserved.get(name) ?? 0);
         const notices: { ticket: Ticket; choice: StartChoice; reason: string; machines: MachineChoice[] }[] = [];
         const moves: { ticket: Ticket; choice: StartChoice }[] = [];
+        const blocked: { ticket: Ticket; reason: string }[] = [];
         const began = tickets.change((writes) =>
-          ready.filter((id) => {
+          ready.map((ticket) => ticket.id).filter((id) => {
             const ticket = writes.get(id);
             if (ticket?.state !== "waiting" || occupied(ticket)) {
+              return false;
+            }
+            const deployment = order.get(id);
+            if (deployment?.kind === "wait") {
+              if (deployment.checking && ticket.startBlock?.deployment) return false;
+              const key = `start_block:${id}`;
+              const block = JSON.stringify({ ...deployment.reason, deployment: true });
+              if (selectBlock.get(key)?.["value"] !== block) {
+                saveBlock.run(key, block, clock.now());
+                writes.touched(id);
+                if (deployment.notify) blocked.push({ ticket, reason: deployment.reason.en });
+              }
+              return false;
+            }
+            if (deployment?.kind === "skip") {
+              deleteBlock.run(`start_block:${id}`);
+              writes.setCommit(id, deployment.commit);
+              writes.setReport(id, deployment.report);
+              writes.move(id, "delivered", deployment.report);
               return false;
             }
             if (lostProvider(ticket) || (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null))) {
@@ -485,11 +513,16 @@ export function createChains(options: ChainsOptions): Chains {
               if (run.by.movedFrom !== undefined) moves.push({ ticket, choice });
             }
             if (ticket.startBlock != null) deleteBlock.run(`start_block:${id}`);
+            if (deployment && ticket.commit === null) writes.setCommit(id, deployment.commit);
             writes.move(id, "working");
             insertBegin.run(id, clock.now());
             return true;
           }),
         );
+        for (const { ticket, reason } of blocked) {
+          tell(ticket.id, text("notice.deploymentOrder", { ticket: ticket.code }),
+            `[hub] Deployment ticket ${ticketReference(ticket)} is waiting. ${reason} Check the history before arranging a fix. The hub retries unavailable comparisons automatically.`);
+        }
         for (const notice of notices) {
           const offered = notice.machines.map((machine) => offeredBy(machine, notice.choice));
           tell(notice.ticket.id, text("notice.ticketBeginFailed", { ticket: notice.ticket.code }),
@@ -547,7 +580,7 @@ export function createChains(options: ChainsOptions): Chains {
       if (ticket.repairedBy === null) {
         tellStopped(ticket);
       }
-      if (options.contributor !== undefined) queueMicrotask(advance);
+      if (options.contributor !== undefined || isDeployment(ticket)) queueMicrotask(advance);
       return;
     }
     if (ticket.state === "merged" || ticket.state === "delivered" || ticket.state === "waiting") {
@@ -557,6 +590,7 @@ export function createChains(options: ChainsOptions): Chains {
 
   const unsubscribeDefaults = defaults.subscribe?.(() => queueMicrotask(advance));
   const retry = setInterval(() => {
+    deployments.retry();
     if (hasUnchosenWaiting.get() !== undefined) advance();
   }, 30_000);
   retry.unref();
@@ -656,7 +690,7 @@ export function createChains(options: ChainsOptions): Chains {
               lookup.set(before.id, before);
             }
           }
-          if (readyToBegin(ticket, lookup) && !occupied(ticket)) {
+          if (!isDeployment(ticket) && readyToBegin(ticket, lookup) && !occupied(ticket)) {
             writes.move(id, "working");
             insertBegin.run(id, clock.now());
             now.push(id);

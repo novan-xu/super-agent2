@@ -1171,6 +1171,7 @@ export const messages = {
   "notice.localBuildActivated": "工单 {ticket} 已完成，本地版正在运行 {commit}",
   "notice.localBuildFailed": "工单 {ticket} 更新失败，本地版当前运行 {commit}",
   "notice.batchDeploymentBlocked": "工单 {ticket} 已合并，自动部署暂时无法开始",
+  "notice.deploymentOrder": "工单 {ticket} 暂停部署，等待确认提交顺序",
   "notice.deploymentUnclear": "工单 {ticket} 部署好了，有些已合并的工单没能确认是否已经部署，大脑会去确认",
   "notice.pullRequestClosed": "工单 {ticket} 的 PR 被关掉了，没有合并",
   "notice.contributorDelivered": "工单 {ticket} 的 PR #{pull} 检查已通过，等待审核",

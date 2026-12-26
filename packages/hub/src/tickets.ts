@@ -1334,7 +1334,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       },
       move: (id, to, reason) => {
         const current = existing(id);
-        if (!canMoveTicket(current.form, current.state, to)) {
+        if (!canMoveTicket(current.form, current.state, to, current.deploys)) {
           throw new TicketError(`Ticket ${ticketReference(current)} is ${current.state} and cannot become ${to}`);
         }
         const now = clock.now();

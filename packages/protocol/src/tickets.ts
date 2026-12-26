@@ -44,7 +44,7 @@ export type Platform = z.infer<typeof Platform>;
 
 export const ticketMoves: Readonly<Record<TicketState, readonly TicketState[]>> = {
   pending: ["waiting", "working", "stopped"],
-  waiting: ["working", "stopped"],
+  waiting: ["working", "delivered", "stopped"],
   working: ["verifying", "merged", "delivered", "stuck", "stopped"],
   verifying: ["working", "merged", "delivered", "stuck", "stopped"],
   stuck: ["working", "verifying", "stopped"],
@@ -72,7 +72,8 @@ export function isOpenTicket(state: TicketState): boolean {
   return openTicketStates.includes(state);
 }
 
-export function canMoveTicket(form: TicketForm, from: TicketState, to: TicketState): boolean {
+export function canMoveTicket(form: TicketForm, from: TicketState, to: TicketState, deploys = false): boolean {
+  if (from === "waiting" && to === "delivered") return form === "task" && deploys;
   if (to === "delivered") return from === (form === "code" ? "verifying" : "working");
   return ticketMoves[from].includes(to) && !statesOutsideForm[form].includes(to);
 }
@@ -288,7 +289,7 @@ export const Ticket = z.object({
   deployedAt: z.number().int().nullable(),
   beginFailure: z.string().nullable(),
   startBlock: z.object({
-    en: z.string(), zh: z.string(), provider: z.literal(true).optional(), pinned: z.literal(true).optional(),
+    en: z.string(), zh: z.string(), deployment: z.literal(true).optional(), provider: z.literal(true).optional(), pinned: z.literal(true).optional(),
     review: z.object({ machine: z.string(), since: z.number(), notified: z.boolean() }).optional(),
   }).nullable().optional(),
   stopReason: GeneratedText.nullable(),
