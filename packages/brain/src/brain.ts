@@ -553,19 +553,13 @@ export function createBrain(options: BrainOptions): Brain {
       images: imageIds(turn.inputs),
       exclude: turn.inputs.flatMap((input) => input.quote === undefined ? [input.entry ?? input.id] : [input.entry ?? input.id, input.quote.id]),
       fresh: freshSession,
-      seed: state.live?.provider !== provider || freshSession || mode === "continue",
+      seed: freshSession,
       continuing: mode === "continue",
     };
     const active = () => !closing && state.turn === turn && turn.current === attempt;
     let prepared: Prepared;
     try {
       prepared = await transport.prepare(call);
-      if (
-        active() && !turn.interrupting && prepared.board !== undefined && prepared.seed === undefined
-        && (state.live?.provider !== provider || state.live.session !== prepared.session)
-      ) {
-        prepared = await transport.prepare({ ...call, seed: true });
-      }
     } catch (error) {
       if (active()) {
         finishTurn(state, turn, "failed", messageOf(error));
@@ -618,7 +612,7 @@ export function createBrain(options: BrainOptions): Brain {
         state.live = live;
       }
       live.attempt = attempt;
-      transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.model, seed: (freshSession || prepared.session === null) ? (prompt.estimates ?? null) : null });
+      transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.model, seed: prepared.seed === undefined ? null : (prompt.estimates ?? null) });
       turn.started = true;
       attempt.checkClassification = prepared.classificationPrompt !== undefined;
       const words = prepared.classificationPrompt === undefined ? prompt.text : `${prepared.classificationPrompt}\n\n${prompt.text}`;

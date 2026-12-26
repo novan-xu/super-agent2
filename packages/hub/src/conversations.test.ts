@@ -1369,6 +1369,103 @@ describe("topic context", () => {
     expect(result?.tickets).toEqual([{ own: true, line: expect.stringContaining(`ticket ${ticketReference(own)} `) }, { own: false, line: expect.stringContaining(`ticket ${ticketReference(foreign)} `) }]);
   });
 
+  it("gives a saved session only the turns, notices and tickets it has not seen", async () => {
+    const running = await start();
+    const db = running.database.connection;
+    const topic = running.conversations.create().id;
+    const own = openTicket(running, topic);
+    const foreign = openTicket(running);
+    const { link, prepare } = connected(running);
+    const texts = (prepared: ReturnType<typeof prepare>) => prepared.changes?.turns.flat().map((item) => "text" in item ? item.text : item.name);
+    const begin = (turn: string, provider: "gpt" | "claude", input: string) =>
+      link.receive({ type: "turn.started", conversation: topic, turn, provider, model: "model", inputs: [input] });
+    const end = (turn: string, answer: string, applied = true) => {
+      link.receive({ type: "text", conversation: topic, turn, block: "answer", delta: answer });
+      link.receive({ type: "turn.finished", conversation: topic, turn, outcome: applied ? "completed" : "interrupted", reason: null, applied });
+    };
+    const notice = (id: string, hidden: number) => db.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, hidden, stream_seq)
+      VALUES (?, ?, (SELECT max(seq) + 1 FROM conversation_entries WHERE conversation_id = ?), 'notice', ?, 1, ?, (SELECT max(stream_seq) + 1 FROM conversation_entries))`)
+      .run(id, topic, topic, JSON.stringify({ text: id }), hidden);
+
+    const first = running.conversations.send(topic, "First request")!;
+    begin("one", "gpt", first.id);
+    const opening = prepare(topic, false, [first.id]);
+    expect(opening.seed?.tickets).toHaveLength(2);
+    expect(opening).not.toHaveProperty("changes");
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    const queued = running.conversations.send(topic, "Queued request")!;
+    notice("Posted during the first turn", 0);
+    notice("Hidden notice", 1);
+    end("one", "First answer");
+
+    const unchanged = prepare(topic, false, [queued.id]);
+    expect(unchanged).toMatchObject({ session: "saved", history: [], memory: null, changes: { summary: "", olderTurns: 0, tickets: [] } });
+    expect(unchanged).not.toHaveProperty("seed");
+    expect(texts(unchanged)).toEqual(["Posted during the first turn"]);
+
+    begin("two", "claude", queued.id);
+    end("two", "Second answer");
+    db.prepare("UPDATE tickets SET state = 'working' WHERE id = ?").run(own.id);
+    db.prepare("UPDATE tickets SET state = 'stopped' WHERE id = ?").run(foreign.id);
+    const third = running.conversations.send(topic, "Third request")!;
+    begin("three", "gpt", third.id);
+    const behind = prepare(topic, false, [third.id]);
+    expect(texts(behind)).toEqual(["Queued request", "Posted during the first turn", "Second answer"]);
+    expect(behind.changes?.tickets).toEqual([
+      { own: true, line: expect.stringContaining(`ticket ${ticketReference(own)} [working]`) },
+      { own: false, line: expect.stringContaining(`ticket ${ticketReference(foreign)} [stopped]`) },
+    ]);
+    end("three", "Partial answer", false);
+
+    const fourth = running.conversations.send(topic, "Fourth request")!;
+    begin("four", "gpt", fourth.id);
+    const retried = prepare(topic, false, [fourth.id]);
+    expect(texts(retried)).toEqual(["Queued request", "Posted during the first turn", "Second answer", "Third request", "Partial answer"]);
+    expect(retried.changes?.tickets).toHaveLength(2);
+    end("four", "Fourth answer");
+    expect(prepare(topic, false).changes).toEqual({ summary: "", olderTurns: 0, turns: [], tickets: [] });
+  });
+
+  it("seeds a saved session again until a turn that carried the seed has been applied", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    running.memories.add("Write dates in full.");
+    const { link, prepare, finish } = connected(running);
+    const first = running.conversations.send(topic, "First request")!;
+    link.receive({ type: "turn.started", conversation: topic, turn: "one", provider: "gpt", model: "model", inputs: [first.id] });
+    prepare(topic, false, [first.id]);
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    link.receive({ type: "turn.finished", conversation: topic, turn: "one", outcome: "interrupted", reason: null, applied: false });
+    const again = prepare(topic, false);
+    expect(again).toMatchObject({ session: "saved", seed: { turns: [[{ text: "First request" }]] }, memory: { first: true } });
+    expect(again).not.toHaveProperty("changes");
+    finish(topic, "two", "", "Second answer");
+    const resumed = prepare(topic, false);
+    expect(resumed).toMatchObject({ session: "saved", changes: { turns: [] }, memory: null });
+    expect(resumed).not.toHaveProperty("seed");
+  });
+
+  it("summarizes only unseen turns when a saved session is more than 50 turns behind", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const { link, prepare, finish } = connected(running);
+    const first = running.conversations.send(topic, "Seen request")!;
+    prepare(topic, false, [first.id]);
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    finish(topic, "seen", first.id, "Seen answer");
+    for (let index = 1; index <= 52; index += 1) {
+      const entry = running.conversations.send(topic, `Request ${index}`)!;
+      const turn = `turn-${index}`;
+      link.receive({ type: "turn.started", conversation: topic, turn, provider: "claude", model: "model", inputs: [entry.id] });
+      link.receive({ type: "text", conversation: topic, turn, block: "answer", delta: `Result ${index}` });
+      link.receive({ type: "turn.finished", conversation: topic, turn, outcome: "completed", reason: null });
+    }
+    const changes = prepare(topic, false).changes;
+    expect(changes).toMatchObject({ olderTurns: 2, summary: "- Request: Request 1 — Result 1\n- Request: Request 2 — Result 2" });
+    expect(changes?.turns).toHaveLength(50);
+    expect(changes?.turns[0]).toMatchObject([{ text: "Request 3" }, { text: "Result 3" }]);
+  });
+
   it("tracks board changes by revision and resets the saved destination session on merge", async () => {
     const running = await start();
     const reader = running.conversations.create().id;
@@ -1378,7 +1475,7 @@ describe("topic context", () => {
     expect(prepare(reader, true).board?.map(({ id }) => id)).toEqual([writer, reader]);
     link.receive({ type: "session", conversation: reader, provider: "gpt", session: "saved" });
     finish(reader, "reader-1", read?.id ?? "", "");
-    expect(prepare(reader, false).board).toEqual([expect.objectContaining({ id: reader, status: "Turn completed" })]);
+    expect(prepare(reader, false).board).toEqual([expect.objectContaining({ id: reader, status: "" })]);
 
     const write = running.conversations.send(writer, "Other topic");
     finish(writer, "writer-1", write?.id ?? "", "Completed the release.\nSupporting details.");

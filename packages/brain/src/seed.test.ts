@@ -61,6 +61,16 @@ describe("the topic seed", () => {
     expect(result.endsWith(input.text)).toBe(true);
   });
 
+  it("labels what is new for a resumed session apart from a seed", () => {
+    const { seed, ...rest } = context;
+    const result = build(12_000, { ...rest, changes: { ...seed!, summary: "", olderTurns: 0 } });
+    for (const heading of ["[hub] New in this topic since you last took part (topic)", "[hub] Ticket changes since you last took part", "[hub] Topic board changes"]) {
+      expect(result).toContain(heading);
+    }
+    expect(result).toContain("#11 This topic's ticket");
+    expect(result).not.toMatch(/\[hub\] (Topic history|Open tickets|Topic board\n)/u);
+  });
+
   it.each([false, true])("puts the routing and candidate notes with their input (continuing: %s)", (continuing) => {
     const routed: BrainInput = {
       id: "routed", text: "Resume the launch", source: "owner", attachments: [],

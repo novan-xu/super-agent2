@@ -331,6 +331,7 @@ export const Prepared = z.object({
   automaticTitle: z.literal(true).optional(),
   classificationPrompt: z.string().optional(),
   seed: TopicSeed.optional(),
+  changes: TopicSeed.optional(),
   board: z.array(TopicBoardEntry).optional(),
 });
 export type Prepared = z.infer<typeof Prepared>;

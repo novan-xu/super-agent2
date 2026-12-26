@@ -388,7 +388,16 @@ Between turns it follows the topic’s available model choice or the first avail
 Both sides estimate four ASCII characters per GPT token and three per Claude or DeepSeek token.
 The seed also accounts for the extra bytes in non-ASCII text when checking the provider's hard input capacity.
 
-The seed goes to new and reopened sessions, in this order.
+A complete seed goes to a new session, and to the session that replaces one the program reports as lost.
+A saved session that is resumed gets only what changed since it was last known to have seen the topic, whether it was closed for idleness, for its slot or by a restart, or another provider answered in between.
+The hub counts a turn as seen by a session once a turn that carried it was applied there.
+A session with no applied turn gets the complete seed again.
+What changed is the turns the session has not seen, the topic's notices outside a turn, the owner's memory changes, the ticket lines that are new or different, including tickets that closed, and the board entries that changed.
+The same limits apply as for the seed: beyond 50 unseen turns the older ones are summarized.
+The brain sends the changes with the resume, and when the program reports the session lost it retries the same turn with the complete seed.
+A session the provider has compacted is trusted, and older detail is read through tools.
+
+The seed holds these parts, in this order.
 
 1. **Quoted message.**
    Include it in full on any quoted turn, including one in a session that is already open.
@@ -425,7 +434,8 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
 - The hub keeps each topic's title and a one-line current status.
   It updates the status at the end of each turn and reflects renames, merges and archives on the board.
 - At the start of a turn, the topic gets the board entries changed since its last input.
-  A new or reopened session gets a board snapshot in its seed.
+  The topic's own entry carries no status there, because its session has the turns the status comes from.
+  A new session gets a board snapshot in its seed.
   A topic can read more of the board at any time.
 - Every topic can read another topic's recent messages or summary and search across topic history through hub tools.
   If the owner asks to combine work from two topics, either session can read what it needs.

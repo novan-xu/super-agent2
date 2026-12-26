@@ -339,7 +339,8 @@ const Body = z.looseObject({
 const PendingInput = z.object({ id: z.string(), created_at: z.number().int(), body: z.string() });
 const PendingBody = z.object({ brainChoice: BrainChoice.nullable().optional(), delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
 
-const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int() });
+const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int(), turn_seen: z.string().nullable(), entries_seen: z.number().int(), tickets_seen: z.string() });
+const TicketLines = z.record(z.string(), z.string());
 
 const BrainCommandRow = z.object({ conversation_id: z.string(), held: z.number().int(), reported: z.number().int() });
 
@@ -662,7 +663,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     `SELECT e.*, ${placement} FROM ${entrySource}
      WHERE e.conversation_id = ? AND e.hidden = 0 AND (e.seq > ? OR e.turn_id IN (SELECT id FROM turns WHERE conversation_id = ? AND state = 'running')) ORDER BY e.seq`,
   );
-  const selectAfter = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND seq > ? AND hidden = 0 AND (? OR taken IS NOT 0) ORDER BY seq");
+  const selectAfter = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND seq > ? AND hidden = 0 ORDER BY seq");
   const selectWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.taken = 0 ORDER BY e.created_at, e.rowid`);
   const selectTopicWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.conversation_id = ? AND e.taken = 0 ORDER BY e.seq`);
   const selectLastSeq = connection.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM conversation_entries WHERE conversation_id = ?");
@@ -695,19 +696,19 @@ export function createConversationService(options: ConversationServiceOptions): 
     LIMIT 1
   `);
   const isQuiet = (turn: string) => quietTurn.get(turn, turn) !== undefined;
-  const selectSession = connection.prepare("SELECT session, through, memory_seen, memory_offered, board_seen FROM program_sessions WHERE conversation_id = ? AND provider = ?");
+  const selectSession = connection.prepare("SELECT session, through, memory_seen, memory_offered, board_seen, turn_seen, entries_seen, tickets_seen FROM program_sessions WHERE conversation_id = ? AND provider = ?");
   const discardSession = connection.prepare("DELETE FROM program_sessions WHERE conversation_id = ? AND provider = ?");
   const upsertSession = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET session = excluded.session, through = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.through ELSE 0 END, memory_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.memory_seen ELSE 0 END, board_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.board_seen ELSE 0 END, updated_at = excluded.updated_at",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET session = excluded.session, through = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.through ELSE 0 END, memory_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.memory_seen ELSE 0 END, board_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.board_seen ELSE 0 END, turn_seen = CASE WHEN program_sessions.session IS NULL OR program_sessions.session = excluded.session THEN program_sessions.turn_seen END, updated_at = excluded.updated_at",
   );
   const advanceSession = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET through = excluded.through, memory_seen = MAX(program_sessions.memory_seen, program_sessions.memory_offered), board_seen = program_sessions.board_offered, updated_at = excluded.updated_at",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET through = excluded.through, memory_seen = MAX(program_sessions.memory_seen, program_sessions.memory_offered), board_seen = program_sessions.board_offered, turn_seen = ?, entries_seen = program_sessions.entries_offered, tickets_seen = program_sessions.tickets_offered, updated_at = excluded.updated_at",
   );
   const offerContext = connection.prepare(
-    "INSERT INTO program_sessions (conversation_id, provider, session, through, memory_offered, board_offered, updated_at) VALUES (?, ?, NULL, 0, ?, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET memory_offered = excluded.memory_offered, board_offered = excluded.board_offered",
+    "INSERT INTO program_sessions (conversation_id, provider, session, through, turn_seen, memory_offered, board_offered, entries_offered, tickets_offered, updated_at) VALUES (?, ?, NULL, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT (conversation_id, provider) DO UPDATE SET turn_seen = excluded.turn_seen, memory_offered = excluded.memory_offered, board_offered = excluded.board_offered, entries_offered = excluded.entries_offered, tickets_offered = excluded.tickets_offered",
   );
-  const seeMemory = connection.prepare(
-    "UPDATE program_sessions SET memory_seen = MAX(memory_seen, ?) WHERE conversation_id = ? AND provider = ?",
+  const offerMemory = connection.prepare(
+    "UPDATE program_sessions SET memory_offered = MAX(memory_offered, ?) WHERE conversation_id = ? AND provider = ?",
   );
   const selectConsumedSeq = connection.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM conversation_entries WHERE conversation_id = ? AND taken IS NOT 0");
   const insertBrainCommand = connection.prepare(
@@ -1127,7 +1128,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       finishTurn.run(outcome, reason, clock.now(), id);
       topics.finish(turn.conversation, id, outcome);
       if (applied && mailReviewOf(turn.conversation, id) === undefined) {
-        advanceSession.run(turn.conversation, turn.provider, SeqRow.parse(selectConsumedSeq.get(turn.conversation)).seq, clock.now());
+        advanceSession.run(turn.conversation, turn.provider, SeqRow.parse(selectConsumedSeq.get(turn.conversation)).seq, clock.now(), id);
       }
       updateWorkState.run(runningTurnOf(turn.conversation) === undefined ? "idle" : "working", clock.now(), turn.conversation);
       corrections.archiveAfterTurn(turn.conversation);
@@ -1144,9 +1145,9 @@ export function createConversationService(options: ConversationServiceOptions): 
     corrections.finishOfflineMerges();
   };
 
-  const history = (conversation: string, through: number, exclude: ReadonlySet<string>, includeWaiting: boolean): HistoryItem[] =>
+  const history = (conversation: string, through: number, exclude: ReadonlySet<string>): HistoryItem[] =>
     selectAfter
-      .all(conversation, through, Number(includeWaiting))
+      .all(conversation, through)
       .map((row) => EntryRow.parse(row))
       .filter((row) => !exclude.has(row.id))
       .map(toHistoryItem);
@@ -1264,7 +1265,7 @@ export function createConversationService(options: ConversationServiceOptions): 
           ? markTaken.get(message.turn, message.input, message.conversation) : undefined;
         if (turn !== undefined && entry !== undefined) {
           if (message.memoryRevision !== undefined) {
-            seeMemory.run(message.memoryRevision, message.conversation, turn.provider);
+            offerMemory.run(message.memoryRevision, message.conversation, turn.provider);
           }
           emitEntry(z.string().parse(entry["id"]));
           if (wasQuiet && !isQuiet(turn.id)) {
@@ -1395,15 +1396,18 @@ export function createConversationService(options: ConversationServiceOptions): 
         const given = session?.session ?? null;
         const memory = options.memory;
         const structured = message.seed !== undefined;
-        const snapshot = structured && !message.steer && (message.seed || given === null);
+        const turnSeen = session?.turn_seen ?? null;
+        const snapshot = structured && !message.steer && (message.seed || given === null || turnSeen === null);
+        const seen = snapshot || message.steer || !structured || session === undefined || turnSeen === null ? undefined
+          : { turn: turnSeen, entries: session.entries_seen, tickets: TicketLines.parse(JSON.parse(session.tickets_seen)) };
         const memoryRevision = memory?.revision() ?? 0;
-        const memorySeen = session === undefined || (given === null && !message.steer) ? null
+        const memorySeen = session === undefined || snapshot || (given === null && !message.steer) ? null
           : Math.max(session.memory_seen, message.steer ? session.memory_offered : 0);
-        const changedMemory = memory?.brief(message.conversation, memorySeen) ?? null;
-        const brief = changedMemory ?? (snapshot ? memory?.brief(message.conversation, null) ?? null : null);
+        const brief = memory?.brief(message.conversation, memorySeen) ?? null;
         const board = structured && !message.steer ? topics.board(snapshot ? 0 : (session?.board_seen ?? 0)) : [];
         if (!message.steer && get(message.conversation) !== undefined) {
-          offerContext.run(message.conversation, message.provider, memoryRevision, board.at(-1)?.revision ?? session?.board_seen ?? 0, clock.now());
+          offerContext.run(message.conversation, message.provider, snapshot ? null : turnSeen, memoryRevision, board.at(-1)?.revision ?? session?.board_seen ?? 0,
+            SeqRow.parse(selectConsumedSeq.get(message.conversation)).seq, JSON.stringify(topics.openTicketLines()), clock.now());
         }
         const exclude = new Set(message.exclude);
         const prepared: Prepared = {
@@ -1411,10 +1415,11 @@ export function createConversationService(options: ConversationServiceOptions): 
           request: message.request,
           session: given,
           ...(topic?.["needs_classification"] === 1 ? { classificationPrompt } : {}),
-          history: snapshot || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude, !structured),
+          history: structured || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude),
           memory: brief,
           ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true) } : {}),
-          ...(structured && !message.steer ? { board: board.map(({ revision: _, ...entry }) => entry) } : {}),
+          ...(seen === undefined ? {} : { changes: topics.seed(message.conversation, exclude, message.continuing === true, seen) }),
+          ...(structured && !message.steer ? { board: board.map(({ revision: _, ...entry }) => seen !== undefined && entry.id === message.conversation ? { ...entry, status: "" } : entry) } : {}),
           ...(!message.steer && topic?.["title_origin"] === "automatic" ? { automaticTitle: true as const } : {}),
           ...(message.steer ? { memoryRevision } : {}),
         };
