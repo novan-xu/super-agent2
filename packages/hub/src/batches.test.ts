@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "@super-agent2/catalog";
 import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createBoard } from "./board.js";
@@ -305,7 +306,8 @@ it("reports automatic starts after defaults and posts only a notice for a late l
   expect(read(late.id).state).toBe("working");
   const entries = hub.database.connection.prepare("SELECT kind, body FROM conversation_entries WHERE kind IN ('notice', 'chains')").all();
   expect(entries.some((entry) => entry["kind"] === "chains")).toBe(false);
-  expect(entries.some((entry) => String(entry["body"]).includes(batch(first)))).toBe(true);
+  const notice = text("conversation.chains.auto", { batch: 1, ticket: late.code });
+  expect(entries.some((entry) => String(entry["body"]).includes(notice))).toBe(true);
 });
 
 it("keeps both lanes in their repository batches when waiting for deployment across repositories", async () => {
