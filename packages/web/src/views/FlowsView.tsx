@@ -248,6 +248,7 @@ export function FlowsView({ projects, selected, localProjects, machines, awaitin
     return () => { live = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [api]);
 
+  const settled = useMemo(() => new Map<string, FlowDefinition>(), [api]);
   const load = useCallback(async (id: string, refreshClean: boolean) => {
     if (activeFlow.current !== id) return;
     const request = ++loadRequest.current;
@@ -259,13 +260,21 @@ export function FlowsView({ projects, selected, localProjects, machines, awaitin
       return;
     }
     const found = answer.value.flow;
-    const revisions = await Promise.all(found.revisions.map((revision) => api.revision(id, revision.revision)));
-    if (activeFlow.current !== id || request !== loadRequest.current) return;
     const map = new Map<number, FlowDefinition>();
-    for (const revision of revisions) {
-      if (!revision.ok) { setUnread({ flow: id, state: "failed" }); return; }
-      map.set(revision.value.revision.revision, revision.value.revision.definition);
-    }
+    let unreadable = false;
+    await Promise.all(found.revisions.map(async ({ revision }) => {
+      const key = `${id}/${revision}`;
+      let definition = settled.get(key);
+      if (definition === undefined) {
+        const read = await api.revision(id, revision);
+        if (!read.ok) { unreadable = true; return; }
+        definition = read.value.revision.definition;
+        if (read.value.revision.state !== "pending") settled.set(key, definition);
+      }
+      map.set(revision, definition);
+    }));
+    if (activeFlow.current !== id || request !== loadRequest.current) return;
+    if (unreadable) { setUnread({ flow: id, state: "failed" }); return; }
     setUnread(undefined);
     setDetail(found);
     setAllFlows((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? found : item) : [...current, found]);
@@ -279,7 +288,7 @@ export function FlowsView({ projects, selected, localProjects, machines, awaitin
       loadedFlow.current = id;
       setBase(draft?.base ?? found.latestRevision);
     }
-  }, [api]);
+  }, [api, settled]);
 
   useEffect(() => {
     if (flow === undefined) { loadRequest.current++; setDetail(null); loadedFlow.current = null; setBase(null); dispatch({ type: "load", definition: emptyDefinition }); return; }

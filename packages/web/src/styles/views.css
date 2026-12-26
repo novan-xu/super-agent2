@@ -170,9 +170,3 @@
 .remote-peer strong { flex: 1; }
 .remote-state { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; color: var(--muted); }
 .remote-return { max-width: min(232px, 55vw); white-space: nowrap; }
-
-.waiting-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}

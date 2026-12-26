@@ -5,7 +5,7 @@ import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, workbenc
 import { moveSidebarEntry, sidebarEntries } from "./sidebar-order.js";
 import { repositoryOptions } from "./RepositoryFilter.js";
 import { ConversationView } from "./ConversationView.js";
-import { TopicActionDialog } from "./TopicActions.js";
+import { TopicActionDialog } from "./TopicActionDialog.js";
 
 const now = new Date(2026, 10, 18, 12).getTime();
 const topic = (id: string, title: string, repository: string | null, working = false): Conversation =>
@@ -71,18 +71,18 @@ describe("the conversation page", () => {
 
   it("offers a new topic in the move dialog even if there are no existing destinations", () => {
     const render = (topics: readonly Conversation[]) => renderToStaticMarkup(
-      <TopicActionDialog edit={{ source: project.id, message: "direct" }} list={topics} actions={topicActions} done={ignore} />,
+      <TopicActionDialog edit={{ source: project.id, message: "direct" }} list={topics} actions={topicActions} done={ignore} now={now} awaiting={new Set()} />,
     );
-    expect(render([project])).toContain('<option value=":new">新话题</option>');
+    expect(render([project])).toContain("<strong>新话题</strong>");
     const html = render([project, daily]);
-    expect(html).toContain('<option value=":new">新话题</option>');
-    expect(html).toContain('<option value="daily">Weekly planning</option>');
-    expect(html).not.toContain('<option value="code">');
+    expect(html).toContain("<strong>新话题</strong>");
+    expect(html).toContain('data-topic="daily"');
+    expect(html).not.toContain('data-topic="code"');
   });
 
   it("offers undo in the destination topic's actions when it has a recorded merge", () => {
     const render = (topic: Conversation) => renderToStaticMarkup(
-      <TopicActionDialog edit={{ topic }} list={list} actions={topicActions} done={ignore} />,
+      <TopicActionDialog edit={{ topic }} list={list} actions={topicActions} done={ignore} now={now} awaiting={new Set()} />,
     );
     expect(render(project)).not.toContain("撤销合并");
     expect(render({ ...project, mergedSources: [{ id: "old", title: "Old topic" }] })).toContain("撤销合并");

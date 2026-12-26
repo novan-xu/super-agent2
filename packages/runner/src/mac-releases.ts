@@ -2,6 +2,7 @@ import type { ProgramId } from "@super-agent2/protocol";
 import { parse } from "yaml";
 import { z } from "zod";
 import type { AppSystem, MacBundle } from "./desktop-apps.js";
+import { explain, type Explanation, UpdateError } from "./update-reason.js";
 
 const openAI = "https://persistent.oaistatic.com/codex-app-prod/";
 const claude = "https://downloads.claude.ai/releases/darwin/";
@@ -17,15 +18,15 @@ export const macVendors = {
 
 const deepSeekFeed = (arch: string) => `${deepSeek}feeds/mac-${arch}/`;
 
-export function macVendorProblem(program: ProgramId, bundle: MacBundle, arch: string): string | undefined {
+export function macVendorProblem(program: ProgramId, bundle: MacBundle, arch: string): Explanation | undefined {
   const vendor = macVendors[program];
-  if (bundle.team !== vendor.team) return `Expected Apple team ${vendor.team} for ${vendor.id}, found ${bundle.team ?? "no team"}`;
-  if (arch !== "arm64" && (arch !== "x64" || program === "codex")) return `No verified ${arch} archive for ${vendor.id}`;
-  if (program === "antigravity" && bundle.feed !== antigravity) return "The installed Antigravity update feed does not match Google's manifest";
-  if (program === "dsh" && (bundle.feed !== deepSeekFeed(arch) || bundle.channel !== "stable")) {
-    return `Expected DeepSeek's stable mac-${arch} feed in app-update.yml`;
+  if (bundle.team !== vendor.team) {
+    return bundle.team === undefined ? explain("noTeam", { team: vendor.team, id: vendor.id }) : explain("wrongTeam", { team: vendor.team, id: vendor.id, found: bundle.team });
   }
-  if (bundle.version === null) return "The installed app version cannot be read";
+  if (arch !== "arm64" && (arch !== "x64" || program === "codex")) return explain("noArchitecture", { arch, id: vendor.id });
+  if (program === "antigravity" && bundle.feed !== antigravity) return explain("antigravityFeed");
+  if (program === "dsh" && (bundle.feed !== deepSeekFeed(arch) || bundle.channel !== "stable")) return explain("harnessFeed", { arch });
+  if (bundle.version === null) return explain("noAppVersion");
   return undefined;
 }
 
@@ -57,7 +58,7 @@ export async function macRelease(system: AppSystem, program: ProgramId, installe
     signal: AbortSignal.timeout(30_000), redirect: "error",
     headers: program === "antigravity" ? { "x-app-version": installed } : {},
   });
-  if (!response.ok) throw new Error(`The update feed answered HTTP ${response.status}`);
+  if (!response.ok) throw new UpdateError("feedHttp", { status: String(response.status) });
   if (program === "codex") {
     const xml = await response.text();
     for (const [item] of xml.matchAll(/<item>[\s\S]*?<\/item>/g)) {
@@ -81,5 +82,5 @@ export async function macRelease(system: AppSystem, program: ProgramId, installe
     });
     if (file) return { version, ...file };
   }
-  throw new Error(`No matching ${arch} ZIP in the ${macVendors[program].route} feed`);
+  throw new UpdateError("noArchive", { arch, route: macVendors[program].route });
 }

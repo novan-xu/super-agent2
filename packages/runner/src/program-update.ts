@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { repairExecutable, selfUpdateFolders, selfUpdateFor, selfUpdateLeftovers } from "./program-update-self.js";
 import { repairPackage, replacePackage, sweepLeftovers } from "./program-update-npm.js";
-import { failureReason, RestoreFailed, shortError } from "./program-restore.js";
+import { RestoreFailed, shortError } from "./program-restore.js";
 import { gt, valid } from "semver";
 import { defaultProgramAutoUpdate, type ProgramAutoUpdate, programCheckHours, type ProgramId, type ProgramReport, type ProgramUpdateChange, type ProgramUpdated, type ProgramUpdateEntry, type ProgramUpdates } from "@super-agent2/protocol";
 import { type Attendance, unknownAttendance } from "./attendance.js";
 import { AppReopened, type DesktopApp, type DesktopApps, newerVersion, unnamedRelease } from "./desktop-apps.js";
 import type { ProgramHistoryStore } from "./program-history.js";
 import { CaptureError, type Prober } from "./programs.js";
+import { explain, explainFailure, type Explanation, UpdateError } from "./update-reason.js";
 
 export { newerVersion, shortError };
 
@@ -46,7 +47,7 @@ export interface ProgramUpdateSteps {
 export function systemProgramUpdateSteps(prober: Prober, home = homedir()): ProgramUpdateSteps {
   const verify = async (executable: string) => {
     const output = await prober.capture(executable, ["--version"]);
-    if (!/\b\d+\.\d+\.\d+\b/.test(output)) throw new Error("The updated program did not report a version");
+    if (!/\b\d+\.\d+\.\d+\b/.test(output)) throw new UpdateError("noReportedVersion");
   };
   const runs = (executable: string) => verify(executable).then(() => true, () => false);
   return {
@@ -150,9 +151,8 @@ async function bundledHarnessPath(apps: readonly DesktopApp[], programs: readonl
   return bundle && target === join(bundle, "Contents", "Resources", "runtime", "cli", "bin", "dsh") ? path : undefined;
 }
 
-export function unrecognisedNote(program: ProgramReport): string {
-  const where = `Unrecognised installation channel at ${program.path ?? "unknown path"}`;
-  return program.id === "dsh" ? `${where}; if bundled with DeepSeek Harness Desktop, update through the desktop application` : `${where}; no verified safe updater`;
+export function unrecognisedNote(program: ProgramReport): Explanation {
+  return explain(program.id === "dsh" ? "unrecognisedHarness" : "unrecognised", { path: program.path ?? "?" });
 }
 
 interface Job {
@@ -171,7 +171,7 @@ export function createProgramUpdater(options: {
   settings?: ProgramAutoUpdate | null;
   attendance?: () => Promise<Attendance>;
   history?: ProgramHistoryStore;
-  unsupported?: string;
+  unsupported?: Explanation;
   busy(): number;
   report(): readonly ProgramReport[];
   reprobe(): Promise<void>;
@@ -226,7 +226,7 @@ export function createProgramUpdater(options: {
     const key = keyOf(kind, program);
     const previous = entries.get(key);
     if (previous === undefined) return;
-    entries.set(key, { ...previous, ...change });
+    entries.set(key, { ...previous, ...("reason" in change ? { reasonParts: undefined } : {}), ...change });
     options.changed();
   };
   const settle = (kind: ProgramUpdateEntry["kind"], program: ProgramId, change: Partial<ProgramUpdateEntry>) => {
@@ -244,7 +244,7 @@ export function createProgramUpdater(options: {
       const version = program.version;
       const route = program.update?.channel ?? previous?.route ?? null;
       entries.set(key, previous === undefined
-        ? { kind: "cli", program: program.id, name: engineNames[program.id], version, available: null, state: options.unsupported === undefined ? "unchecked" : "unsupported", reason: options.unsupported ?? null, route, at: null }
+        ? { kind: "cli", program: program.id, name: engineNames[program.id], version, available: null, state: options.unsupported === undefined ? "unchecked" : "unsupported", reason: null, ...options.unsupported, route, at: null }
         : { ...previous, version, route });
     }
     for (const app of detected) {
@@ -253,15 +253,15 @@ export function createProgramUpdater(options: {
       const previous = entries.get(key);
       const base = { kind: "app" as const, program: app.program, name: app.name, version: app.version, route: app.route, open: app.open };
       entries.set(key, previous === undefined
-        ? { ...base, available: null, state: app.unsupported === undefined ? "unchecked" : "unsupported", reason: app.unsupported ?? null, at: null }
-        : { ...previous, ...base, ...(app.unsupported === undefined || previous.state === "queued" || previous.state === "updating" ? {} : { state: "unsupported" as const, reason: app.unsupported }) });
+        ? { ...base, available: null, state: app.unsupported === undefined ? "unchecked" : "unsupported", reason: null, ...app.unsupported, at: null }
+        : { ...previous, ...base, ...(app.unsupported === undefined || previous.state === "queued" || previous.state === "updating" ? {} : { state: "unsupported" as const, reasonParts: undefined, ...app.unsupported }) });
     }
     for (const key of [...entries.keys()]) if (!seen.has(key)) entries.delete(key);
     const cli = entries.get(keyOf("cli", "dsh"));
     const desktop = entries.get(keyOf("app", "dsh"));
     if (cli && desktop && options.report().some(bundled)) {
-      const { state, available, reason, at } = desktop;
-      entries.set(keyOf("cli", "dsh"), { ...cli, route: harnessChannel, state, available, reason, at });
+      const { state, available, reason, reasonParts, at } = desktop;
+      entries.set(keyOf("cli", "dsh"), { ...cli, route: harnessChannel, state, available, reason, reasonParts, at });
     }
   };
   const scheduleWaiting = () => {
@@ -323,13 +323,13 @@ export function createProgramUpdater(options: {
       const update = await options.steps.check(program);
       pendingRecovery.delete(program.id);
       if (update === undefined) {
-        settle("cli", program.id, { state: "unsupported", reason: unrecognisedNote(program), route: null });
+        settle("cli", program.id, { state: "unsupported", ...unrecognisedNote(program), route: null });
         return;
       }
       const route = update.channel ?? "npm";
       options.log(`${program.id} update channel: ${route}`);
       if (program.version === null) {
-        settle("cli", program.id, { state: "unsupported", reason: "The installed version could not be read", route, available: update.latest });
+        settle("cli", program.id, { state: "unsupported", ...explain("noInstalledVersion"), route, available: update.latest });
         return;
       }
       if (update.latest !== null && !newer(program.version, update.latest)) {
@@ -348,24 +348,24 @@ export function createProgramUpdater(options: {
         options.log(`Updating ${program.id} from ${program.version} to ${update.latest ?? "vendor stable"} failed: ${String(error)}`);
         if (error instanceof RestoreFailed) pendingRecovery.add(program.id);
         await options.reprobe().catch(() => undefined);
-        settle("cli", program.id, { state: "failed", reason: failureReason(error), route, available: update.latest });
+        settle("cli", program.id, { state: "failed", ...explainFailure(error), route, available: update.latest });
       }
     } catch (error) {
       if (error instanceof RestoreFailed) pendingRecovery.add(program.id);
       options.log(`Checking ${program.id} for updates failed: ${String(error)}`);
-      settle("cli", program.id, { state: "failed", reason: error instanceof RestoreFailed ? failureReason(error) : `Could not check for an update: ${shortError(error)}` });
+      settle("cli", program.id, { state: "failed", ...(error instanceof RestoreFailed ? explainFailure(error) : explain("checkFailed", {}, error)) });
     }
   };
-  const refusal = (app: DesktopApp) => `${app.name} did not quit and was left running`;
+  const refusal = (app: DesktopApp) => explain("didNotQuit", { name: app.name });
   const updateApp = async (app: DesktopApp, quit: boolean, automatic: boolean): Promise<boolean> => {
     const apps = options.apps!;
     if (app.unsupported !== undefined) {
-      settle("app", app.program, { state: "unsupported", reason: app.unsupported });
+      settle("app", app.program, { state: "unsupported", ...app.unsupported });
       return false;
     }
     const route = apps.route(app);
     if (route === undefined) {
-      settle("app", app.program, { state: "unsupported", reason: "No verified update route for this installation" });
+      settle("app", app.program, { state: "unsupported", ...explain("noRoute") });
       return false;
     }
     settle("app", app.program, { state: "updating", at: null });
@@ -373,11 +373,11 @@ export function createProgramUpdater(options: {
     try {
       release = await route.latest();
     } catch (error) {
-      settle("app", app.program, { state: "failed", reason: `Could not check for an update: ${shortError(error)}` });
+      settle("app", app.program, { state: "failed", ...explain("checkFailed", {}, error) });
       return false;
     }
     if (release === null) {
-      settle("app", app.program, { state: "unsupported", reason: "The update source did not name a version" });
+      settle("app", app.program, { state: "unsupported", ...explain("noVersion") });
       return false;
     }
     const latest = release === unnamedRelease ? null : release;
@@ -389,14 +389,14 @@ export function createProgramUpdater(options: {
     if (app.open) {
       if (!automatic) askedToWait.add(app.program);
       if (!quit && !(automatic && settings?.openApps === "idle" && mayAsk(app.program) && unattended(await attendance()))) {
-        const refused = mayAsk(app.program) ? null : refusal(app);
-        settle("app", app.program, { state: "waiting", available: latest, reason: refused });
+        const refused = mayAsk(app.program) ? undefined : refusal(app);
+        settle("app", app.program, { state: "waiting", available: latest, ...refused });
         return false;
       }
       options.log(`Asking ${app.name} to quit before updating it`);
       if (!await apps.quit(app).catch(() => false)) {
         refusedAt.set(app.program, now());
-        settle("app", app.program, { state: "waiting", available: latest, reason: refusal(app) });
+        settle("app", app.program, { state: "waiting", available: latest, ...refusal(app) });
         return false;
       }
       refusedAt.delete(app.program);
@@ -420,7 +420,7 @@ export function createProgramUpdater(options: {
         return false;
       }
       options.log(`Updating ${app.name} failed: ${String(error)}`);
-      settle("app", app.program, { state: "failed", available: latest, reason: failureReason(error) });
+      settle("app", app.program, { state: "failed", available: latest, ...explainFailure(error) });
       return false;
     } finally {
       if (reopen) await apps.start(app).catch((error: unknown) => options.log(`Could not reopen ${app.name}: ${shortError(error)}`));
@@ -448,7 +448,7 @@ export function createProgramUpdater(options: {
     if (options.unsupported !== undefined) {
       const ids = jobs.splice(0).map((job) => job.id).filter((id) => id !== null);
       sync();
-      for (const entry of entries.values()) settle(entry.kind, entry.program, { state: "unsupported", reason: options.unsupported });
+      for (const entry of entries.values()) settle(entry.kind, entry.program, { state: "unsupported", ...options.unsupported });
       if (ids.length > 0) Object.assign(status, { state: "idle", finished: ids.at(-1)!, at: now() });
       options.changed();
       return;
