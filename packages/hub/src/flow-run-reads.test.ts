@@ -40,7 +40,6 @@ function definition(title: string, trigger: FlowTrigger): FlowDefinition {
   };
 }
 
-// Every statement that runs against the work events, with the indexes SQLite searches them by.
 function watchWorkEventReads(running: Hub): () => string[] {
   const all = vi.spyOn(StatementSync.prototype, "all");
   const get = vi.spyOn(StatementSync.prototype, "get");

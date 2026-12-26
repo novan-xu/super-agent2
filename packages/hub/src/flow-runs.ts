@@ -33,7 +33,6 @@ type RunRow = z.infer<typeof RunRow>;
 const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
 const DecisionRow = z.object({ id: z.string(), approved: z.number().int(), comment: z.string().nullable() });
 
-// A run holds about a thousand work events and only a few of these, so every read goes through the partial index that holds just them.
 export const flowWorkEvents = `FROM ticket_work_events INDEXED BY ticket_work_events_for_flows
   WHERE ticket_id = ? AND json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals')`;
 export const listedRuns = 50;

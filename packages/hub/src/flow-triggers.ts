@@ -68,7 +68,6 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   const setState = connection.prepare("UPDATE flow_triggers SET state = ?, next_at = ?, pending_at = NULL WHERE flow = ? AND node = ?");
   const markPending = connection.prepare("UPDATE flow_triggers SET pending_at = coalesce(pending_at, ?) WHERE flow = ? AND node = ? AND state = 'active'");
   const activeFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers WHERE state = 'active'");
-  // The finished runs the run list shows that this trigger has not registered, so an idle pass reads no run at all.
   const newRuns = connection.prepare(`SELECT r.ticket FROM (SELECT ticket, created_at FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT ${listedRuns}) r
     JOIN tickets t ON t.id = r.ticket
     WHERE r.created_at >= ? AND t.state IN ('delivered', ?)
