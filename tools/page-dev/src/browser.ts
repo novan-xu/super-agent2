@@ -109,6 +109,23 @@ async function openAggregateOnPhone(page: Page, width: Width): Promise<void> {
   if (await all.isVisible()) await all.click();
 }
 
+async function drawEntriesOnScreen(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    let settled: string | null = null;
+    for (let frame = 0; frame < 120; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const shown = [...document.querySelectorAll(".stream-item[data-settled], .work-item[data-sized]")]
+        .map((item) => ({ item, box: item.getBoundingClientRect() }))
+        .filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight);
+      const drawn = shown.every(({ item }) => item.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) !== false);
+      const places = JSON.stringify(shown.map(({ box }) => [box.top, box.height]));
+      if (drawn && places === settled) return;
+      settled = drawn ? places : null;
+    }
+    throw new Error("The entries on screen did not finish drawing");
+  });
+}
+
 async function loadImages(images: Locator): Promise<void> {
   await images.evaluateAll((elements) => Promise.all(elements.map(async (element) => {
     if (!(element instanceof HTMLImageElement)) return;
@@ -2938,6 +2955,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           }
         }
       });
+      await drawEntriesOnScreen(page);
       await page.screenshot({ path: file, animations: "allow" });
       process.stdout.write(`Saved ${file}\n`);
     }
