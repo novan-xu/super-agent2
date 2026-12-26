@@ -343,7 +343,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (caughtUp.current === connections) return;
     caughtUp.current = connections;
     if (flow === undefined) return;
-    void load(flow, "clean");
+    void load(flow, true);
     void loadRuns(flow);
     void loadProposals(flow);
   }, [connections, flow, load, loadRuns, loadProposals]);
