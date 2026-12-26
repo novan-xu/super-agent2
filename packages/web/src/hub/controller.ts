@@ -421,8 +421,8 @@ export class PageController {
     return "saved";
   }
 
-  async messageTicket(ticket: number, text: string, attachments: readonly string[] = []): Promise<boolean> {
-    const sent = await this.options.api.messageWorker(ticket, text, attachments);
+  async messageTicket(ticket: number, text: string, attachments: readonly string[] = [], id?: string): Promise<boolean> {
+    const sent = await this.limited((signal) => this.options.api.messageWorker(ticket, text, attachments, { id, signal }));
     if (!sent.ok) {
       this.options.onFailure(sent.error);
       return false;

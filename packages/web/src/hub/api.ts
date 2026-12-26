@@ -186,7 +186,8 @@ export const hubApi = {
   history: (page: HistoryRequest) => call(historyPath(page), TicketHistory),
   ticket: (id: number) => call(`/api/tickets/${id}`, TicketDetail),
   work: (id: number, after: number) => call(`/api/tickets/${id}/work?after=${after}`, WorkEventList),
-  messageWorker: (id: number, text: string, attachments: readonly string[] = []) => call(`/api/tickets/${id}/messages`, WorkerMessageResponse, { text, attachments }),
+  messageWorker: (ticket: number, text: string, attachments: readonly string[] = [], { id, signal }: Pick<SendAttempt, "id" | "signal"> = {}) =>
+    call(`/api/tickets/${ticket}/messages`, WorkerMessageResponse, { id, text, attachments }, "POST", signal),
   createAttachment: (name: string, size: number, mediaType: string) => call(attachmentsPath, AttachmentUpload, { name, size, mediaType }),
   uploadState: (id: string) => call(`${attachmentResource(id)}/upload`, AttachmentUpload),
   uploadPart: (id: string, offset: number, part: Blob) => uploadPart(id, offset, part),

@@ -180,6 +180,22 @@ export function declaredOn(project: Pick<LocalProject, "id" | "path" | "machines
   return undefined;
 }
 
+export function lastDeclared(project: Pick<LocalProject, "id" | "path" | "machines" | "active">, statuses: readonly MachineStatus[]): LocalProjectDeclared | undefined {
+  const current = declaredOn(project, statuses);
+  if (current !== undefined) return current;
+  for (const status of statuses) {
+    const declared = status.report?.localProjects?.find((reach) => reach.id === project.id && reach.path === project.path)?.declared;
+    if (declared !== undefined) return declared;
+  }
+  return undefined;
+}
+
+export function projectOutputPath(declared: LocalProjectDeclared | undefined, workstream: string | undefined, path: string): string | undefined {
+  const known = declared === undefined ? [] : knownWorkstreams(declared);
+  const named = workstream === projectLevel ? undefined : workstream;
+  return projectWatchPath(declared, named ?? (known.length === 1 ? known[0]!.id : undefined), undefined, path);
+}
+
 export function projectWatchPath(declared: LocalProjectDeclared | undefined, workstream: string | undefined, source: string | undefined, path: string): string | undefined {
   const inner = path.replace(/^\/+/, "");
   const join = (base: string) => [base, inner].filter((part) => part !== "" && part !== ".").join("/").replace(/\/\.(?=\/|$)/g, "");

@@ -46,7 +46,6 @@ export interface Brain {
   status(): BrainProviders;
   setModels(provider: Provider, models: ProgramModel[]): void;
   readonly providers: ProviderChoice;
-  maintenance(action: () => Promise<void>): Promise<void>;
   settled(): Promise<void>;
   close(): Promise<void>;
 }
@@ -232,8 +231,6 @@ export function createBrain(options: BrainOptions): Brain {
   let arrivals = 0;
   let cancelIdle: (() => void) | undefined;
   let closing = false;
-  let maintenance: { action: () => Promise<void>; done: () => void } | undefined;
-  let maintaining = false;
 
   const track = (promise: Promise<void>) => {
     const tracked = promise.catch(() => undefined).finally(() => work.delete(tracked));
@@ -765,32 +762,10 @@ export function createBrain(options: BrainOptions): Brain {
     pump();
   };
 
-  const tryMaintenance = () => {
-    if (closing || maintaining || maintenance === undefined || [...states.values()].some((state) => state.turn !== undefined)) {
-      return;
-    }
-    const task = maintenance;
-    maintenance = undefined;
-    maintaining = true;
-    for (const state of states.values()) {
-      dropLive(state);
-    }
-    track((async () => {
-      try {
-        await Promise.all([...work]);
-        await task.action();
-      } finally {
-        maintaining = false;
-        task.done();
-        pump();
-      }
-    })());
-  };
-
   const pump = () => {
     cancelIdle?.();
     cancelIdle = undefined;
-    if (closing || maintaining) {
+    if (closing) {
       return;
     }
     for (const state of states.values()) {
@@ -804,10 +779,6 @@ export function createBrain(options: BrainOptions): Brain {
         pause.acknowledged = true;
         transport.send({ type: "topic.paused", conversation: state.id, merge: pause.merge });
       }
-    }
-    if (maintenance !== undefined) {
-      tryMaintenance();
-      return;
     }
     const now = options.clock.now();
     for (const state of states.values()) {
@@ -856,14 +827,6 @@ export function createBrain(options: BrainOptions): Brain {
 
   return {
     providers,
-    maintenance: (action) => new Promise<void>((done) => {
-      if (closing || maintenance !== undefined || maintaining) {
-        done();
-        return;
-      }
-      maintenance = { action, done };
-      pump();
-    }),
     status,
     setModels: (provider, models) => {
       catalogs.set(provider, models);
@@ -919,8 +882,6 @@ export function createBrain(options: BrainOptions): Brain {
     close: async () => {
       closing = true;
       cancelIdle?.();
-      maintenance?.done();
-      maintenance = undefined;
       for (const state of states.values()) {
         state.turn?.cancelInterruptDeadline?.();
         dropLive(state);
