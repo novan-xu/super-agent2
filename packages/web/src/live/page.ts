@@ -1,4 +1,4 @@
-import type { BoardUpdate, FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationDetail, ConversationEntry, ConversationList, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged } from "@super-agent2/protocol";
+import type { BoardUpdate, FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationDetail, ConversationEntry, ConversationList, PeerStatus, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged } from "@super-agent2/protocol";
 import type { SocketStatus } from "../hub/socket.js";
 import { type ConversationState, emptyConversation, receive, receiveDetail, receiveOwn } from "./conversation.js";
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
@@ -26,7 +26,6 @@ export interface PageState {
   readonly memory: MemoryState;
   readonly settings: SettingsSnapshot | null;
   readonly allowance: AllowanceReport | null;
-  readonly schedules: SchedulesUpdate | null;
   readonly todosChanged?: TodoChanged;
   readonly board?: BoardUpdate;
   readonly flowsChanged?: FlowsUpdate;
@@ -56,7 +55,7 @@ export type PageAction =
   | { readonly type: "history.more.failed"; readonly applied: string }
   | { readonly type: "settings"; readonly settings: SettingsSnapshot };
 
-export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
+export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null };
 
 function updatedBrain(current: BrainStatus, update: BrainStatus): BrainStatus {
   return current.linked === update.linked && current.model === update.model ? current : update;
@@ -154,7 +153,7 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       if (message.type === "hello" && state.peers !== undefined) return { ...state, peers: [] };
       if (message.type === "peers") return { ...state, peers: message.peers };
       if (message.type === "allowance") return { ...state, allowance: message.allowance };
-      if (message.type === "schedules.changed") return { ...state, schedules: message };
+      if (message.type === "schedules.changed") return state;
       if (message.type === "todos.changed") return { ...state, todosChanged: message };
       if (message.type === "flows.changed") return { ...state, flowsChanged: message };
       if (message.type === "settings") {

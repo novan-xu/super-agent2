@@ -24,6 +24,24 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("transfer dates", () => {
+  it("are written in Chinese whatever the browser's language is", async () => {
+    const at = Date.UTC(2026, 10, 19, 8, 30);
+    const file = { id: "a".repeat(32), name: "plan.txt", size: 3, mediaType: "text/plain" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [{ seq: 1, text: "hello", device: "phone", at, files: [file] }], more: false })));
+    const local = Date.prototype.toLocaleString;
+    const spy = vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+      return local.call(this, locales ?? "en-US", options);
+    });
+    await act(async () => root.render(<HeaderSlot.Provider value={header}><TransferView /></HeaderSlot.Provider>));
+    await act(async () => header.querySelector<HTMLButtonElement>(".transfer-files-button")!.click());
+    const chinese = local.call(new Date(at), "zh-CN");
+    expect(host.querySelector(".msg-who time")?.textContent).toBe(chinese);
+    expect(host.querySelector(".transfer-file-row time")?.textContent).toBe(chinese);
+    spy.mockRestore();
+  });
+});
+
 describe("the transfer page top", () => {
   it("puts the recent files button in the conversation header row and adds no bar of its own", async () => {
     await act(async () => root.render(<HeaderSlot.Provider value={header}><TransferView /></HeaderSlot.Provider>));

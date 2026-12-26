@@ -215,6 +215,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     return () => { live = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [api]);
 
+  const settled = useMemo(() => new Map<string, FlowDefinition>(), [api]);
   const load = useCallback(async (id: string, force: boolean | "clean") => {
     if (activeFlow.current !== id) return;
     const request = ++loadRequest.current;
@@ -222,10 +223,19 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (activeFlow.current !== id || request !== loadRequest.current) return;
     if (!answer.ok) { setDetail(null); return; }
     const found = answer.value.flow;
-    const revisions = await Promise.all(found.revisions.map((revision) => api.revision(id, revision.revision)));
-    if (activeFlow.current !== id || request !== loadRequest.current) return;
     const map = new Map<number, FlowDefinition>();
-    for (const revision of revisions) if (revision.ok) map.set(revision.value.revision.revision, revision.value.revision.definition);
+    await Promise.all(found.revisions.map(async ({ revision }) => {
+      const key = `${id}/${revision}`;
+      let definition = settled.get(key);
+      if (definition === undefined) {
+        const read = await api.revision(id, revision);
+        if (!read.ok) return;
+        definition = read.value.revision.definition;
+        if (read.value.revision.state !== "pending") settled.set(key, definition);
+      }
+      map.set(revision, definition);
+    }));
+    if (activeFlow.current !== id || request !== loadRequest.current) return;
     setDetail(found);
     setAllFlows((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? found : item) : [...current, found]);
     setDefinitions(map);
@@ -236,7 +246,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       loadedFlow.current = id;
       setBase(found.latestRevision);
     }
-  }, [api]);
+  }, [api, settled]);
 
   useEffect(() => {
     if (flow === undefined) { loadRequest.current++; setDetail(null); loadedFlow.current = null; setBase(null); dispatch({ type: "load", definition: emptyDefinition }); return; }

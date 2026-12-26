@@ -148,6 +148,31 @@ it("updates all machines or one, and quits an open app only after confirmation",
   expect(host.querySelector(".machine-updates")?.textContent).toContain(text("machine.update.outdatedHelp"));
 });
 
+it("shows the runner's fixed reasons in Chinese and keeps the output of commands as it is", async () => {
+  const entry = { kind: "cli" as const, version: "1.0.0", available: null, at };
+  const report = {
+    hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [],
+    programUpdates: { state: "idle" as const, requested: null, finished: null, at: null, entries: [
+      { ...entry, program: "claude" as const, name: "Claude Code", state: "unsupported" as const, route: null,
+        reason: "Android runners do not update programs; update them in Termux", reasonParts: [{ code: "android" as const }] },
+      { ...entry, program: "codex" as const, name: "Codex", state: "failed" as const, route: "npm",
+        reason: "npm ERR! network; the previous version was kept", reasonParts: [{ code: "previousKept" as const }, { raw: "npm ERR! network" }] },
+      { ...entry, program: "dsh" as const, name: "dsh", state: "failed" as const, route: "in-app updater",
+        reason: "Could not check for an update: The update feed answered HTTP 500", reasonParts: [{ code: "checkFailed" as const }, { code: "feedHttp" as const, values: { status: "500" } }] },
+      { ...entry, program: "antigravity" as const, name: "Antigravity CLI", state: "failed" as const, route: null, reason: "a reason from an older runner" },
+    ] },
+  };
+  await show({ view: "settings", section: "machines", detail: "mac" }, settingsSnapshot({ machines: [{ ...machine, report }] }));
+  const shown = host.querySelector(".machine-updates")!.textContent!;
+  expect(shown).toContain("安卓执行器不更新程序，请在 Termux 里更新");
+  expect(shown).toContain("npm ERR! network；已保留原版本");
+  expect(shown).toContain("无法检查更新：更新地址返回 HTTP 500");
+  expect(shown).toContain(text("machine.update.route", { route: text("machine.update.route.inApp") }));
+  expect(shown).toContain("a reason from an older runner");
+  expect(shown).not.toContain("Android runners");
+  expect(shown).not.toContain("previous version was kept");
+});
+
 it("shows automatic updates with their switches, the open-app choice and each machine's last check", async () => {
   const updated = { from: "2.41.1", to: "2.43.0", at, automatic: true };
   const programUpdates = (automatic?: { disabled: boolean; battery: boolean; at: number | null; changes: { kind: "app"; program: "antigravity"; name: string; from: string; to: string; at: number }[] }) => ({

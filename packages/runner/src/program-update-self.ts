@@ -3,8 +3,9 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ProgramReport } from "@super-agent2/protocol";
 import type { Prober } from "./programs.js";
+import { UpdateError } from "./update-reason.js";
 import { lt, valid } from "semver";
-import { discard, move, present, RestoreFailed, unique } from "./program-restore.js";
+import { discard, move, present, RestoreFailed, shortError, unique } from "./program-restore.js";
 
 const savedPrefix = ".sa2-previous-";
 
@@ -40,7 +41,7 @@ export async function repairExecutable(executable: string, runs: (executable: st
   try {
     await putBack(saved, executable);
   } catch (error) {
-    throw new RestoreFailed(new Error("An earlier update did not finish"), error, saved);
+    throw new RestoreFailed(new UpdateError("interrupted"), error, saved);
   }
   await discard(saved);
   return "restored";
@@ -129,7 +130,7 @@ export async function selfUpdateFor(program: ProgramReport, prober: Prober, home
         const output = await prober.capture(executable, ["--version"]);
         const version = /\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/.exec(output)?.[1];
         if (version === undefined || valid(version) === null || lt(version, installed)) {
-          throw new Error(`vendor updater returned an invalid or older version: ${version ?? output}`);
+          throw new UpdateError("badVendorVersion", { version: version ?? shortError(output) });
         }
       } catch (error) {
         try {

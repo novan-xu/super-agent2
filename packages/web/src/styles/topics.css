@@ -32,6 +32,10 @@
 .topic-row-link { text-decoration: none; }
 .topic-row-link:hover { text-decoration: none; }
 .topic-row-link:focus-visible { outline: 0; box-shadow: inset var(--focus-ring); }
+.topic-choice .agent-row { font: inherit; cursor: pointer; }
+.topic-choice .agent-row:focus-visible { outline: 0; box-shadow: inset var(--focus-ring); }
+.topic-row-note.agent-role-badge { flex: none; }
+.topic-destination { justify-content: space-between; min-width: 0; max-width: 100%; }
 .topic-avatar-mark {
   display: grid;
   width: 100%;

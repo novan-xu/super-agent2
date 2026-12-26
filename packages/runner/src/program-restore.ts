@@ -18,13 +18,6 @@ export function shortError(error: unknown): string {
   return line.length > 300 ? `${line.slice(0, 299)}…` : line;
 }
 
-export function failureReason(error: unknown): string {
-  const reason = error instanceof RestoreFailed
-    ? `${shortError(error.original)}; the previous version could not be restored and is kept at ${error.kept}`
-    : `${shortError(error)}; the previous version was kept`;
-  return reason.length > 500 ? `${reason.slice(0, 499)}…` : reason;
-}
-
 export function unique(): string {
   return randomUUID().slice(0, 8);
 }

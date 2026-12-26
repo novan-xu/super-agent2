@@ -216,12 +216,6 @@
 .remote-return { max-width: min(232px, 55vw); white-space: nowrap; }
 
 
-.waiting-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .panel-summary {
   display: flex;
   align-items: center;

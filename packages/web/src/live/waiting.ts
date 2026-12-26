@@ -1,4 +1,4 @@
-import type { WaitingCard } from "@super-agent2/protocol";
+import type { ChoiceChange, StuckAnswer, WaitingCard } from "@super-agent2/protocol";
 import type { Failure } from "../hub/api.js";
 
 export type Verdict = "release" | "refuse" | "resume" | "give-up";
@@ -9,6 +9,14 @@ export interface CardUse {
   readonly step: CardStep;
   readonly verdict: Verdict | null;
   readonly failure: Failure | null;
+}
+
+export interface CardActions {
+  stop(ticket: number): Promise<boolean>;
+  answer(key: string, verdict: Verdict): void;
+  start(keys: readonly string[], fingerprints?: Readonly<Record<string, string>>): void;
+  choose(key: string, change: ChoiceChange): void;
+  answerStuck(key: string, answer: StuckAnswer, words: string): void;
 }
 
 export interface WaitingState {
@@ -37,10 +45,6 @@ export function useOf(state: WaitingState, key: string): CardUse {
 
 export function cardOf(state: WaitingState, key: string): WaitingCard | undefined {
   return state.cards.find((card) => card.key === key);
-}
-
-export function waitingCount(state: WaitingState): number {
-  return state.cards.length;
 }
 
 export function canAnswer(state: WaitingState, key: string): boolean {

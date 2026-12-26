@@ -615,7 +615,7 @@ export class PageController {
     return answer.ok;
   }
 
-  async interrupt(conversation = this.opened): Promise<void> {
+  async interrupt(conversation: string | null = this.opened): Promise<void> {
     if (conversation === null) {
       return;
     }
