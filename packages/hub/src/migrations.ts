@@ -2222,6 +2222,13 @@ export const migrations: readonly Migration[] = [
       connection.prepare("UPDATE inbox_idempotency SET received_at = coalesce((SELECT created_at FROM conversation_entries e WHERE e.id = inbox_idempotency.entry), ?)").run(now);
     },
   },
+  {
+    version: 132,
+    sql: `
+      CREATE INDEX ticket_work_events_for_flows ON ticket_work_events (ticket_id, attempt, seq)
+        WHERE json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals');
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
