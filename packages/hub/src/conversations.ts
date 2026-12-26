@@ -573,7 +573,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     )
     SELECT coalesce((
       SELECT substr(coalesce(
-        nullif(trim(json_extract(body, '$.textZh')), ''), nullif(trim(json_extract(body, '$.text')), ''), json_extract(body, '$.attachments[0].name'),
+        nullif(trim(json_extract(body, '$.textZh')), ''), nullif(trim(json_extract(body, '$.text')), ''), substr(json_extract(body, '$.attachments[0].name'), 1, 240),
         json_extract(body, '$.report.zh'), json_extract(body, '$.title.zh'), json_extract(body, '$.questions[0].prompt'),
         ''
       ), 1, 2000)
