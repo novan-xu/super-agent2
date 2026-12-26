@@ -1484,7 +1484,12 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!parsed.success) return invalid(parsed.error);
         const action = name === "pause_schedule" ? "pause" : name === "resume_schedule" ? "resume" : "delete";
         tools.schedules.requireOwner(writeTurn());
+        const wasPaused = action === "resume" && tools.flows?.get(parsed.data.schedule)?.triggers.some((item) => item.state === "paused");
         if (tools.flowAction?.(parsed.data.schedule, action) !== true) return { text: `There is no schedule or flow ${parsed.data.schedule}.`, isError: true };
+        const triggers = wasPaused ? tools.flows?.get(parsed.data.schedule)?.triggers ?? [] : [];
+        if (triggers.length > 0 && triggers.every((item) => item.state === "completed")) {
+          return { text: `Schedule ${parsed.data.schedule}: its time passed while it was paused, so it did not run and is now completed. Ask the owner for a new time.` };
+        }
         return { text: `Schedule ${parsed.data.schedule}: ${action} applied.` };
       }
       case "answer_worker":
