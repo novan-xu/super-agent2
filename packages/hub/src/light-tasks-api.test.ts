@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { startingEngineTable, filePartBytes, protocolVersion, PushPayload, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
+import { fetchingArticleReason, startingEngineTable, filePartBytes, protocolVersion, PushPayload, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import type { BrainLink } from "./conversations.js";
@@ -59,6 +59,8 @@ let tickWork: () => void;
 let articleServer: Server;
 let wringUrl: string;
 let replyArticle: RequestListener;
+let articleWaits: number[];
+let onArticleWait: () => void;
 let articleRequests: { path: string | undefined; authorization: string | undefined }[];
 let pushes: Buffer[];
 const vapid = generateVapidKeys();
@@ -71,6 +73,10 @@ async function startHub() {
       tickWork = tick;
       return () => undefined;
     },
+    articleWait: async (milliseconds) => {
+      articleWaits.push(milliseconds);
+      onArticleWait();
+    },
     environment: {
       HUB_EXTRA_MCP_SERVERS: JSON.stringify([{ name: "agent_wring", url: wringUrl, secret: "WRING_TOKEN", brain: true, workers: true }]),
       WRING_TOKEN: "example-token",
@@ -79,6 +85,8 @@ async function startHub() {
 }
 
 beforeEach(async () => {
+  articleWaits = [];
+  onArticleWait = () => undefined;
   dataDir = mkdtempSync(join(tmpdir(), "hub-light-tasks-"));
   key = await signingKey("key-1");
   clock = new TestClock();
@@ -874,7 +882,56 @@ describe("light tasks", () => {
     }
   });
 
-  it("ends a failed article fetch through the light-task retry flow without delivering a partial result", async () => {
+  it("delivers an article after Agent_wring answers 503 for 30 seconds, without sending a worker again", async () => {
+    const { link, inputs } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic, article);
+    let down = 30_000;
+    replyArticle = (_request, response) => {
+      if (down > 0) response.writeHead(503).end();
+      else response.writeHead(200, { "content-type": "text/html" }).end(savedHtml);
+    };
+    const seen: unknown[] = [];
+    onArticleWait = () => {
+      down -= articleWaits.at(-1)!;
+      seen.push(hub.tickets.get(ticket.id)?.work);
+      clock.advance(6 * 60_000);
+      tickWork();
+    };
+    run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    const published = articleDelivery(ticket.id);
+    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: null, report, files: [] });
+    await published;
+    expect(articleWaits).toEqual([5_000, 10_000, 20_000]);
+    expect(seen[0]).toMatchObject({ attempt: 1, state: "running", reason: fetchingArticleReason });
+    expect(inputs.filter(({ text }) => text.includes("has been silent"))).toEqual([]);
+    expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "delivered", work: { attempt: 1, state: "finished", reason: null } });
+    expect(run.sent.filter((message) => message.type === "work.task")).toHaveLength(1);
+    expect(await (await get(`/api/tickets/${ticket.id}/files/${product}.html`)).text()).toBe(savedHtml);
+  });
+
+  it("keeps fetching through an outage that drops the connection, at most five minutes apart, and stops with the ticket", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const ticket = await agreed(link, hub.conversations.create().id, article);
+    replyArticle = (_request, response) => {
+      response.destroy();
+    };
+    const stopped = Promise.withResolvers<void>();
+    onArticleWait = () => {
+      if (articleWaits.length === 9) {
+        hub.tickets.stop(ticket.id, { en: "Stopped", zh: "停止" });
+        stopped.resolve();
+      }
+    };
+    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: null, report, files: [] });
+    await stopped.promise;
+    expect(articleWaits).toEqual([5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000, 300_000]);
+    expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "stopped", work: { attempt: 1, state: "stopped" } });
+  });
+
+  it("fails on the first 404 without delivering a partial result", async () => {
     const { link, inputs } = connectBrain();
     const run = connectRunner();
     const topic = hub.conversations.create().id;
@@ -891,7 +948,8 @@ describe("light tasks", () => {
     });
     expect(inputs.at(-1)?.text).toContain(reason);
     expect(inputs.at(-1)?.text).toContain("guide_ticket");
-    expect(articleRequests.map(({ path }) => path)).toEqual([product, otherProduct, otherProduct, otherProduct].map((id) => `/library/products/${id}/article.html`));
+    expect(articleRequests.map(({ path }) => path)).toEqual([product, otherProduct].map((id) => `/library/products/${id}/article.html`));
+    expect(articleWaits).toEqual([]);
     expect(entries(topic).map((entry) => entry.kind)).toEqual(["owner"]);
     expect(await (await get(transferPath)).json()).toMatchObject({ items: [] });
     expect((await get(`/api/tickets/${ticket.id}/files/${product}.html`)).status).toBe(404);
