@@ -1583,11 +1583,21 @@ A step marked to run separately gets a fresh session with only its own prompt, a
 Artifacts live in `flow/<node>/` in the run folder: a file output is `<port>.<any extension>`, JSON is `<port>.json`, text is `<port>.txt`, and folders and image sets are folders named after the port.
 After each agent step the runner checks every declared output against its kind and JSON Schema, and a missing or invalid output goes back to the worker with the port named.
 Script steps and checks run in the runner without an LLM, with each input and output path in `FLOW_INPUT_<PORT>` and `FLOW_OUTPUT_<PORT>` and parameters in `FLOW_PARAM_<NAME>`.
-A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked, which runs again with every later node; the check itself never changes.
+The canvas shows each command as running before it starts and exposes its time limit in whole minutes, with a default of 30 and an optional `timeoutMinutes` override on each script or check.
+Timeout and ticket stop both kill the command's process tree.
+A timeout ends the run with the last command output.
+A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked.
+The producer and its dependent nodes run again with the same check.
+For each agent step the runner persists one count of failed checks, missing or malformed hand-backs and missing or invalid outputs across runner restarts.
+On the third such return the run ends and the owner sees the reason and the tail of the failing check's output in the flow topic.
+An error in a trigger item skips that item, posts one notice in its flow topic and leaves the other triggers to run in the same pass.
 An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
+An undecided approval suspends worker silence notices, and an owner rejection does not count against the step's automatic returns.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 A successful run posts in the flow's topic only the text and files its `topic` outputs received, and posts nothing there when it has none.
+Each completed output keeps its delivery record until an upstream step runs again, so later changes to a delivered file survive the rest of the run.
+When files would share a delivery name in the transfer folder, the runner prefixes the later name with the output node identifier and adds a number if needed.
 The runner names the files of `topic` outputs in `topicFiles` on its `delivered` event, and the step notes and run details stay on the ticket and the run.
 A run that fails for good or is stopped posts a notice with the failure reason and the steps completed so far.
 In a local project, project paths of inputs and outputs are relative to the flow's workstream folder, and a path that starts with `/` is relative to the project root, so a flow can read another workstream's shared definitions at `/01_EPS/00_rules/config/...` and write its own results in `02_outputs`.

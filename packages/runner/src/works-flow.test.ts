@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { flowApprovalText, FlowRunPlan, LocalRunRecord, type FlowGraph } from "@super-agent2/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CommandRunner } from "./local-project-check.js";
 import { changeLocalProject, scaffoldLocalProject } from "./local-project-scaffold.js";
 import { scratchFolder, taskPaths } from "./task.js";
@@ -45,7 +46,104 @@ function step(ticket: number, node: string, port: string, content: string): void
 }
 
 describe("a flow run on the runner", () => {
+  it.each(["ended", "expired"])("keeps two prior returns when a background wait has %s", async (result) => {
+    let expire = (): void => undefined;
+    const works = start({ backgroundTimer: (given) => {
+      expire = given;
+      return () => undefined;
+    } });
+    works.receive({ type: "work.task", task: writingTask(74, { light: true, materials: [], flow }) });
+    const handle = await programs.prompted(1);
+    await finishTurn(works, handle);
+    await finishTurn(works, handle);
+    await finishTurn(works, handle);
+    expect(handle.prompts).toHaveLength(4);
+    const command = Promise.withResolvers<void>();
+    const clear = () => { handle.background = () => null; };
+    handle.background = () => ({ ended: command.promise, abandon: clear });
+    await finishTurn(works, handle);
+    expect(handle.prompts).toHaveLength(4);
+    expect(events(74).at(-1)?.event).toMatchObject({ kind: "phase", detail: expect.stringContaining("Waiting for a command") });
+    if (result === "expired") expire();
+    else {
+      clear();
+      command.resolve();
+    }
+    await programs.prompted(5, handle);
+    expect(handle.prompts[4]).toContain("Step draft has not been handed back");
+    expect(handle.prompts[4]?.includes("has not ended after 2 hours")).toBe(result === "expired");
+    await finishTurn(works, handle);
+    expect(events(74).at(-1)?.event).toMatchObject({ kind: "failed", flowLimitReached: true, reason: expect.stringContaining("limit of 3 returns") });
+  });
+
+  it("ends on the third failed check with the last output, even across a runner restart", async () => {
+    let checks = 0;
+    const failing: CommandRunner = async (command, cwd, env) => command === "verify"
+      ? { code: 1, output: `Missing heading ${++checks}` }
+      : runCommand(command, cwd, env);
+    const task = writingTask(72, { light: true, materials: [], flow });
+    let works = start({ runCommand: failing });
+    works.receive({ type: "work.task", task });
+    const main = await programs.prompted(1);
+    await finishTurn(works, main);
+    step(72, "draft", "report", "first draft");
+    await finishTurn(works, main);
+    for (let round = 1; round <= 3; round++) {
+      step(72, "polish", "final", "final report");
+      await finishTurn(works, programs.last());
+      expect(checks).toBe(round);
+      if (round === 2) {
+        await works.close();
+        works = start({ runCommand: failing });
+        works.receive({ type: "work.task", task });
+        await works.idle();
+      }
+    }
+    expect(events(72).at(-1)?.event).toMatchObject({ kind: "failed", flowLimitReached: true, reason: expect.stringContaining("Missing heading 3") });
+  });
+
+  it.each(["timeout", "stop"])("shows the running command and kills its process tree on %s", async (cause) => {
+    const works = start();
+    const command = "node hang.cjs";
+    const node = cause === "timeout"
+      ? { kind: "script" as const, outputs: [], timeoutMinutes: 2 }
+      : { kind: "check" as const, pass: { exitCode: 0 } };
+    const plan = FlowRunPlan.parse({ ...flow, definition: { title: "Hang", graph: {
+      nodes: [graph.nodes[0], { ...node, id: "hang", title: "Hang", command, inputs: [] }], edges: [],
+    } } });
+    works.receive({ type: "work.task", task: writingTask(73, { light: true, materials: [], flow: plan }) });
+    const handle = await programs.prompted(1);
+    const folder = scratchFolder(taskPaths(home, 73));
+    const ready = join(folder, "ready");
+    writeFileSync(join(folder, "hang.cjs"), `
+      const { spawn } = require("node:child_process");
+      if (!process.argv[2]) spawn(process.execPath, [__filename, "child"], { stdio: "inherit" });
+      else require("node:fs").writeFileSync("ready", JSON.stringify([process.ppid, process.pid]));
+      setTimeout(() => process.exit(1), 30000);
+    `);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      handle.emit({ type: "turn.finished", outcome: "completed" });
+      for (let i = 0; i < 500 && !existsSync(ready); i++) await delay(20);
+      expect(events(73).at(-1)?.event).toMatchObject({ kind: "flow.node", node: "hang", state: "running" });
+      const pids = JSON.parse(readFileSync(ready, "utf8")) as number[];
+      vi.advanceTimersByTime(119_999);
+      for (const pid of pids) expect(() => process.kill(pid, 0)).not.toThrow();
+      if (cause === "timeout") vi.advanceTimersByTime(1);
+      else works.receive({ type: "work.stop", ticket: 73, save: false, remove: false });
+      await works.idle();
+      expect(events(73).at(-1)?.event).toMatchObject(cause === "timeout"
+        ? { kind: "failed", flowLimitReached: true, reason: expect.stringContaining("timed out after 2 minutes") }
+        : { kind: "stopped" });
+      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+    } finally {
+      vi.useRealTimers();
+      await works.close();
+    }
+  });
+
   it("gives agent steps one at a time, runs scripts and checks, pauses for approval and delivers the outputs", async () => {
+    commands.length = 0;
     const works = start({ runCommand });
     works.receive({ type: "work.task", task: writingTask(70, { light: true, engine: "codex", model: "gpt-6-luna", effort: "low", task: "Run the flow.", materials: [], flow }) });
     const main = await programs.prompted(1);
@@ -139,13 +237,15 @@ describe("a flow run in a local project", () => {
     expect(handle.prompts.at(-1)).toContain("Update W/00_rules/status.md");
     expect(handle.prompts.at(-1)).toContain("append an entry for this run at the end of W/00_rules/log.md");
     expect(readFileSync(original, "utf8")).toBe("packed: The report.");
+    expect(readFileSync(join(path, "W", "02_outputs", "report.txt"), "utf8")).toBe("packed: The report.");
     writeFileSync(original, "The owner saved more changes.");
+    writeFileSync(join(path, "W", "02_outputs", "report.txt"), "Updated after delivery.");
     writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nThe report flow ran.\n");
     writeFileSync(join(path, "W", "00_rules", "log.md"), `${readFileSync(join(path, "W", "00_rules", "log.md"), "utf8")}\n## 2026-11-29 09:05 — report\n\nThe report flow ran.\n`);
     await finishTurn(works, handle);
     const last = await ended(71);
+    expect(readFileSync(join(path, "W", "02_outputs", "report.txt"), "utf8")).toBe("Updated after delivery.");
     expect(last).toMatchObject({ kind: "delivered", outcome: "done", run: { project: "local:rhino", run } });
-    expect(readFileSync(join(path, "W", "02_outputs", "report.txt"), "utf8")).toBe("packed: The report.");
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")));
     expect(record.writeBacks).toEqual([{ source: "report", target: original, size: 19, before: expect.stringMatching(/^[a-f0-9]{64}$/), after: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
     expect(readFileSync(original, "utf8")).toBe("The owner saved more changes.");
