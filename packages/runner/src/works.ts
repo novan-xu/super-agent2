@@ -167,6 +167,10 @@ export interface Works {
   close(): Promise<void>;
 }
 
+function movedAsideNote(movedAside: string | null): string {
+  return movedAside === null ? "" : `Moved a leftover folder aside to ${movedAside}`;
+}
+
 function checkoutMatchNote(paths: WorkPaths): string {
   if (paths.matchedByName === undefined) return paths.overridden ? `Source checkout: ${paths.clone}` : "";
   return `Matched checkout ${paths.clone} by folder name; origin: ${paths.matchedByName.origin ?? "not configured"}`;
@@ -1388,6 +1392,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     work.record = { ...work.record, base: prepared.base };
     save(work);
+    if (prepared.movedAside !== null) log(movedAsideNote(prepared.movedAside));
     emit(work, {
       kind: "phase",
       phase: "prepared",
@@ -1401,7 +1406,7 @@ export function createWorks(options: WorksOptions): Works {
                   ? `, carrying over the uncommitted changes found there (a copy is on ${prepared.leftover.branch})`
                   : `; the uncommitted changes found there did not apply cleanly and are kept on ${prepared.leftover.branch}`
             }`
-          : `Reusing the worktree ${work.paths.worktree} on ${task.branch}`, checkoutMatchNote(work.paths), artifactsNote(work)].filter(Boolean).join(". "),
+          : `Reusing the worktree ${work.paths.worktree} on ${task.branch}`, movedAsideNote(prepared.movedAside), checkoutMatchNote(work.paths), artifactsNote(work)].filter(Boolean).join(". "),
     });
     const context = issueContext(work, task);
     let closedOutside: number[];
@@ -1590,8 +1595,10 @@ ${output}` },
         }
         work.record = { ...work.record, commit: checkout.commit, base: checkout.base };
         save(work);
+        if (checkout.movedAside !== null) log(movedAsideNote(checkout.movedAside));
         const matchNote = checkoutMatchNote(work.paths);
         if (matchNote !== "") details.push(matchNote);
+        if (checkout.movedAside !== null) details.push(movedAsideNote(checkout.movedAside));
         details.push(`${checkout.created ? "Checked out" : "Kept the checkout of"} ${task.checkout.repository} at ${checkout.commit} in ${work.paths.worktree}`);
         if (task.deploys) {
           const reading = readDeploymentAt(work.paths.worktree);
@@ -1742,8 +1749,12 @@ ${output}` },
           if (work.stopping) return;
           const credentialed = "code" in given ? given.code : credentialedOf(given.assignment);
           if (credentialed === undefined) {
-            const scratch = taskFolderInProjects(projects, folderOf);
-            work.paths = { ...paths, worktree: scratch, scratch };
+            const { folder, movedAside } = taskFolderInProjects(projects, folderOf, (path) => [...works.values()].some((other) => other !== work && other.live && samePath(other.paths.worktree, path)));
+            work.paths = { ...paths, worktree: folder, scratch: folder };
+            if (movedAside !== null) {
+              log(movedAsideNote(movedAside));
+              emit(work, { kind: "phase", phase: "preparing", detail: movedAsideNote(movedAside) });
+            }
           } else {
             const git = gitFor(credentialed, true);
             const clone = location && await requiredCheckout(git, location);

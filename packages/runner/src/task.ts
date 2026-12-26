@@ -57,6 +57,7 @@ export interface Checkout {
   readonly commit: string;
   readonly base: string;
   readonly created: boolean;
+  readonly movedAside: string | null;
 }
 
 async function verified(git: Git, ref: string, cwd: string): Promise<string | undefined> {
@@ -68,7 +69,7 @@ export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: Non
   return withClone(paths.clone, async () => {
     const url = remote(checkout.repository);
     const base = await prepareRepository(git, url, checkout.repository, paths);
-    await checkWorktreePath(git, paths, removals);
+    const movedAside = await checkWorktreePath(git, paths, removals);
     const tracking = trackingRemote(paths);
     const wanted = checkout.commit ?? checkout.ref;
     let commit: string | undefined;
@@ -86,13 +87,13 @@ export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: Non
     }
     if (existsSync(paths.worktree)) {
       if ((await verified(git, "HEAD", paths.worktree)) === commit) {
-        return { commit, base, created: false };
+        return { commit, base, created: false, movedAside };
       }
       await discardWorktree(git, paths, removals);
     }
     mkdirSync(join(paths.worktree, ".."), { recursive: true });
     await git.must(["worktree", "add", "--detach", paths.worktree, commit], paths.clone);
-    return { commit, base, created: true };
+    return { commit, base, created: true, movedAside };
   });
 }
 
