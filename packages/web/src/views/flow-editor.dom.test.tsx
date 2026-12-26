@@ -327,6 +327,39 @@ it("preserves a local edit made while a live revision is loading", async () => {
   expect(host.querySelector(".flows-reload")?.textContent).toContain(text("flows.newerRevision", { revision: 2 }));
 });
 
+it("reads each confirmed revision once, then only new and pending ones", async () => {
+  const fake = fakeApi();
+  const start = { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } } as const;
+  const sketch = (title: string): FlowDefinition => ({ title, graph: { nodes: [start], edges: [] } });
+  await fake.api.create("local:rhino", sketch("Flow 1"));
+  await fake.api.confirm(id, 1);
+  for (let revision = 2; revision <= 10; revision++) {
+    await fake.api.propose(id, sketch(`Flow ${revision}`), revision - 1);
+    await fake.api.confirm(id, revision);
+  }
+  const read: number[] = [];
+  const api: FlowApi = { ...fake.api, revision: (flow, revision) => { read.push(revision); return fake.api.revision(flow, revision); } };
+  const props = { projects, selected: "local:rhino", localProjects: [], machines: [], flow: id, api };
+  const change = async () => {
+    read.length = 0;
+    await act(async () => root.render(<FlowsView {...props} update={{ type: "flows.changed", project: props.selected, flow: id }} />));
+    await settle();
+  };
+  await act(async () => root.render(<FlowsView {...props} />));
+  await settle();
+  expect(read).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  fake.brain(sketch("Flow 11"));
+  await change();
+  expect(read).toEqual([11]);
+  await change();
+  expect(read).toEqual([11]);
+  await fake.api.confirm(id, 11);
+  await change();
+  expect(read).toEqual([11]);
+  await change();
+  expect(read).toEqual([]);
+});
+
 it("shows a brain revision as pending with its changes highlighted until the owner discards it", async () => {
   const fake = fakeApi();
   const graph = { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } satisfies FlowDefinition["graph"];
