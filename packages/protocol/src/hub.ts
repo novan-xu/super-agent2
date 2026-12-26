@@ -1,7 +1,7 @@
 import { PeerStatus } from "./peers.js";
 import { z } from "zod";
 import { CommandOutput, CommandUpdate, FollowCommand, UnfollowCommand } from "./commands.js";
-import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, MarkTopicRead, ReadStreamPage, ReadTopicPage, StreamEntryUpdate, StreamPageUpdate, TopicDetailUpdate, TopicHistoryUpdate, TopicPageUpdate, ToolUpdate, TurnUpdate, UnwatchConversation, UnwatchStream, UnwatchTool, WatchConversation, WatchStream, WatchTool } from "./conversations.js";
+import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, MarkTopicRead, ReadStreamPage, ReadTopicPage, StreamEntryUpdate, StreamPageUpdate, TopicDetailUpdate, TopicHistoryUpdate, TopicPageUpdate, TopicResumed, ToolUpdate, TurnUpdate, UnwatchConversation, UnwatchStream, UnwatchTool, WatchConversation, WatchStream, WatchTool } from "./conversations.js";
 import { ProtocolVersion } from "./version.js";
 import { MemoriesUpdate } from "./memory.js";
 import { AllowanceReport } from "./providers.js";
@@ -75,6 +75,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   ConversationUpdate,
   TopicHistoryUpdate,
   TopicDetailUpdate,
+  TopicResumed,
   TopicPageUpdate,
   ToolUpdate,
   TurnUpdate,

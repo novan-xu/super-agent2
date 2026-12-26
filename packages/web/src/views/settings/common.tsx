@@ -42,6 +42,7 @@ export interface SettingsActions {
   readonly setContributor: (repository: string, contributor: boolean) => Promise<"saved" | "busy" | "failed">;
   readonly setTable: (table: SettingsSnapshot["table"]) => Promise<"saved" | "unsupported" | "failed">;
   readonly setAppearance: (change: Partial<Appearance>) => void;
+  readonly clearCache: () => Promise<boolean>;
   readonly notify: (message: string, tone: ToastTone) => void;
 }
 

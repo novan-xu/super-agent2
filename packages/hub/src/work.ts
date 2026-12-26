@@ -204,7 +204,7 @@ export interface WorkService extends TicketWork {
   queueWorkerAnswer(ticket: number, text: string): (() => void) | undefined;
   answerWorkerQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
   events(ticket: number, after?: number, limit?: number): StoredWorkEvent[];
-  page(ticket: number, before?: number, limit?: number): WorkEventPage;
+  page(ticket: number, before?: number, limit?: number, after?: number): WorkEventPage;
   output(ticket: number, limit?: number): string;
   lastActivity(ticket: number): number | null;
   activeOn(machine: string): number;
@@ -417,7 +417,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return undefined;
   };
 
-  const pageOf = (ticket: number, before: number | undefined, limit: number): WorkEventPage => {
+  const pageOf = (ticket: number, before: number | undefined, limit: number, after: number): WorkEventPage => {
     const events: StoredWorkEvent[] = [];
     const finished = new Set<string>();
     let cursor = before ?? Number.MAX_SAFE_INTEGER;
@@ -426,6 +426,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     let running = false;
     for (const row of selectBefore.iterate(ticket, cursor, workPageScan + 1)) {
       const { id } = EventRow.parse(row);
+      if (id <= after) break;
       const stored = storedOf(row);
       const event = stored?.event;
       const oldest = events.at(-1);
@@ -2404,7 +2405,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         const stored = storedOf(row);
         return stored === undefined ? [] : [stored];
       }),
-    page: (ticket, before, limit = workPageEvents) => pageOf(ticket, before, limit),
+    page: (ticket, before, limit = workPageEvents, after = 0) => pageOf(ticket, before, limit, after),
     output: (ticket, limit = budget(tickets.get(ticket)?.conversation ?? null).report) => {
       const latest = latestOf(ticket);
       return latest === undefined ? "" : outputOf(ticket, latest.attempt, limit);

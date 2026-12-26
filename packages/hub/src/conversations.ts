@@ -58,6 +58,8 @@ import {
   summarizeTool,
   type ToolEntry,
   type TopicHistoryUpdate,
+  type TopicResume,
+  type TopicResumed,
   type TopicMove,
   type TopicWindow,
   topicWindowSize,
@@ -104,6 +106,7 @@ export interface ConversationService {
   taskProgress(event: StoredWorkEvent): void;
   detail(id: string, from?: string): ConversationDetail | undefined;
   topicPage(id: string, before: number, from?: string): TopicWindow | undefined;
+  resume(id: string, resume: TopicResume): Omit<TopicResumed, "type"> | undefined;
   tool(conversation: string, id: string): ToolEntry | undefined;
   entries(id: string, after?: number): ConversationEntry[];
   turns(id: string): Turn[];
@@ -903,19 +906,52 @@ export function createConversationService(options: ConversationServiceOptions): 
     return { turns, entries, before: start?.seq ?? null };
   };
 
-  const pendingBefore = (topic: string, window: TopicWindow): ConversationEntry[] => {
-    if (window.before === null) return [];
-    const rows = selectPendingBefore.all(topic, window.before).map(pageEntry);
+  const pendingBefore = (topic: string, before: number | null): ConversationEntry[] => {
+    if (before === null) return [];
+    const found = selectPendingBefore.all(topic, Number.MAX_SAFE_INTEGER).map(pageEntry);
+    const rows = found.filter(({ seq }) => seq < before);
     if (!rows.some((entry) => entry.kind === "chains")) return rows;
     const unstarted = new Set(options.startCards?.().map((card) => card.ticket.id));
-    for (const entry of window.entries) {
-      if (entry.kind === "chains") entry.chains.forEach(({ ticket }) => unstarted.delete(ticket));
+    for (const entry of found) {
+      if (entry.kind === "chains" && entry.seq >= before) entry.chains.forEach(({ ticket }) => unstarted.delete(ticket));
     }
     return rows.reverse().filter((entry) => {
       if (entry.kind !== "chains") return true;
       const open = entry.chains.filter(({ ticket }) => unstarted.delete(ticket));
       return open.length > 0;
     }).reverse();
+  };
+
+  const latestWindow = (topic: string, from?: string): TopicWindow => {
+    const window = topicWindow(topic, undefined, from);
+    const running = selectRunningTurn.get(topic);
+    const current = running === undefined ? undefined : toTurn(running);
+    return current === undefined || isQuiet(current.id) || window.turns.some((turn) => turn.id === current.id)
+      ? window : { ...window, turns: [...window.turns, current] };
+  };
+
+  const topicRevision = (topic: string): number => z.object({ history_revision: z.number().int() }).parse(selectConversation.get(topic)).history_revision;
+
+  const resumeTopic = (id: string, { revision, after, before, open }: TopicResume): Omit<TopicResumed, "type"> | undefined => {
+    const conversation = get(id);
+    if (conversation === undefined || conversation.id !== id || topicRevision(id) !== revision) return undefined;
+    const window = latestWindow(id);
+    if (window.before !== null && window.before > after + 1) return undefined;
+    const known = new Set(open);
+    const changed = open.flatMap((entry) => {
+      const row = selectStreamEntry.get(entry);
+      const found = row === undefined ? undefined : summarizedStreamEntry(row).entry;
+      return found === undefined || found.conversation !== id || found.seq > after ? [] : [found];
+    });
+    const entries = [...changed, ...window.entries.filter(({ seq }) => seq > after)].sort((a, b) => a.seq - b.seq);
+    const seen = window.entries.findLast(({ seq }) => seq <= after)?.at ?? 0;
+    const touched = new Set(entries.flatMap((entry) => entry.kind === "owner" || entry.turn === null ? [] : [entry.turn]));
+    const turns = new Map(window.turns.filter((turn) => turn.state === "running" || turn.startedAt >= seen || known.has(turn.id) || touched.has(turn.id)).map((turn) => [turn.id, turn]));
+    for (const turn of [...known, ...touched]) {
+      const found = turns.has(turn) ? undefined : getTurn(turn);
+      if (found !== undefined && found.conversation === id && !isQuiet(turn)) turns.set(turn, found);
+    }
+    return { conversation, entries, turns: [...turns.values()].sort((a, b) => a.startedAt - b.startedAt), pending: pendingBefore(id, before) };
   };
 
   const quoteOf = (id: string) => {
@@ -2030,12 +2066,10 @@ export function createConversationService(options: ConversationServiceOptions): 
       if (conversation === undefined) {
         return undefined;
       }
-      const window = topicWindow(conversation.id, undefined, conversation.id === id ? from : undefined);
-      const running = selectRunningTurn.get(conversation.id);
-      const current = running === undefined ? undefined : toTurn(running);
-      const turns = current === undefined || isQuiet(current.id) || window.turns.some((turn) => turn.id === current.id) ? window.turns : [...window.turns, current];
-      return { conversation, ...window, turns, pending: pendingBefore(conversation.id, window) };
+      const window = latestWindow(conversation.id, conversation.id === id ? from : undefined);
+      return { conversation, ...window, pending: pendingBefore(conversation.id, window.before), revision: topicRevision(conversation.id) };
     },
+    resume: resumeTopic,
     topicPage: (id, before, from) => {
       const conversation = get(id);
       return conversation === undefined ? undefined : topicWindow(conversation.id, before, from);

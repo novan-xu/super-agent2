@@ -1,4 +1,4 @@
-import { type ClientMessage, ServerMessage, type ToolEntry, type TopicScope } from "@super-agent2/protocol";
+import { type ClientMessage, ServerMessage, type ToolEntry, type TopicResume, type TopicScope } from "@super-agent2/protocol";
 import { reconnectDelay } from "../live/reconnect.js";
 import { topicScopeKey } from "../live/topic-scope.js";
 
@@ -76,6 +76,8 @@ export interface HubSocketOptions {
   readonly create: (url: string, events: SocketEvents) => SocketLike;
   readonly schedule: Schedule;
   readonly topicFrom?: (conversation: string) => string | undefined;
+  readonly resumeTopic?: (conversation: string) => TopicResume | undefined;
+  readonly streamBounded?: () => boolean;
   readonly openedTool?: () => ToolEntry | null;
   readonly streamRevision?: () => number | undefined;
   readonly resumeStream?: () => number | undefined;
@@ -166,7 +168,8 @@ export class HubSocket {
 
   private followTopic(conversation: string): void {
     const from = this.options.topicFrom?.(conversation);
-    this.send({ type: "watch", conversation, snapshot: true, ...(from === undefined ? {} : { from }) });
+    const resume = this.options.resumeTopic?.(conversation);
+    this.send({ type: "watch", conversation, snapshot: true, ...(from === undefined ? {} : { from }), ...(resume === undefined ? {} : { resume }) });
   }
 
   readTopic(conversation: string, before: number, from?: string): void {
@@ -194,6 +197,7 @@ export class HubSocket {
     this.send({
       type: "watch.stream",
       ...(after === undefined ? {} : { after }),
+      ...(after !== undefined && this.options.streamBounded?.() === true ? { bounded: true as const } : {}),
       ...(this.streamScope === undefined ? {} : { scope: this.streamScope, subscription: this.streamSubscription, revision }),
     });
   }

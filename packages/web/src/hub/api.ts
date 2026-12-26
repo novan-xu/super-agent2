@@ -5,6 +5,7 @@ import {
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
+  ConversationDetail,
   ConversationList,
   ConversationResponse,
   type DecisionReview,
@@ -35,6 +36,7 @@ import {
   TicketHistory,
   TicketList,
   TicketResponse,
+  Unchanged,
   WaitingList,
   WorkerMessageResponse,
   WorkEventList,
@@ -144,6 +146,7 @@ const conversationPath = (id: string) => `/api/conversations/${encodeURIComponen
 export interface HistoryRequest {
   readonly query: string;
   readonly before: string | null;
+  readonly revision?: string | undefined;
 }
 
 export function historyPath(page: HistoryRequest): string {
@@ -154,6 +157,9 @@ export function historyPath(page: HistoryRequest): string {
   if (page.before !== null) {
     parameters.set("before", page.before);
   }
+  if (page.revision !== undefined) {
+    parameters.set("revision", page.revision);
+  }
   return `/api/tickets?${parameters.toString()}`;
 }
 
@@ -163,7 +169,8 @@ export const switchMachineEngine = (id: string, engine: import("@super-agent2/pr
 export const hubApi = {
   moveLane: (ticket: number, batch: string) => call(`/api/tickets/${ticket}/next-batch`, z.object({ batch: z.string() }), { batch }),
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
-  conversations: () => call("/api/conversations?all=1", ConversationList),
+  conversations: (since?: string) => call(`/api/conversations?all=1${since === undefined ? "" : `&since=${encodeURIComponent(since)}`}`, ConversationList),
+  conversation: (id: string) => call(conversationPath(id), ConversationDetail),
   createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),
   send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus, brainChoice }: SendAttempt = {}) =>
     call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus, brainChoice }, "POST", signal),
@@ -181,10 +188,10 @@ export const hubApi = {
   release: (id: string, fingerprint: string) => call(`${commandPath(id)}/release`, CommandResponse, { fingerprint }),
   refuse: (id: string, fingerprint: string) => call(`${commandPath(id)}/refuse`, CommandResponse, { fingerprint }),
   tickets: (scope: "open" | "all" = "open") => call(`/api/tickets?scope=${scope}`, TicketList),
-  history: (page: HistoryRequest) => call(historyPath(page), TicketHistory),
-  ticket: (id: number) => call(`/api/tickets/${id}`, TicketDetail),
+  history: (page: HistoryRequest) => call(historyPath(page), z.union([Unchanged, TicketHistory])),
+  ticket: (id: number, revision?: string) => call(`/api/tickets/${id}${revision === undefined ? "" : `?revision=${encodeURIComponent(revision)}`}`, z.union([Unchanged, TicketDetail])),
   work: (id: number, after: number) => call(`/api/tickets/${id}/work?after=${after}`, WorkEventList),
-  workPage: (id: number, before: number | null) => call(`/api/tickets/${id}/work?order=newest${before === null ? "" : `&before=${before}`}`, WorkEventList),
+  workPage: (id: number, before: number | null, after?: number) => call(`/api/tickets/${id}/work?order=newest${before === null ? "" : `&before=${before}`}${after === undefined ? "" : `&after=${after}`}`, WorkEventList),
   messageWorker: (id: number, text: string, attachments: readonly string[] = []) => call(`/api/tickets/${id}/messages`, WorkerMessageResponse, { text, attachments }),
   createAttachment: (name: string, size: number, mediaType: string) => call(attachmentsPath, AttachmentUpload, { name, size, mediaType }),
   uploadState: (id: string) => call(`${attachmentResource(id)}/upload`, AttachmentUpload),

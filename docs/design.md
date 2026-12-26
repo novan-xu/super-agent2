@@ -1918,10 +1918,11 @@ Both start actions submit the displayed fingerprints and report a conflict if th
 ### Topic history
 
 Opening a topic loads its latest messages, so the cost does not grow with the length of the topic.
-The page sends `watch` over the WebSocket and the hub answers with one `topic.detail`, which is the only transfer of the topic's entries.
+The page sends `watch` over the WebSocket and the hub answers with one `topic.detail`, or with only the changes when the page already holds the topic ([Local cache](#local-cache)).
 `topic.detail` carries a window of the latest 50 messages, extended back to the start of the turn it would cut and never past 100 messages, with the turns they belong to.
 Its `before` is the position to continue from and is null when the window starts at the first entry.
 `GET /api/conversations/<id>` returns the same window, and its `before` parameter returns the page that ends there.
+The page uses it only to prefetch a topic.
 
 - **Older messages.**
   The page sends `read.topic` with its `before` when the reader comes within one screen of the top, or presses 更早消息, and adds the `topic.page` above what it has.
@@ -1994,7 +1995,7 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 
 The service worker keeps the app shell on the device, so opening or reloading the page paints the interface without waiting for the network.
 The shell is `index.html` and every file the build lists in its `shell-files` meta tag: the theme script, the versioned icons it references and all of `/assets/`, lazy chunks included.
-API data is not cached, so the painted page fills in once the hub answers.
+The worker does not store API data, and the page paints its content from its own [local cache](#local-cache).
 
 - A navigation to a page route is answered with the stored `index.html`, and until a shell is stored it goes to the network.
 - `/assets/`, the versioned theme script and versioned icons are answered from the device and fetched once when missing.
@@ -2020,6 +2021,64 @@ A network failure or a server error keeps the shell and lets the socket retry.
 
 Remote control pages under `/remote/` are neither cached nor reloaded by these rules.
 The local edition serves the same page and worker over loopback, where the same rules apply.
+
+## Local cache
+
+The page keeps the content it last showed in IndexedDB, so launching, reloading and switching show it at once and then update it in place.
+The hub stays the only source of truth, and every cached item is checked against it before live updates are applied to it.
+`packages/web/src/hub/page-cache.ts` holds the rules below, and the same cache is shared by every pane of the window through memory.
+
+### What is kept
+
+| Content | Kept |
+| --- | --- |
+| Topic list, settings, allowance, board, waiting cards, open tickets, memories and the count of pending schedules | The latest one of each |
+| Topics | The 50 opened last, with at most 100 entries each |
+| Aggregate streams | The 10 opened last, with at most 100 entries each |
+| Tickets | The 30 opened last, with at most 400 log events each |
+
+- Attachments, ticket files, tool output and unsent text are not in this cache.
+- The page reads the list, the opened page and a few recent items before its first paint, waits at most 300 ms for them, and reads the rest afterwards.
+- Changes are written two seconds after the first one and when the page is hidden or closed.
+- After connecting, the page fetches the three newest active topics one after another, and it fetches a topic when the pointer or the focus reaches its row.
+  A topic whose cached copy is as new as its row is not fetched.
+- 待办 and 流程 still load from the hub when they open.
+
+### Asking only for changes
+
+Cached content is marked stale, and the page ignores live updates for it until the hub has answered one of these requests.
+The requests for the list, the ticket, its log and the history run at the same time.
+
+| Content | The page sends | The hub answers |
+| --- | --- | --- |
+| Topic list | `GET /api/conversations?all=1&since=<revision>` | The changed rows and the removed ids, or the whole list when it no longer remembers that revision |
+| Topic | `watch` with `resume`: the topic's history revision, the last entry received, the start of the loaded range and the ids that were still open | `topic.resumed` with the later entries, the open ones as they are now, their turns and what still waits for the owner |
+| Aggregate stream | `watch.stream` with the revision, the last entry and `bounded` | The later entries, or the latest page when there are more than 50 |
+| Ticket and the first history page | `revision` | `unchanged`, or the whole answer |
+| Ticket log | `work?order=newest&after=<event>` | The later events, or the latest page when the gap does not fit in one page |
+
+- The list's revision is a hash of its rows, so an unchanged list is recognised after a hub restart, and the hub remembers the last 64 lists to answer with differences.
+- The page keeps the list as the hub sent it beside the rows changed live, so a difference always applies to the list it was computed from.
+- A gap is never left inside a loaded range: when the changes do not reach the cached content, the latest page replaces it.
+- A hub that does not know these parameters, such as a peer on an older version, sends everything, and the page accepts that.
+
+### When cached content is dropped
+
+- **Corrected history.**
+  A merge, its undo and a move give each topic they touch a new history revision, and a page that resumes with another revision gets a full `topic.detail`.
+  An open page also drops its cached copies of those topics when the correction is announced.
+- **Another version.**
+  Every record carries the protocol version and a hash of the cached shapes, which the build computes from their schemas.
+  A record with another version, or one that does not match its schema, is ignored and removed.
+- **Another hub.**
+  Keys start with the path prefix the page is served under, so a page under `/remote/<name>/` never shows this hub's content or the reverse.
+- **Refused session.**
+  When the hub or Access refuses the owner's session, the page clears the cache before it leaves to sign in and writes nothing until it has connected again.
+- **The owner's choice.**
+  设置 → 外观 → 本机缓存 clears the cache of this device.
+
+Without IndexedDB, as in some private windows, the cache lives in memory only.
+Stale content has no banner of its own, and the connection status shows whether the page is up to date.
 
 ## Stack
 

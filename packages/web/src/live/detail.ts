@@ -1,4 +1,4 @@
-import type { StoredWorkEvent, WorkEventList, Ticket, TicketDetail, TicketMove, TicketRound, TicketSwitch, WorkStatus } from "@super-agent2/protocol";
+import type { StoredWorkEvent, Unchanged, WorkEventList, Ticket, TicketDetail, TicketMove, TicketRound, TicketSwitch, WorkStatus } from "@super-agent2/protocol";
 import { type AttemptLog, emptyLog, receiveWork, type WorkLog } from "./work.js";
 
 export interface DetailState {
@@ -13,6 +13,8 @@ export interface DetailState {
   readonly paged: boolean;
   readonly before: number | null;
   readonly paging: "idle" | "loading" | "failed";
+  readonly revision?: string | undefined;
+  readonly stale?: true | undefined;
 }
 
 export function openDetail(id: number, ticket: Ticket | null = null): DetailState {
@@ -29,7 +31,7 @@ export function receiveDetail(state: DetailState, detail: TicketDetail): DetailS
     return state;
   }
   const ticket = newer(state.ticket, detail.ticket) ? detail.ticket : state.ticket;
-  return { ...state, ticket, moves: detail.moves, attempts: detail.attempts, rounds: detail.rounds, switches: detail.switches, missing: false };
+  return { ...state, ticket, moves: detail.moves, attempts: detail.attempts, rounds: detail.rounds, switches: detail.switches, missing: false, revision: detail.revision };
 }
 
 export function receiveMissing(state: DetailState): DetailState {
@@ -74,6 +76,31 @@ export function receiveDetailWork(state: DetailState, events: readonly StoredWor
 
 export function receiveWorkPage(state: DetailState, page: WorkEventList): DetailState {
   return { ...receiveDetailWork(state, page.events), paged: true, before: page.before ?? null, paging: "idle" };
+}
+
+const cachedWorkEvents = 400;
+
+export function trimDetail(state: DetailState): DetailState {
+  const cut = state.log.events.length - cachedWorkEvents;
+  const first = state.log.events[cut];
+  if (cut <= 0 || first === undefined) return state;
+  return { ...state, log: receiveWork(emptyLog(state.id), state.log.events.slice(cut)), before: first.id };
+}
+
+export function cachedDetail(state: DetailState, ticket: Ticket | null): DetailState {
+  const trimmed: DetailState = { ...trimDetail(state), paging: "idle", stale: true };
+  return ticket === null ? trimmed : receiveTicketChange(trimmed, ticket);
+}
+
+export function receiveLatestWork(state: DetailState, page: WorkEventList, after: number): DetailState {
+  const { stale: _, ...rest } = state;
+  const joined = page.before === undefined || page.before === null || page.before <= after;
+  if (joined) return receiveDetailWork(rest, page.events);
+  return { ...rest, log: receiveWork(emptyLog(state.id), page.events), before: page.before ?? null };
+}
+
+export function isUnchanged<T extends object>(answer: T | Unchanged): answer is Unchanged {
+  return "unchanged" in answer;
 }
 
 export function hasOlderWork(state: DetailState): boolean {
