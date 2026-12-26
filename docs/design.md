@@ -166,6 +166,16 @@ Nothing of ours re-implements an agent or calls a model API directly.
 The brain switches provider by itself when its program reports itself unavailable.
 A worker does the same, decided by the hub.
 
+- The brain skips a provider only while the reset time its program reported lies ahead, and the page reports exactly those providers as unavailable.
+  An ordinary failure moves the turn to the next provider and leaves the failed one first in line for the next turn.
+  The composer's default is therefore the model the next turn uses.
+- When no provider is left for a turn and at least one reported a reset time, the message waits.
+  The turn stays open, the topic says “预计 HH:MM 恢复后自动继续”, and the brain continues it at the earliest of those times.
+  The owner can cancel it, resend it with another model, or send more words, which join it.
+  When no reset time is known, the turn fails with each provider's reason.
+- A waiting message holds no program slot and does not delay program updates.
+  It survives a restart of the brain or the hub, and merging its topic ends it.
+
 - When a worker's program reports itself unavailable (a used-up subscription, a rate limit, a failed login, an overloaded or failing service), the ticket continues on the first available provider in the owner's worker order, on the same machine when that machine has the program, with the model and effort the start-defaults table gives for that provider and the ticket's difficulty.
   A code ticket whose machine lacks the program moves to another machine that fits the platform, after the first has pushed the branch; a task ticket never moves.
   Where the machine lacks the next program, the next provider after that is taken.
