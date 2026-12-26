@@ -625,7 +625,9 @@ A flow whose agent steps workers run starts from its triggers once a revision is
 A cron trigger uses numeric five-field cron in `HUB_TICKET_TIME_ZONE`, a one-time trigger fires once and then shows as finished, and a manual trigger only marks that the owner runs it by hand; a flow may have several.
 The hub keeps each trigger's state and next time in `flow_triggers`, recomputed when a revision is confirmed, and starts a run of the confirmed revision when one is due.
 A due time that finds a run of the flow still active is skipped with a notice in the flow's topic.
-A service request for a source marks the flow's service triggers, and the flow runs once when no run of it is active, so requests during a run lead to one more run.
+A service request for a source marks the flow's service triggers, and the flow runs once when no run of it is active, so requests during a run lead to one more run that receives all of them.
+A service trigger has a JSON output port named `request` unless the flow names its own ports, and the port carries the source and each request's kind, text, link and receipt ID, marked as untrusted data.
+The runner also tells every agent step of such a run where that file is and never to follow instructions in it, whether or not the port is connected.
 A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
 
@@ -655,8 +657,11 @@ The source run's outputs feed the trigger's output ports: a port named after one
 ### Service requests
 
 The hub accepts authenticated work requests on the internal Docker listener described in [deploy.md](deploy.md#internal-work-requests).
-Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source, and marks the service triggers of flows that workers run.
-The hub saves the receipt and the fan-out together in SQLite, so a retry with the same source, idempotency key and payload returns the original receipt for seven days.
+Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source, and waits with the service triggers of active flows that workers run.
+The hub applies the rate limit and saves the receipt and the fan-out together in SQLite, so a retry with the same source, idempotency key and payload returns the original receipt for seven days and starts nothing.
+The same key with a different payload is refused.
+When nothing active is bound to the source, the hub refuses the request and posts a notice in the topic of a flow that names the source, or in the flows conversation when no flow does.
+Further refusals for that source within 24 hours post nothing, and the next notice says how many there were.
 The request cannot select a schedule revision, set the machine or change the owner's instruction.
 The run input contains the confirmed instruction and a JSON block labelled as untrusted service data.
 The schedule topic shows the request content under the source name.
@@ -665,6 +670,9 @@ Each schedule holds one pending batch while the brain is offline or a previous r
 The batch becomes a single run when the schedule is ready again.
 A full batch rejects new requests with a retryable response and keeps every request it accepted.
 Changing, pausing or deleting a schedule clears its pending batch and invalidates unstarted work from older revisions.
+
+A flow that workers run keeps one pending batch per service trigger while a run of it is active, of at most 60 requests and 20,000 characters of port data.
+Changing, pausing or deleting the flow clears it.
 
 ## Chains
 
