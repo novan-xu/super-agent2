@@ -40,6 +40,7 @@ import {
   type StartCard,
   startGaps,
   type Ticket,
+  type TicketWait,
   type TicketIssue,
   type TicketKind,
   type ScreenshotReport,
@@ -1068,34 +1069,31 @@ export function createChains(options: ChainsOptions): Chains {
       );
     }
     const chainIds = new Set(idOf.values());
-    const outsideWaits = new Map<number, WaitToSet[]>();
+    const outsideWaits = new Map<number, TicketWait[]>();
     for (const ticket of list) {
-      if (ticket.state !== "pending" || chainIds.has(ticket.id) || sources.has(ticket.id)) {
+      if ((ticket.state !== "pending" && ticket.state !== "waiting") || chainIds.has(ticket.id) || sources.has(ticket.id)) {
         continue;
       }
-      if (!ticket.waits.some((wait) => sources.has(wait.ticket))) {
+      if (!ticket.waits.some((wait) => !wait.waived && sources.has(wait.ticket))) {
         continue;
       }
-      const waits: WaitToSet[] = [];
+      const waits = new Map<number, TicketWait>();
       for (const wait of ticket.waits) {
-        const source = sources.get(wait.ticket);
-        if (source === undefined) {
-          waits.push({ ticket: wait.ticket, deployment: wait.deployment });
-        } else {
-          for (const target of targets(source)) {
-            waits.push({ ticket: target, deployment: wait.deployment });
-          }
+        const source = wait.waived ? undefined : sources.get(wait.ticket);
+        for (const target of source ? targets(source) : [wait.ticket]) {
+          const previous = waits.get(target);
+          if (previous && !previous.waived && (wait.waived || previous.deployment)) continue;
+          waits.set(target, { ticket: target, deployment: wait.deployment, waived: wait.waived });
         }
       }
-      outsideWaits.set(ticket.id, waits);
+      outsideWaits.set(ticket.id, [...waits.values()]);
     }
     const graph: ChainNode[] = [];
     for (const ticket of list) {
       if (sources.has(ticket.id)) {
         continue;
       }
-      const rewired = outsideWaits.get(ticket.id);
-      const waits = rewired === undefined ? ticket.waits : rewired.map((wait) => ({ ...wait, waived: false }));
+      const waits = outsideWaits.get(ticket.id) ?? ticket.waits;
       graph.push({ id: ticket.id, state: ticket.state, deployedAt: ticket.deployedAt, localBuild: ticket.localBuild, waits });
     }
     for (const spec of specs) {
@@ -1164,6 +1162,7 @@ export function createChains(options: ChainsOptions): Chains {
         }
         for (const [id, waits] of outsideWaits) {
           writes.setWaits(id, waits.map((wait) => ({ ticket: actual(wait.ticket), deployment: wait.deployment })));
+          for (const wait of waits) if (wait.waived) writes.waive(id, wait.ticket);
         }
         for (const spec of specs) {
           const id = real.get(spec.name);

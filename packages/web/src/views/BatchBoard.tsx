@@ -15,8 +15,6 @@ const stateName = (batch: BoardBatch) => batch.blocked ? text("board.blocked") :
 const fraction = (batch: BoardBatch) => text("board.progress", { merged: batch.merged, total: batch.total });
 
 function summary(batch: BoardBatch) {
-  const left = undelivered(batch);
-  if (left) return left;
   if (batch.stage === "merged" && !batch.finished) return text("board.deploying");
   if (batch.stage !== "running") return batch.title;
   const running = batch.lanes.filter((lane) => lane.state === "working" || lane.state === "verifying").length;
@@ -81,12 +79,13 @@ function LaneRow({ lane, batch, open, selected }: DetailProps & { lane: Lane }) 
 
 export function BatchDetail({ batch, open, selected }: DetailProps) {
   const primary = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
+  const stopped = undelivered(batch);
   return <article className="board-panel batch-detail">
     <button type="button" className="batch-line batch-heading" onClick={(event) => open(primary, event.currentTarget)}>
       <strong>{batchName(batch)}</strong><b className="board-cut" title={batch.title}>{batch.title}</b>
       <span className="board-tag batch-state" data-state={batch.blocked ? "stuck" : batch.stage}>{stateName(batch)}</span><Icon name="arrowUpRight" />
     </button>
-    <div className="batch-line batch-total" data-state={undelivered(batch) ? "stuck" : "merged"}>{undelivered(batch) ?? fraction(batch)}<Progress batch={batch} /></div>
+    <div className="batch-line batch-total" data-state={stopped ? "stuck" : "merged"}>{stopped ?? <>{fraction(batch)}<Progress batch={batch} /></>}</div>
     <div className="batch-line batch-track">
       {stages.map((stage, index) => <Fragment key={stage}>
         {index > 0 && <Icon name="chev" />}
@@ -98,6 +97,7 @@ export function BatchDetail({ batch, open, selected }: DetailProps) {
 }
 
 export function BatchRow({ batch, label, active, select }: { batch: BoardBatch; label: string; active: boolean; select: () => void }) {
+  const stopped = undelivered(batch);
   return <button type="button" className="batch-row" data-state={batch.blocked ? "stuck" : batch.stage} aria-expanded={active} onClick={select}>
     <span className="batch-line">
       <strong className="board-cut" title={batch.repository}>{label}</strong>
@@ -105,7 +105,7 @@ export function BatchRow({ batch, label, active, select }: { batch: BoardBatch; 
       <span>{batchName(batch)}</span><b>{stateName(batch)}</b><Icon name="chev" />
     </span>
     <span className="batch-line batch-summary">
-      <Progress batch={batch} /><span>{batch.merged} / {batch.total}</span><span className="board-cut">{summary(batch)}</span>
+      {stopped ?? <><Progress batch={batch} /><span>{batch.merged} / {batch.total}</span><span className="board-cut">{summary(batch)}</span></>}
     </span>
   </button>;
 }

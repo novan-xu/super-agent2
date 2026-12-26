@@ -655,6 +655,7 @@ it("tells every topic when the owner gives up a closing ticket and lets its repa
     const notices = noticesOf(lane, "还没进主分支");
     expect(notices).toHaveLength(1);
     expect(notices[0]?.body).toContain(read(repair).code.toUpperCase());
+    expect(notices[0]?.body).toContain("开始");
     expect(notices[0]?.prompt).toContain("开始");
   }
   await pressStart(repair);
@@ -668,6 +669,8 @@ it("tells every topic when the owner gives up a closing ticket and lets its repa
 it("replaces the lanes of an abandoned batch with tickets that can be arranged again", async () => {
   const { id, ids, code } = await threeLanes();
   const waiter = later(4, ids[1]!, "novan-xu/other-sandbox");
+  await pressStart(waiter);
+  expect(read(waiter).state).toBe("waiting");
   expect((await callBrainTool(hub, "abandon_batch", { ticket: read(id).code })).text).toContain("Stop it before");
   hub.tickets.stop(id, stopReason);
   await hub.chains.idle();
@@ -691,6 +694,7 @@ it("replaces the lanes of an abandoned batch with tickets that can be arranged a
 
   const arranged = await callBrainTool(hub, "arrange_chains", arrangement);
   expect(arranged.isError, arranged.text).toBe(false);
+  expect(read(waiter)).toMatchObject({ state: "waiting", waits: [{ ticket: fresh[0]!.id, deployment: true, waived: false }] });
   expect(batch(fresh[0]!.id)).not.toBe(code);
   expect(batch(fresh[2]!.id)).toBe(batch(fresh[0]!.id));
 });

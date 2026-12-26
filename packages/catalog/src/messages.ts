@@ -1205,7 +1205,7 @@ export const messages = {
   "notice.localBuildActivated": "工单 {ticket} 已完成，本地版正在运行 {commit}",
   "notice.localBuildFailed": "工单 {ticket} 更新失败，本地版当前运行 {commit}",
   "notice.batchStopped": "批次 {batch} 停在收尾，工单 {lanes} 的改动还没进主分支。可以让大脑开补救工单继续，或放弃这一批重新安排",
-  "notice.batchRepair": "批次 {batch} 的收尾工单停止了，工单 {lanes} 的改动还没进主分支，由补救工单 {repair} 继续",
+  "notice.batchRepair": "批次 {batch} 的收尾工单停止了，工单 {lanes} 的改动还没进主分支，请在补救工单 {repair} 上点「开始」继续",
   "notice.batchSettled": "批次 {batch} 已停止，工单 {lanes} 的改动没有进主分支，它们的问题都已关闭",
   "notice.batchDeploymentBlocked": "工单 {ticket} 已合并，自动部署暂时无法开始",
   "notice.deploymentUnclear": "工单 {ticket} 部署好了，有些已合并的工单没能确认是否已经部署，大脑会去确认",
