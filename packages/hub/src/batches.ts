@@ -1,6 +1,6 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
-import type { Ticket } from "@super-agent2/protocol";
+import { isDoneTicket, type Ticket } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
@@ -43,6 +43,10 @@ export interface BatchOptions {
 
 export type Batches = ReturnType<typeof createBatches>;
 
+const ended = (ticket: Ticket) => isDoneTicket(ticket.state) || ticket.state === "stopped";
+const unstarted = (ticket: Ticket) => ticket.state === "pending" && !ticket.lane?.late;
+const nodeId = (node: string) => Number(node.slice(2));
+
 export function createBatches(options: BatchOptions) {
   const { tickets, database: { connection: db }, clock } = options;
   const byCode = db.prepare("SELECT * FROM batches WHERE code = ?");
@@ -72,6 +76,110 @@ export function createBatches(options: BatchOptions) {
     return get(code)!;
   }
 
+  function authorized(batch: Batch) {
+    return batch.started_at !== null && members(batch.code).some((id) => {
+      const ticket = tickets.get(id)!;
+      return !ended(ticket) && !unstarted(ticket);
+    });
+  }
+
+  function heldStart(writes: TicketWrites, code: string) {
+    return members(code).map((id) => writes.get(id)!).filter(unstarted).flatMap((ticket) => ticket.waits).flatMap((wait) => {
+      const before = wait.waived ? undefined : writes.get(wait.ticket);
+      return before?.lane && unstarted(before) && get(before.lane.batch)?.state === "queued" ? [`t:${before.id}`] : [];
+    });
+  }
+
+  function blockers(writes: TicketWrites, node: string, starting: boolean): string[] {
+    if (node.startsWith("b:")) {
+      const code = node.slice(2);
+      const state = get(code)?.state;
+      return state === "open" || state === "queued" ? members(code).filter((id) => !ended(writes.get(id)!)).map((id) => `t:${id}`) : [];
+    }
+    const ticket = writes.get(nodeId(node));
+    if (!ticket || ticket.state === "stopped") return [];
+    const batch = ticket.lane && get(ticket.lane.batch);
+    if (node.startsWith("d:")) return ticket.deployedAt !== null ? [] : [batch ? `b:${batch.code}` : `t:${ticket.id}`];
+    if (ended(ticket)) return [];
+    const next = ticket.waits.filter((wait) => !wait.waived)
+      .map((wait) => `${wait.deployment || writes.get(wait.ticket)?.localBuild ? "d" : "t"}:${wait.ticket}`);
+    if (batch?.state === "queued") next.push(`b:${(find.get(batch.repository, batch.urgent, "open") as Batch).code}`);
+    if (starting && batch?.state === "open" && unstarted(ticket)) next.push(...heldStart(writes, batch.code));
+    return next;
+  }
+
+  function waitingCycle(writes: TicketWrites, ids: readonly number[], starting: boolean): string[] | undefined {
+    const siblings = starting ? ids.flatMap((id) => {
+      const code = writes.get(id)?.lane?.batch;
+      return code ? members(code).filter((member) => unstarted(writes.get(member)!)) : [];
+    }) : [];
+    for (const start of new Set([...ids, ...siblings].flatMap((id) => [`t:${id}`, `d:${id}`]))) {
+      const from = new Map<string, string>();
+      const queue = [start];
+      for (const node of queue) {
+        for (const next of blockers(writes, node, starting)) {
+          if (next === start) {
+            const path = [node, start];
+            while (path[0] !== start) path.unshift(from.get(path[0]!)!);
+            return path;
+          }
+          if (!from.has(next)) {
+            from.set(next, node);
+            queue.push(next);
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  function cycleError(writes: TicketWrites, cycle: readonly string[], name: (id: number) => string) {
+    const label = (node: string) => {
+      if (!node.startsWith("b:")) return name(nodeId(node));
+      const batch = get(node.slice(2))!;
+      return `the ${batch.state === "queued" ? "next" : "open"}${batch.urgent ? " urgent" : ""} batch of ${batch.repository}`;
+    };
+    const steps = cycle.slice(1).map((to, index) => {
+      const from = cycle[index]!;
+      if (from.startsWith("b:")) return `${label(from)} closes after ${label(to)}`;
+      if (to.startsWith("b:")) return from.startsWith("d:") ? `${label(from)} deploys after ${label(to)} closes` : `${label(from)} is in the next batch, which opens after ${label(to)} closes`;
+      if (from.startsWith("d:")) return `${label(from)} deploys after it merges`;
+      if (to.startsWith("d:")) return `${label(from)} waits for ${label(to)} to deploy`;
+      const direct = writes.get(nodeId(from))?.waits.some((wait) => wait.ticket === nodeId(to));
+      return direct ? `${label(from)} waits for ${label(to)}` : `${label(from)} starts together with its batch, which waits for ${label(to)}`;
+    });
+    return new TicketError(`These would wait for each other: ${steps.join("; ")}.`);
+  }
+
+  const referenced = (id: number) => `ticket ${tickets.reference(id) ?? "(unavailable)"}`;
+
+  function refuseCycle(writes: TicketWrites, ids: readonly number[], name: (id: number) => string) {
+    const cycle = waitingCycle(writes, ids, true);
+    if (cycle) throw cycleError(writes, cycle, name);
+  }
+
+  function settle(writes: TicketWrites, ids: readonly number[], name: (id: number) => string = referenced) {
+    const deferred: number[] = [];
+    for (;;) {
+      const cycle = waitingCycle(writes, [...ids, ...deferred], false);
+      if (!cycle) break;
+      const blocked = cycle.flatMap((node, index) => {
+        const batch = node.startsWith("b:") ? get(node.slice(2)) : undefined;
+        const ticket = batch?.state === "open" ? writes.get(nodeId(cycle[index + 1]!)) : undefined;
+        return batch && ticket?.state === "pending" ? [{ batch, ticket }] : [];
+      })[0];
+      if (!blocked) throw cycleError(writes, cycle, name);
+      const { batch, ticket } = blocked;
+      const target = batchFor(ticket, batch.urgent, "queued");
+      db.prepare("UPDATE batch_lanes SET batch = ?, late = ? WHERE ticket_id = ?").run(target.code, Number(ticket.lane!.late && authorized(target)), ticket.id);
+      writes.touched(ticket.id);
+      closeIfDone(batch.code);
+      deferred.push(ticket.id);
+    }
+    refuseCycle(writes, [...ids, ...deferred], name);
+    return deferred;
+  }
+
   function attach(writes: TicketWrites, id: number, urgent?: boolean) {
     const ticket = writes.get(id);
     if (!ticket || ticket.form !== "code" || ticket.state !== "pending" || ticket.repository === null ||
@@ -87,7 +195,7 @@ export function createBatches(options: BatchOptions) {
     }
     if (direct) return;
     const batch = batchFor(ticket, Number(urgent === true), "open");
-    db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, batch.code, Number(batch.started_at !== null));
+    db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, batch.code, Number(authorized(batch)));
     writes.touched(id);
   }
 
@@ -108,7 +216,10 @@ export function createBatches(options: BatchOptions) {
     if (list.some((ticket) => ticket?.state !== "merged" && ticket?.state !== "stopped")) return;
     const state = list.some((ticket) => ticket?.state === "merged") ? "closing" : "stopped";
     db.prepare("UPDATE batches SET state = ? WHERE code = ?").run(state, code);
-    db.prepare("UPDATE batches SET state = 'open' WHERE repository = ? AND urgent = ? AND state = 'queued'").run(batch.repository, batch.urgent);
+    const next = find.get(batch.repository, batch.urgent, "queued") as Batch | undefined;
+    if (!next) return;
+    db.prepare("UPDATE batches SET state = 'open', started_at = ? WHERE code = ?").run(authorized(next) ? next.started_at : null, next.code);
+    closeIfDone(next.code);
   }
 
   function moveToNext(id: number, turn?: TicketTurn) {
@@ -122,10 +233,11 @@ export function createBatches(options: BatchOptions) {
         throw new TicketError("Move dependent lanes first");
       }
       const target = batchFor(ticket, batch.urgent, "queued");
-      db.prepare("UPDATE batch_lanes SET batch = ?, late = 0, previous_base = ? WHERE ticket_id = ?")
-        .run(target.code, ticket.branch ? `batch/${batch.code}` : null, id);
-      if (batch.started_at !== null) db.prepare("UPDATE batches SET started_at = COALESCE(started_at, ?) WHERE code = ?").run(batch.started_at, target.code);
+      db.prepare("UPDATE batch_lanes SET batch = ?, late = ?, previous_base = ? WHERE ticket_id = ?")
+        .run(target.code, Number(ticket.state === "pending" && ticket.lane!.late), ticket.branch ? `batch/${batch.code}` : null, id);
+      if (batch.started_at !== null && !unstarted(ticket)) db.prepare("UPDATE batches SET started_at = COALESCE(started_at, ?) WHERE code = ?").run(batch.started_at, target.code);
       writes.touched(id);
+      refuseCycle(writes, [id], referenced);
       closeIfDone(batch.code);
       return target.code;
     }, turn);
@@ -307,7 +419,7 @@ export function createBatches(options: BatchOptions) {
   timer.unref();
 
   return {
-    attach, start, resume, moveToNext, get, members,
+    attach, settle, start, resume, moveToNext, get, members,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

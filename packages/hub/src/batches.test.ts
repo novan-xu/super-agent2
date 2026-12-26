@@ -346,14 +346,14 @@ it("keeps both lanes in their repository batches when waiting for deployment acr
   });
 });
 
-async function handIn(id: number, head: string, state: "success" | "failure") {
+async function handIn(id: number, head: string, state: "success" | "failure", pullNumber = 50) {
   const ticket = read(id);
-  const pull = forge.repository(repository).pulls.get(50) ?? forge.pull(repository, 50, head, ["src/app.ts"], ticket.branch!);
+  const pull = forge.repository(repository).pulls.get(pullNumber) ?? forge.pull(repository, pullNumber, head, ["src/app.ts"], ticket.branch!);
   pull.head = head;
   forge.file(repository, head, ".woodpecker/check.yaml", "");
   const pipelines = forge.woodpecker.get(repository)!.pipelines;
   const number = pipelines.length + 1;
-  pipelines.push({ number, commit: head, ref: "refs/pull/50/merge", event: "pull_request", status: state,
+  pipelines.push({ number, commit: head, ref: `refs/pull/${pullNumber}/merge`, event: "pull_request", status: state,
     workflows: [{ name: "check", state, steps: [{ id: number, name: "test", state, exitCode: state === "failure" ? 1 : 0 }] }],
     config: ["check"],
   });
@@ -361,7 +361,7 @@ async function handIn(id: number, head: string, state: "success" | "failure") {
   const work = ticket.work!;
   links.get(work.machine)!.receive({
     type: "work.event", ticket: id, attempt: work.attempt, seq: 1, at: clock.now(),
-    event: { kind: "finished", pullRequest: 50, url: `https://github.com/${repository}/pull/50`, report: title, closes: pull.closes },
+    event: { kind: "finished", pullRequest: pullNumber, url: `https://github.com/${repository}/pull/${pullNumber}`, report: title, closes: pull.closes },
   });
   await hub.verification.idle();
   await hub.chains.idle();
@@ -531,4 +531,121 @@ it("keeps integrated issues on the board and checks the original batch on owner 
   expect((await move(c)).status).toBe(200);
   expect((await move(c)).status).toBe(409);
   expect(snapshot().batches.map((item) => [item.stage, item.total])).toEqual([["running", 2], ["queued", 1]]);
+});
+
+function arrange(number: number, after: number[], afterDeployment = false) {
+  return hub.chains.arranger.arrange([{ repository, issues: [number], name: "later", after, afterDeployment }]);
+}
+
+it("places a lane that waits for a deferred lane in the next batch and finishes both batches", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  const batches = hub.chains.batches!;
+  const first = batch(a);
+  const next = batches.moveToNext(b);
+  const d = add(3, [b]);
+  expect(read(d)).toMatchObject({ state: "waiting", lane: { batch: next, late: true } });
+  for (const number of [1, 2, 3]) forge.repository(repository).issues.set(number, "open");
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)?.state).toBe("open");
+  forge.pull(repository, 50, sha(6), ["src/app.ts"], `batch/${first}`, [1]);
+  await handIn(batches.get(first)!.closing_ticket!, sha(6), "success");
+  expect(batches.get(first)?.state).toBe("merged");
+  submit(b, 3);
+  await hub.chains.idle();
+  submit(b, 4);
+  await hub.chains.idle();
+  submit(d, 5);
+  await hub.chains.idle();
+  forge.pull(repository, 51, sha(8), ["src/app.ts"], `batch/${next}`, [2, 3]);
+  await handIn(batches.get(next)!.closing_ticket!, sha(8), "success", 51);
+  expect(batches.get(next)?.state).toBe("merged");
+  expect([a, b, d].map((id) => read(id).state)).toEqual(["merged", "merged", "merged"]);
+});
+
+it("moves existing lanes forward when an arrangement makes them wait for a deferred lane", async () => {
+  const a = add(1);
+  const b = add(2);
+  const c = add(3);
+  const d = add(4, [c]);
+  const first = batch(a);
+  const next = hub.chains.batches!.moveToNext(b);
+  const moved = await callBrainTool(hub, "arrange_chains", { chains: [{ name: "third", repository, issues: [3], after: [read(b).code] }] });
+  expect(moved.isError, moved.text).toBe(false);
+  expect(moved.text).toContain(`Moved to the next batch because of what they wait for: ticket ${ticketReference(read(d))}`);
+  expect([a, b, c, d].map(batch)).toEqual([first, next, next, next]);
+});
+
+it("refuses an arrangement or a move that would make batches wait for each other", async () => {
+  const a = add(1);
+  const b = add(2);
+  const next = hub.chains.batches!.moveToNext(b);
+  file(3);
+  const refused = arrange(3, [b], true);
+  expect(refused).toMatchObject({ ok: false });
+  expect(!refused.ok && refused.reason).toContain(`chain later waits for ticket ${ticketReference(read(b))} to deploy`);
+  expect(!refused.ok && refused.reason).toContain(`deploys after the next batch of ${repository} closes`);
+  const c = add(4, [a]);
+  const task = hub.tickets.open({
+    form: "task", repository: null, kind: "operation", title, summary: title, issues: [], waitsFor: [a],
+  });
+  expect(arrange(3, [task.id])).toMatchObject({ ok: true });
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/Move dependent lanes first/);
+  hub.chains.batches!.moveToNext(c);
+  expect(() => hub.chains.batches!.moveToNext(a)).toThrow(/would wait for each other.*is in the next batch, which opens after the open batch/);
+  expect(batch(c)).toBe(next);
+  expect(batch(a)).not.toBe(next);
+});
+
+it("refuses a move that would keep a batch from being started", () => {
+  const other = "novan-xu/other-sandbox";
+  const ids = [file(1), file(2), file(3, other), file(4, other)];
+  const [first, sibling, deferred, last] = ids.map((ticket) => ticket.id) as [number, number, number, number];
+  const lane = (name: string, repo: string, number: number, after: (string | number)[] = []) => ({ name, repository: repo, issues: [number], after });
+  expect(hub.chains.arranger.arrange([
+    lane("first", repository, 1, ["deferred"]), lane("sibling", repository, 2), lane("deferred", other, 3), lane("last", other, 4, ["sibling"]),
+  ])).toMatchObject({ ok: true });
+  expect(() => hub.chains.batches!.moveToNext(deferred)).toThrow(/starts together with its batch/);
+  expect([first, sibling, deferred, last].map((id) => read(id).lane?.batch)).toEqual([batch(first), batch(first), batch(deferred), batch(deferred)]);
+});
+
+it("closes an emptied queued batch so that unrelated work waits for 开始", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(b);
+  expect(batches.get(next)?.started_at).not.toBeNull();
+  hub.tickets.stop(b, title);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)).toMatchObject({ state: "stopped", started_at: null });
+  const later = add(3);
+  await hub.chains.idle();
+  expect(read(later)).toMatchObject({ state: "pending", lane: { late: false } });
+  expect(starts.every(({ task }) => task.ticket !== later)).toBe(true);
+});
+
+it("does not pass a start on to lanes the owner never started", async () => {
+  const a = add(1);
+  const b = add(2);
+  const c = add(3);
+  const batches = hub.chains.batches!;
+  const next = batches.moveToNext(b);
+  await start(a);
+  batches.moveToNext(c);
+  hub.tickets.stop(c, title);
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(batches.get(next)).toMatchObject({ state: "open", started_at: null });
+  await hub.close();
+  await boot();
+  await hub.chains.idle();
+  expect(read(b).state).toBe("pending");
+  const later = add(4);
+  expect(read(later)).toMatchObject({ state: "pending", lane: { batch: next, late: false } });
+  expect(hub.chains.cards().map((card) => card.ticket.id).sort()).toEqual([b, later].sort());
 });

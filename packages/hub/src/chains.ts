@@ -101,7 +101,7 @@ export interface ArrangedChain {
 }
 
 export type ArrangeOutcome =
-  | { readonly ok: true; readonly chains: readonly ArrangedChain[]; readonly joined: readonly number[] }
+  | { readonly ok: true; readonly chains: readonly ArrangedChain[]; readonly joined: readonly number[]; readonly deferred: readonly number[] }
   | { readonly ok: false; readonly reason: string };
 
 export type TicketOutcome = { readonly ok: true; readonly ticket: Ticket; readonly began: readonly Ticket[] } | { readonly ok: false; readonly reason: string };
@@ -535,7 +535,7 @@ export function createChains(options: ChainsOptions): Chains {
   const startLateLane = (ticket: Ticket) => {
     if (ticket.lane && ticket.state === "pending" && ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null) {
       const batch = batches?.get(ticket.lane.batch);
-      if (batch && batch.started_at !== null) {
+      if (ticket.lane.late && batch && batch.started_at !== null) {
         tickets.change((writes) => writes.move(ticket.id, "waiting"));
       }
     }
@@ -858,6 +858,7 @@ export function createChains(options: ChainsOptions): Chains {
           writes.state(id, statement);
           batches?.attach(writes, id);
         }
+        batches?.settle(writes, [...statements.keys()].filter((id) => writes.get(id)?.state === "pending"));
       }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
@@ -1104,7 +1105,7 @@ export function createChains(options: ChainsOptions): Chains {
       const nameOf = (id: number) => specs.find((spec) => idOf.get(spec.name) === id)?.name;
       return refuse(`it has a cycle: ${cycle.map((id) => (nameOf(id) === undefined ? `ticket ${tickets.reference(id) ?? "(unavailable)"}` : `chain ${nameOf(id) ?? ""}`)).join(" waits for ")}`);
     }
-    let written: { chains: Map<string, number>; joined: number[] };
+    let written: { chains: Map<string, number>; joined: number[]; deferred: number[] };
     try {
       written = tickets.change((writes) => {
         const real = new Map<string, number>();
@@ -1162,12 +1163,6 @@ export function createChains(options: ChainsOptions): Chains {
           const id = real.get(spec.name);
           if (id !== undefined) batches?.attach(writes, id, spec.urgent);
         }
-        for (const id of real.values()) {
-          const lane = writes.get(id);
-          if (lane?.lane && lane.waits.some((wait) => wait.deployment && !wait.waived && writes.get(wait.ticket)?.lane?.batch === lane.lane?.batch)) {
-            throw new TicketError("A lane cannot wait for its own batch to deploy. Arrange it in a later batch.");
-          }
-        }
         const joined: number[] = [];
         for (const source of sources.values()) {
           if (taken.has(source.id)) {
@@ -1177,7 +1172,13 @@ export function createChains(options: ChainsOptions): Chains {
           writes.join(source.id, into, { en: `Joined into ticket ${tickets.reference(into) ?? "(unavailable)"} by an arrangement`, zh: text("ticket.reason.joined", { ticket: writes.get(into)?.code ?? "?" }) });
           joined.push(source.id);
         }
-        return { chains: real, joined };
+        const nameOf = (id: number) => {
+          const name = specs.find((spec) => real.get(spec.name) === id)?.name;
+          return name === undefined ? `ticket ${tickets.reference(id) ?? "(unavailable)"}` : `chain ${name}`;
+        };
+        const arranged = [...real.values()];
+        const deferred = batches?.settle(writes, [...arranged, ...outsideWaits.keys()], nameOf) ?? [];
+        return { chains: real, joined, deferred: deferred.filter((id) => !arranged.includes(id)) };
       }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
@@ -1193,6 +1194,7 @@ export function createChains(options: ChainsOptions): Chains {
         return ticket === undefined ? [] : [{ name: spec.name, ticket }];
       }),
       joined: written.joined,
+      deferred: written.deferred,
     };
   };
 

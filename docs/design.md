@@ -688,6 +688,7 @@ The brain uses one `arrange_chains` entry per independent issue or dependent seq
 It applies `choose_defaults` to each lane, including machine and engine pins.
 The conversation card identifies the batch and shows the lanes a start authorizes.
 Late lanes receive an automatic start notice after defaults instead of a start button.
+A lane is late when it joins a batch that the owner started and that still has unfinished lanes of that start.
 The brain checks membership with `list_tickets` or `read_ticket` and defers unmerged work with `move_lane_to_next_batch`.
 When the batch manages deployment, the brain leaves deployment to the hub and uses `after_deployment` for consumers in other batches.
 Each batch has a separate code and takes its initial title from its first lane.
@@ -715,6 +716,13 @@ GitHub issues stay open for the final batch pull request.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
+It keeps an inherited start only while it holds unfinished lanes of that start, and it stops when it holds no unfinished lane.
+
+Batches never wait for each other.
+The hub follows every wait, deployment wait and batch order across repositories after each arrangement, choice of defaults and move.
+A pending lane that depends on its own open batch closing goes to the next batch, and stays late only when that batch holds unfinished lanes of an owner's start.
+When no placement lets every batch finish or start, the hub refuses the change and names the waits in the cycle.
+A manual move is refused rather than moving further lanes.
 A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
 Changes already integrated are fixed forward.
 When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
