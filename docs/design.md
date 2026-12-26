@@ -619,6 +619,8 @@ When a writing task asks to skip saving, the worker delivers self-contained HTML
 A completed article requires at least one saved product ID or one output file and may include both.
 The hub delivers the files alongside any saved pages and keeps files from a failed writing task available in the topic and 传输.
 Agent_wring article writing uses the Antigravity model order and code fallback, and standalone ingestion, polling and saving without writing use code engines.
+The hub fetches each saved page itself while the ticket shows 正在取文件.
+While Agent_wring answers 502, 503 or 504 or cannot be reached, the hub retries only that fetch, first after 5 seconds and at most 5 minutes apart, until the ticket ends.
 
 ### Scheduled work
 
@@ -1128,11 +1130,23 @@ This is the complete list.
 3. **Verification rules** before an automatic merge.
 4. **Zero comments**, checked in CI across the whole repository.
 5. **Start by the owner.**
-   A chain starts from 开始 in the owner's authenticated session or from a confirmed schedule's authorized run.
-   The hub verifies that a run consumed its own scheduled input and starts only tickets that the hub recorded for that run.
+   Work starts in one of three ways.
+   - An owner action.
+     开始 on a card, only from the owner's authenticated session, authorizes the work the card arranges.
+     运行 or resuming a flow, accepting a consolidation proposal and adopting a folder as a local project each authorize the ticket that the action opens, and the brain may take these only at the owner's request (see constraint 12).
+   - A confirmed schedule or flow trigger.
+     A schedule's run authorizes the tickets the hub recorded for it, after the hub verifies that the run consumed its own scheduled input.
+     Each firing of a confirmed flow's trigger authorizes at most one run of the confirmed revision.
+   - The owner's agreement in the current topic, for a daily task, which has no repository and no project.
+     The brain opens it in a turn that carries an owner message; the hub checks for that message, and the brain judges whether it agrees to the work.
 6. **No reach into the NAS host or the work machines.**
    The brain's commands run only in the hub's container.
-   The hub has no target on the NAS host, mounts nothing of it but its own folders, and holds no key to sign in to it; a runner runs no command the hub sends, only the workers of tickets the owner started.
+   The hub has no target on the NAS host and holds no key to sign in to it.
+   Of the host's folders it mounts its own and one that belongs to another service: the inbox folder of the NAS-management Lark bot, so that the hub can hand that bot [flow reports](#flow-runs) and [mail summaries](#mail-intake-and-triage); only the production instance mounts it, when the folder exists.
+   A runner runs the workers of tickets started as constraint 5 says, and the sessions of [machine conversations](#machine-conversations) for the owner's messages.
+   Besides those, it runs two kinds of command the hub sends.
+   One is the check command a repository declares for itself, in a clean checkout with a temporary profile and only allowlisted runtime variables, without inherited credentials.
+   The other is the script and check steps of a confirmed flow revision, inside that flow's run and without inherited credential variables.
 7. **Nothing without the front door.**
    No route of the hub is open to the internet: every request through the host name carries a signed Access assertion for the application that covers its path, and the hub refuses any request without one.
    There is no Bypass rule; adding a machine needs none, because its credentials travel in the install line.
@@ -1656,6 +1670,12 @@ A later session checks the shared folder again.
 Ticket cleanup removes its worktree and keeps its artifacts.
 Task hand-back files continue to use the task's delivery folder.
 
+### Commands left running
+
+When a turn ends without a valid hand-back while the program reports a command or job still running in the background, the runner waits for it before it prompts, and that turn does not count towards the three turns without progress.
+After two hours of waiting the runner prompts anyway and waits no longer for that command.
+Claude Code, Codex and dsh report these commands, and Antigravity does not.
+
 ### Worktree removal
 
 The runner deletes a worktree's files itself and then has Git remove the registration.
@@ -1663,7 +1683,9 @@ It deletes junctions and symbolic links as links, never follows them, and never 
 A file or folder that is in use is tried again in up to four more passes, a few seconds in all.
 Before it deletes anything in a projects folder, the runner checks that the folder is a registered worktree of the checkout and records the path and the folder's file system identity under `removals` in its state directory.
 A folder with that record is the runner's own leftover, even when Git no longer lists it, so a repeated removal or the preparation of a follow-up in the same folder deletes it first.
-Any other folder at a worktree path is left alone, and preparation fails with a reason that names the folder and how to recover.
+While preparing, any other folder at a worktree or task folder path inside `_agent` is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and nothing deletes it afterwards.
+Otherwise it is left alone, and preparation fails with a reason that names the folder and how to recover, as it does when another running ticket works in a task folder.
+A removal never renames a folder.
 A worktree that is locked in Git is also left alone.
 
 The runner reports `removed` only when the folder no longer exists.
@@ -1777,7 +1799,8 @@ Only the owner decides whether to take either action.
   Provider events carry a category when known; older events without one use their reason text for compatibility.
 
 What waits for the owner (a held operation, a stopped ticket, a question, a chain to start) shows in 工作台's 等你 and is sent as a push notification from the web page.
-There is no Lark channel.
+The hub does not forward these 工作台 notifications to Lark.
+The hub writes to the Lark bot's inbox only for the `lark` output of flows (including schedules) and for [mail intake](#mail-intake-and-triage) summaries and notices.
 The notification for a held operation names where it runs and the command, cut visibly when it is too long for a push message, and never its environment.
 The outcome notice for a held command from a brain turn goes to the topic that issued it, and a command without a topic keeps going to the System topic.
 The brain's memory suggestions wait in 记忆, not in 等你, and send no notification.

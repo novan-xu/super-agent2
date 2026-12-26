@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -11,6 +11,7 @@ export const ticketPhases = [
   "providerWaiting",
   "preparing",
   "running",
+  "fetching",
   "unreachable",
   "failed",
   "halted",
@@ -37,6 +38,7 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   providerWaiting: { tone: "warn", live: false },
   preparing: { tone: "ok", live: true },
   running: { tone: "ok", live: true },
+  fetching: { tone: "info", live: true },
   unreachable: { tone: "warn", live: false },
   failed: { tone: "bad", live: false },
   halted: { tone: "mute", live: false },
@@ -78,6 +80,9 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
           return "providerWaiting";
         case "preparing":
         case "running":
+          if (work.reason === fetchingArticleReason) {
+            return "fetching";
+          }
           if (work.unreachableSince !== null) {
             return "unreachable";
           }
@@ -178,7 +183,7 @@ export interface PanelOffers {
 export function panelOffers(ticket: Ticket): PanelOffers {
   const open = ticket.state === "waiting" || ticket.state === "working" || ticket.state === "verifying";
   const work = ticket.work;
-  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null) || work.state === "unavailable");
+  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null && work.reason !== fetchingArticleReason) || work.state === "unavailable");
   return { stop: open || ticket.state === "pending", reassign: open, reply: (ticket.state === "working" || ticket.state === "verifying") && reachable };
 }
 

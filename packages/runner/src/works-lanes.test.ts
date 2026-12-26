@@ -1,10 +1,10 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
-import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
+import { repository, scratch, home, programs, git, start, task, ended, events, finishTurn, handBack } from "./testing/works.js";
 
-it("includes both an already running batch and a dependency merged later into the default branch before the first prompt", async () => {
+it("includes both an already running batch and a later default branch merge after moving a leftover folder aside", async () => {
   const seed = join(scratch, "seed");
   const integrationBranch = "batch/ongoing";
   const repo = git(seed);
@@ -17,8 +17,15 @@ it("includes both an already running batch and a dependency merged later into th
   await repo.must(["add", "dependency.txt"], seed);
   await repo.must(["commit", "-m", "Close the preceding batch"], seed);
   await repo.must(["push", "origin", "main"], seed);
-  start().receive({ type: "work.start", task: task(6, { integrationBranch, mergeDefault: true }) });
+  const projectsDir = join(scratch, "Projects");
+  const occupied = join(projectsDir, "_agent", "super-agent-sandbox", "t6");
+  mkdirSync(occupied, { recursive: true });
+  writeFileSync(join(occupied, "keep.txt"), "earlier work");
+  start({ storage: () => ({ projectsDir }) }).receive({ type: "work.start", task: task(6, { integrationBranch, mergeDefault: true }) });
   const handle = await programs.prompted(1);
+  expect(events(6).find(({ event }) => event.kind === "phase" && event.phase === "prepared")?.event).toMatchObject({
+    detail: expect.stringContaining("Moved a leftover folder aside"),
+  });
   expect(handle.settings.environment.SUPERAGENT2_CHECK_BASE).toBe(`refs/remotes/origin/${integrationBranch}`);
   expect(handle.prompts[0]).toContain("both the default branch and the integration branch");
   const cwd = handle.options.workspace;

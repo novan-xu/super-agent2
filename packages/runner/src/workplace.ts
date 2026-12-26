@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Git } from "./git.js";
@@ -45,6 +45,7 @@ export interface Prepared {
   readonly switched: boolean;
   readonly from: string;
   readonly leftover: Leftover | null;
+  readonly movedAside: string | null;
 }
 
 export const leftoverSuffix = "-unfinished";
@@ -108,14 +109,49 @@ function ownedDirectory(path: string): void {
   if (existsAt(join(path, ".git"))) throw new Error(`The runner's directory is occupied by a checkout at ${path}`);
 }
 
-export function taskFolderInProjects(projects: string, ticket: number): string {
+function holdsCheckout(folder: string): boolean {
+  if (!lstatSync(folder).isDirectory()) return false;
+  const marker = join(folder, ".git");
+  const stat = lstatSync(marker, { throwIfNoEntry: false });
+  if (stat === undefined) return false;
+  if (!stat.isFile()) return true;
+  const pointer = /^gitdir: (.+)$/m.exec(readFileSync(marker, "utf8"))?.[1]?.trim();
+  return pointer === undefined || existsAt(resolve(folder, pointer));
+}
+
+function moveAside(folder: string, refusal: string): string {
+  if (basename(dirname(dirname(folder))).toLowerCase() !== "_agent") {
+    throw new Error(`${refusal} It is outside the runner's _agent folder, so the runner does not move it: check that nothing in it is needed, delete the folder, then try again`);
+  }
+  if (holdsCheckout(folder)) {
+    throw new Error(`${refusal} It holds a .git of its own, so the runner does not move it: check that nothing in it is needed, move or delete the folder, then try again`);
+  }
+  const named = `${folder}.leftover-${new Date().toISOString().slice(0, 19).replaceAll(":", "")}`;
+  let target = named;
+  for (let index = 2; existsAt(target); index += 1) target = `${named}-${index}`;
+  try {
+    renameSync(folder, target);
+  } catch (error) {
+    throw new Error(`${refusal} It could not be moved aside (${(error as Error).message}): close any program that uses the folder, then try again`, { cause: error });
+  }
+  return target;
+}
+
+export interface TaskFolder {
+  readonly folder: string;
+  readonly movedAside: string | null;
+}
+
+export function taskFolderInProjects(projects: string, ticket: number, used: (folder: string) => boolean): TaskFolder {
   const agent = join(realpathSync(projects), "_agent");
   const tasks = join(agent, "_tasks");
   ownedDirectory(agent);
   ownedDirectory(tasks);
   const folder = join(tasks, `t${ticket}`);
-  if (existsAt(folder)) throw new Error(`The runner's task folder is already occupied at ${folder}`);
-  return folder;
+  if (!existsAt(folder)) return { folder, movedAside: null };
+  const refusal = `The runner's task folder is already occupied at ${folder}.`;
+  if (used(folder)) throw new Error(`${refusal} Another ticket is working in it on this machine: try again after that ticket ends`);
+  return { folder, movedAside: moveAside(folder, refusal) };
 }
 
 function sharedPaths(agent: string, clone: string, ticket: number, paths: WorkPaths): WorkPaths {
@@ -292,15 +328,21 @@ function existsAt(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
+async function workingWorktree(git: Git, paths: WorkPaths, registered: boolean): Promise<boolean> {
+  if (!registered || !lstatSync(paths.worktree).isDirectory() || !lstatSync(join(paths.worktree, ".git"), { throwIfNoEntry: false })?.isFile()) return false;
+  const common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+  const worktree = await git.run(common, paths.worktree);
+  const clone = await git.run(common, paths.clone);
+  return worktree.code === 0 && clone.code === 0 && samePath(worktree.stdout.trim(), clone.stdout.trim());
+}
+
+function occupiedWorktree(paths: WorkPaths): string {
+  return `The runner's worktree path is already occupied at ${paths.worktree}. The folder is not a working worktree of ${paths.clone}, and the runner has no record of starting to remove it.`;
+}
+
 async function checkSharedWorktree(git: Git, paths: WorkPaths, registered: boolean): Promise<void> {
-  if (!existsAt(paths.worktree)) return;
-  if (registered && lstatSync(paths.worktree).isDirectory() && lstatSync(join(paths.worktree, ".git"), { throwIfNoEntry: false })?.isFile()) {
-    const common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    const worktree = await git.run(common, paths.worktree);
-    const clone = await git.run(common, paths.clone);
-    if (worktree.code === 0 && clone.code === 0 && samePath(worktree.stdout.trim(), clone.stdout.trim())) return;
-  }
-  throw new Error(`The runner's worktree path is already occupied at ${paths.worktree}. The folder is not a working worktree of ${paths.clone}, and the runner has no record of starting to remove it, so it was left alone. It may be left over from an earlier ticket: check that nothing in it is needed, delete the folder, then try again`);
+  if (!existsAt(paths.worktree) || await workingWorktree(git, paths, registered)) return;
+  throw new Error(`${occupiedWorktree(paths)} It was left alone. It may be left over from an earlier ticket: check that nothing in it is needed, delete the folder, then try again`);
 }
 
 export async function discardWorktree(git: Git, paths: WorkPaths, removals: Removals): Promise<void> {
@@ -341,17 +383,21 @@ async function deleteBranch(git: Git, paths: WorkPaths, branch: string): Promise
   }
 }
 
-export async function checkWorktreePath(git: Git, paths: WorkPaths, removals: Removals): Promise<void> {
+export async function checkWorktreePath(git: Git, paths: WorkPaths, removals: Removals): Promise<string | null> {
   if (!paths.shared) {
     await git.run(["worktree", "prune"], paths.clone);
-    return;
+    return null;
   }
   const registered = await registeredWorktree(git, paths);
   if (removals.owns(paths.worktree) || (registered !== undefined && !existsAt(paths.worktree))) {
     await discardWorktree(git, paths, removals);
-  } else {
-    await checkSharedWorktree(git, paths, registered !== undefined);
+    return null;
   }
+  if (!existsAt(paths.worktree) || await workingWorktree(git, paths, registered !== undefined)) return null;
+  if (registered?.locked) throw new Error(`The worktree at ${paths.worktree} is locked in Git, so it was left alone`);
+  const movedAside = moveAside(paths.worktree, occupiedWorktree(paths));
+  if (registered !== undefined) await discardWorktree(git, paths, removals);
+  return movedAside;
 }
 
 export async function currentBranch(git: Git, worktree: string): Promise<string | undefined> {
@@ -394,11 +440,11 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
     const defaultBase = await prepareRepository(git, remote(repository), repository, paths);
     const base = integrationBranch ?? defaultBase;
     const tracking = trackingRemote(paths);
-    await checkWorktreePath(git, paths, removals);
+    const movedAside = await checkWorktreePath(git, paths, removals);
     if (existsSync(paths.worktree)) {
       const current = await currentBranch(git, paths.worktree);
       if (current === branch) {
-        return { base, created: false, switched: false, from: branch, leftover: null };
+        return { base, created: false, switched: false, from: branch, leftover: null, movedAside };
       }
       if (current !== undefined && current !== "HEAD") {
         const aside = await setAside(git, paths.worktree, current);
@@ -412,18 +458,18 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
         if (/^sa2\/(?:ticket-|[a-z]{2}-\d{4}-\d{2}-\d{2}-)/.test(current) && !current.endsWith(leftoverSuffix) && !(await exists(git, `refs/remotes/${tracking}/${current}`, paths.clone))) {
           await deleteBranch(git, paths, current);
         }
-        return { base, created: false, switched: true, from, leftover };
+        return { base, created: false, switched: true, from, leftover, movedAside };
       }
       await discardWorktree(git, paths, removals);
     }
     mkdirSync(dirname(paths.worktree), { recursive: true });
     if (await exists(git, `refs/heads/${branch}`, paths.clone)) {
       await addWorktree(git, paths, [paths.worktree, branch]);
-      return { base, created: true, switched: false, from: branch, leftover: null };
+      return { base, created: true, switched: false, from: branch, leftover: null, movedAside };
     }
     if (await exists(git, `refs/remotes/${tracking}/${branch}`, paths.clone)) {
       await addWorktree(git, paths, [paths.shared ? "--no-track" : "--track", "-b", branch, paths.worktree, `${tracking}/${branch}`]);
-      return { base, created: true, switched: false, from: `${tracking}/${branch}`, leftover: null };
+      return { base, created: true, switched: false, from: `${tracking}/${branch}`, leftover: null, movedAside };
     }
     await addWorktree(git, paths, ["--no-track", "-b", branch, paths.worktree, `${tracking}/${base}`]);
     if (integrationBranch && mergeDefault) {
@@ -432,7 +478,7 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
         throw new Error(`Cannot merge the default branch: ${result.stderr}${result.stdout}`);
       }
     }
-    return { base, created: true, switched: false, from: `${tracking}/${base}`, leftover: null };
+    return { base, created: true, switched: false, from: `${tracking}/${base}`, leftover: null, movedAside };
   }, git.signal);
 }
 
