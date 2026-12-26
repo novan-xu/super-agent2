@@ -6350,3 +6350,62 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   Waiting for the closing merge alone would leave a new worktree based on an older integration branch.
 - **Other options** — Delaying the entire batch would also delay unrelated work.
   Updating the shared integration branch directly would affect every running lane and leave no worker responsible for resolving conflicts.
+
+## 2026-12-26 — A release without a new migration backs up while the hub runs (#796)
+
+This changes when the release of "The NAS owns a release through recovery" backs up the database.
+
+- **Chosen** — Before stopping anything, compare the highest migration applied to the database with the highest one in the new hub image.
+  Without a new migration, take the `VACUUM INTO` backup while the hub runs and stop only to switch.
+  With a new migration, a first release, or a comparison that fails, stop first as before.
+  Record the kind as `backup_kind`, and never restore a live backup without `--discard-newer-data`.
+  An unreadable migration level on the automatic way back keeps the database of such a release.
+- **Why** — The stopped time grew with the database, while the way back of a release without a migration keeps the database anyway.
+  A live backup can miss the latest writes, so restoring it unasked would lose what the old hub accepted before it stopped.
+  The image is what will run, and migrations are numbered without gaps, so the highest number is enough.
+- **Other options** — Comparing with the running source, which can differ from what the database holds.
+  Reading the migrations from the source text, which depends on how the file is written.
+  No full backup for such a release, which would leave no recent copy from around the switch.
+  The SQLite backup API, which starts over when another process writes and so may not finish on a busy hub.
+
+## 2026-12-26 — Old work logs move into compressed archives beside the database (#793)
+
+- **Chosen** — The hub moves the work log of a ticket that ended at least 14 days ago, and long command output after 30 days, into gzip-compressed JSON lines under `archive` in its data folder.
+  A ticket's log is split into files of up to 5,000 rows or about 2 MB of text, named after their row range and content hash, and the log is read from them wherever it was read from the table.
+  The database drops tool calls and tool output and keeps every other kind of event, which includes the kinds the owner asked to keep.
+  Streamed text is merged only where its pieces follow one another, and the merged row names its first piece so an open page can replace what it holds.
+  Command output of up to 16 KB stays in the database; longer output keeps its first and last 4,096 characters there.
+  The job pauses while a brain turn or a command runs, but not while workers run.
+  The one-time `VACUUM` runs at the first hub start after a complete run, not in the deploy script, and each complete run allows one attempt.
+- **Why** — The database had grown to 828 MB, and each deployment copies it with the hub stopped.
+  On synthetic data with the production row count of 1.37 million events, 72% of them old enough, the database went from 1,032.5 MB to 281.3 MB with 255.0 MB of archives.
+  Small files keep each step short and let a page of the log be read without unpacking the whole ticket.
+  A name with the content hash makes a repeated run after a restored backup end at the same file.
+  Merging across tool output would have moved text in the output the brain reads.
+  Workers run most of the day, so waiting for them could hold the job back for good.
+  A release waits about three minutes for the hub, so a compaction that was too slow must not run again when the release goes back.
+  The start of the hub covers the local edition as well, and SQLite leaves the database as it was if the compaction is interrupted.
+- **Other options** — One file per ticket is simpler to look at but makes a long log slow to write and to page through.
+  Zstandard compresses better, but its support in Node is still marked experimental.
+  Keeping only the head and tail of old command output, which the owner had agreed to, would have discarded text that the archive holds cheaply.
+  Compacting in the deploy script would have left the local edition out.
+
+## 2026-12-26 — Owner requests in hub-started turns and across brain restarts (#782)
+
+- **Chosen** — List the owner tools, mail drafts, transfer tools and to-do writes in every active topic turn and check authorization at each call.
+- **Why** — A program reads the tool list once per turn, so an owner message that joined a hub-started turn could not use tools that were missing when the turn began.
+- **Other options** — Holding the owner's message for the next turn would delay every message sent while the hub's work runs.
+  Announcing list changes depends on each program reading the list again within a turn.
+
+- **Chosen** — The resume of an interrupted turn follows `restartOf` one level to the owner messages that turn took itself, and uses their authorization, browser session and flow focus.
+  It also lets `answer_worker` relay the owner's reply from the interrupted turn.
+- **Why** — The owner already asked for the work, and the resume exists to finish it.
+  Relayed messages and other hub notices still grant nothing.
+- **Other options** — Asking the owner to repeat the request after every restart, or copying the authorization into the notice, where it would outlive a message the owner moved elsewhere.
+
+- **Chosen** — Count the resume cap per input.
+  A second restart resumes only the inputs that joined the first resume, hub inputs included, and tells the brain to leave the earlier work and report it if it looks unfinished.
+- **Why** — The cap from #251 stops repeated resumes of the same work, but it also dropped messages that had never been resumed.
+  A ticket result lost this way would leave work unhandled just as a lost owner message does.
+  A resume cut off while it waits for a provider to recover (#783) had no chance to finish, so it is resumed again in full and keeps the authorization.
+- **Other options** — Redelivering the owner's message as new would hide from the brain that part of it may already have taken effect.
