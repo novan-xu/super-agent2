@@ -49,7 +49,11 @@
   }
   ```
 
-- The worker checks health and rolls back if the new service fails to come up.
+- The worker checks health and normally rolls back if the new service fails to come up.
+  For Super Agent itself, only an unhealthy `deploy.sh release` result of 12 (unrecovered) calls for rollback.
+  Exit 0 means success, 10 means no switch and 11 means automatic recovery.
+  Do not request rollback after any other result or a lost connection.
+  Ask the owner before bypassing ancestry with `--force` or accepting the reported loss of later writes with `rollback --discard-newer-data`.
   Its success marks the affected tickets deployed and releases dependent work.
   Guide a failed deployment as you would any failed task.
 - During a Super Agent deployment the hub and brain may restart while the worker carries on.
