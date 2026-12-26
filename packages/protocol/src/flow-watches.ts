@@ -13,14 +13,18 @@ export type FlowTriggerPortValue = z.infer<typeof FlowTriggerPortValue>;
 export const FlowTriggerValue = z.record(FlowPortName, FlowTriggerPortValue);
 export type FlowTriggerValue = z.infer<typeof FlowTriggerValue>;
 
-export function parseTriggerValue(text: string | undefined): FlowTriggerValue | undefined {
-  if (text === undefined) return undefined;
+export function readTriggerValue(text: string): { readonly ok: true; readonly value: FlowTriggerValue } | { readonly ok: false; readonly problem: string } {
   try {
     const parsed = FlowTriggerValue.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
+    return parsed.success ? { ok: true, value: parsed.data } : { ok: false, problem: z.prettifyError(parsed.error) };
+  } catch (error) {
+    return { ok: false, problem: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export function parseTriggerValue(text: string | undefined): FlowTriggerValue | undefined {
+  const read = text === undefined ? undefined : readTriggerValue(text);
+  return read?.ok === true ? read.value : undefined;
 }
 
 export const flowWatchItems = ["folders", "files", "both"] as const;

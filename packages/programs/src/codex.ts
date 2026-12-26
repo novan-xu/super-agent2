@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from "node:f
 import { join } from "node:path";
 import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
+import { backgroundJobs } from "./background.js";
 import type { OpenOptions, ProgramAdapter, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { createRpc, type Rpc } from "./rpc.js";
@@ -52,21 +53,30 @@ const TokenUsage = z.looseObject({
     last: z.object({ inputTokens: z.number().int().nonnegative(), cachedInputTokens: z.number().int().nonnegative(), cacheWriteInputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative(), reasoningOutputTokens: z.number().int().nonnegative() }).optional().catch(undefined),
   }),
 });
+const RateLimitWindow = z.looseObject({ usedPercent: z.number(), resetsAt: z.number().nullable().optional() });
+type RateLimitWindow = z.infer<typeof RateLimitWindow>;
 const RateLimits = z.looseObject({
   rateLimits: z.looseObject({
-    primary: z.looseObject({ resetsAt: z.number().nullable().optional() }).nullable().optional(),
-    secondary: z.looseObject({ resetsAt: z.number().nullable().optional() }).nullable().optional(),
-    rateLimitReachedType: z.string().nullable().optional(),
+    limitId: z.string().nullable().optional(),
+    primary: RateLimitWindow.nullable().optional(),
+    secondary: RateLimitWindow.nullable().optional(),
   }),
 });
 
-const limitInfos = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
+const limitInfos = new Set(["usageLimitExceeded", "rateLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded"]);
 
-const unavailableInfos = new Set(["unauthorized", "serverOverloaded", "sessionBudgetExceeded", "flexUnavailable"]);
+const overloadInfos = new Set(["serverOverloaded", "internalServerError"]);
+
+const unavailableInfos = new Set(["unauthorized", "sessionBudgetExceeded", "flexUnavailable"]);
+
+const connectionInfos = ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"];
+
+const droppedWords = /stream (?:disconnected|closed) before/i;
 
 export type CodexOutcome =
   | { readonly kind: "limit"; readonly reason: string }
   | { readonly kind: "unavailable"; readonly reason: string }
+  | { readonly kind: "overload"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string };
 
 function statusOf(info: unknown): number | undefined {
@@ -91,10 +101,24 @@ export function classifyCodexError(error: { readonly message?: string | undefine
   if (status === 429 || status === 402) {
     return { kind: "limit", reason };
   }
-  if ((typeof info === "string" && unavailableInfos.has(info)) || status === 401 || status === 403 || (status ?? 0) >= 500) {
+  if ((typeof info === "string" && unavailableInfos.has(info)) || status === 401 || status === 403) {
+    return { kind: "unavailable", reason };
+  }
+  const connection = typeof info === "object" && info !== null && connectionInfos.some((name) => name in info);
+  const clientError = status !== undefined && status >= 400 && status < 500;
+  if ((typeof info === "string" && overloadInfos.has(info)) || (!clientError && (connection || droppedWords.test(reason)))) {
+    return { kind: "overload", reason };
+  }
+  if ((status ?? 0) >= 500) {
     return { kind: "unavailable", reason };
   }
   return { kind: "failed", reason };
+}
+
+export function codexResetTime(windows: Iterable<RateLimitWindow>): number | null {
+  const resets = [...windows].filter((window) => window.usedPercent >= 100).map((window) => window.resetsAt ?? null);
+  const known = resets.filter((reset) => reset !== null);
+  return known.length === 0 || known.length < resets.length ? null : Math.max(...known) * 1000;
 }
 
 function itemOutput(item: Item): string | null {
@@ -247,9 +271,10 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   let turnStarting: Promise<string | undefined> | undefined;
   let running = false;
   let interruptRequested = false;
-  let limitUntil: number | null = null;
+  const limitWindows = new Map<string, RateLimitWindow>();
   const finishedTurns = new Set<string>();
   const streamed = new Set<string>();
+  const jobs = backgroundJobs();
 
   const tools = options.tools;
   const hubToolsOnly = options.toolset === "mail" || options.toolset === "classification";
@@ -326,6 +351,9 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
         if (!event.success || !relevant(event.data.turnId)) {
           return;
         }
+        if (event.data.item.type === "commandExecution") {
+          jobs.add(event.data.item.id);
+        }
         const tool = toolOf(event.data.item);
         if (tool !== undefined) {
           listener({ type: "tool.started", call: event.data.item.id, name: tool.name, input: tool.input });
@@ -334,10 +362,14 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       }
       case "item/completed": {
         const event = ItemEvent.safeParse(params);
-        if (!event.success || !relevant(event.data.turnId)) {
+        if (!event.success) {
           return;
         }
         const { item } = event.data;
+        const outlived = jobs.remove(item.id) && !relevant(event.data.turnId);
+        if (!relevant(event.data.turnId) && !outlived) {
+          return;
+        }
         if (item.type === "agentMessage") {
           if (!streamed.has(item.id) && item.text !== undefined && item.text !== "") {
             listener({ type: "text", block: item.id, delta: item.text });
@@ -369,8 +401,10 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
           return;
         }
         const limits = event.data.rateLimits;
-        const resetsAt = limits.primary?.resetsAt ?? limits.secondary?.resetsAt ?? null;
-        limitUntil = limits.rateLimitReachedType !== null && limits.rateLimitReachedType !== undefined && resetsAt !== null ? resetsAt * 1000 : null;
+        for (const name of ["primary", "secondary"] as const) {
+          const window = limits[name];
+          if (window) limitWindows.set(`${limits.limitId ?? "codex"}:${name}`, window);
+        }
         return;
       }
       case "turn/completed": {
@@ -401,7 +435,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
         if (outcome.kind === "failed") {
           listener({ type: "failed", reason: outcome.reason, lostSession: false });
         } else {
-          listener({ type: "unavailable", reason: outcome.reason, until: outcome.kind === "limit" ? limitUntil : null, category: outcome.kind === "limit" ? "limit" : turn.error?.codexErrorInfo === "serverOverloaded" ? "overload" : "problem" });
+          listener({ type: "unavailable", reason: outcome.reason, until: outcome.kind === "limit" ? codexResetTime(limitWindows.values()) : null, category: outcome.kind === "unavailable" ? "problem" : outcome.kind });
         }
         return;
       }
@@ -427,12 +461,15 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     env: { ...settings.environment, ...(tools === null ? {} : { [toolTokenVariable]: tools.token }), ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [extraMcpVariable(index), server.token])) },
     onMessage: (message) => rpc?.handle(message),
     tree: settings.processTree === true,
+    termination: settings.termination,
+    log: settings.log,
   });
   rpc = createRpc({ write: (message) => child.write(message), jsonrpc: false, onNotification, onRequest });
   const client = rpc;
 
   void child.exited.then((exit) => {
     const reason = exitReason("codex", exit, child.stderr());
+    jobs.clear();
     client.failAll(reason);
     if (!closed) {
       fail(reason);
@@ -516,10 +553,12 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     },
     close: async () => {
       closed = true;
+      jobs.clear();
       child.end();
       child.kill();
       await child.exited;
     },
     processId: () => child.pid,
+    background: () => jobs.current(),
   };
 }

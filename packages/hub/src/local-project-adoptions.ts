@@ -47,7 +47,7 @@ export interface AdoptionOptions {
   readonly tickets: TicketService;
   readonly localProjects: LocalProjects;
   readonly topicFor: (project: string, name: string, turn: TicketTurn | undefined) => string;
-  readonly message: (ticket: number, text: string, from: WorkSender) => { readonly ok: boolean };
+  readonly message: (ticket: number, text: string, from: WorkSender, turn?: TicketTurn) => { readonly ok: boolean };
 }
 
 export interface LocalProjectAdoptions {
@@ -56,7 +56,7 @@ export interface LocalProjectAdoptions {
   forTicket(ticket: number): AdoptionTarget | undefined;
   targets(machine: string): LocalProjectTarget[];
   adopted(ticket: Ticket): LocalProject | undefined;
-  decide(ticket: number, plan: string, decision: AdoptionDecision): { readonly id: string; readonly approved: boolean };
+  decide(ticket: number, plan: string, decision: AdoptionDecision, turn?: TicketTurn): { readonly id: string; readonly approved: boolean };
   subscribe(listener: () => void): () => void;
 }
 
@@ -164,7 +164,7 @@ export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProj
       if (!created.ok) throw new AdoptionRefused(`The folder was adopted, but the project could not be registered: ${created.reason}`, 409);
       return created.project;
     },
-    decide: (ticket, plan, decision) => {
+    decide: (ticket, plan, decision, turn) => {
       const row = rowOfTicket(ticket);
       const found = options.tickets.get(ticket);
       if (row === undefined || found === undefined) throw new AdoptionRefused("There is no adoption with this ticket.", 404);
@@ -185,7 +185,7 @@ export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProj
       }
       if (latest === undefined || latest.id !== plan) throw new AdoptionRefused("This plan is not the latest plan of the adoption.", 404);
       if (decided.has(plan)) throw new AdoptionRefused("This plan was decided already.", 409);
-      const sent = options.message(ticket, adoptionDecisionText(plan, decision), "owner");
+      const sent = options.message(ticket, adoptionDecisionText(plan, decision), "owner", turn);
       if (!sent.ok) throw new AdoptionRefused("The decision could not be sent to the worker.", 409);
       return { id: plan, approved: decision.approved };
     },

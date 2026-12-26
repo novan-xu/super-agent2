@@ -260,6 +260,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
   const lastExchange = connection.prepare("SELECT id, kind, body FROM conversation_entries WHERE conversation_id = ? AND kind IN ('owner', 'text', 'question') ORDER BY seq DESC LIMIT 1");
   const exchange = connection.prepare("SELECT id, kind, body FROM conversation_entries WHERE conversation_id = ? AND kind IN ('owner', 'text', 'question') ORDER BY seq");
   const ticketCodes = ticketReferences(connection);
+  const knownCode = (code: string) => ticketCodes.resolve(code) !== undefined;
   const ticketTopics = connection.prepare("SELECT conversation_id FROM tickets WHERE id = ? AND conversation_id IS NOT NULL");
   const issueTopics = connection.prepare(`
     SELECT t.conversation_id FROM ticket_issues i JOIN tickets t ON t.id = i.ticket_id WHERE i.number = ? AND t.conversation_id IS NOT NULL
@@ -355,7 +356,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
       }
       const found = new Set<string>();
       for (const row of exchange.all(topic).map((value) => EntryRow.parse(value))) {
-        for (const key of referencesIn(entryText(row.kind, bodyOf(row.body)), row.kind === "owner")) {
+        for (const key of referencesIn(entryText(row.kind, bodyOf(row.body)), row.kind === "owner", knownCode)) {
           found.add(key);
         }
       }
@@ -385,7 +386,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
   const gather = (message: RoutingMessage): Context => {
     const rows = listTopics.all(archiveCutoff(), message.scope.kind, message.scope.kind === "repository" ? message.scope.repository : null).map((row) => TopicRow.parse(row));
     const repository = repositoryFor(message.text, message.scope, rows);
-    const references = namedReferences(message.text, true);
+    const references = namedReferences(message.text, true, knownCode);
     const eligible = message.scope.kind === "code" && repository !== null && references.length === 0
       ? rows.filter((row) => row.repository?.toLowerCase() === repository.toLowerCase())
       : rows;

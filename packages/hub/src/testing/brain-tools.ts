@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { brainToolsPath, conversationHeader, protocolVersion, type RunningTurn, ticketReference, turnHeader } from "@super-agent2/protocol";
+import { brainToolsPath, conversationHeader, EntryResponse, protocolVersion, type RunningTurn, ticketReference, turnHeader } from "@super-agent2/protocol";
 import type { BrainLink } from "../conversations.js";
 import type { Hub } from "../hub.js";
 
@@ -14,6 +14,14 @@ export function attachBrain(hub: Hub, running: RunningTurn[] = []): BrainLink {
 export function startToolTurn(brain: BrainLink, conversation: string): RunningTurn {
   const turn = randomUUID();
   brain.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs: [] });
+  return { conversation, turn };
+}
+
+export async function startOwnerTurn(hub: Hub, brain: BrainLink, call: (method: string, path: string, body: unknown) => Promise<Response>, words: string): Promise<RunningTurn> {
+  const conversation = hub.conversations.create().id;
+  const sent = EntryResponse.parse(await (await call("POST", `/api/conversations/${conversation}/messages`, { text: words })).json());
+  const turn = randomUUID();
+  brain.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs: [sent.entry.id] });
   return { conversation, turn };
 }
 

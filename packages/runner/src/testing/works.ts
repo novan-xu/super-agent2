@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OpenOptions, ProgramEvent, ProgramHandle, ProgramListener, ProgramSettings, PromptImage, SteerResult, WorkerAdapter } from "@super-agent2/programs";
+import type { BackgroundWork, OpenOptions, ProgramEvent, ProgramHandle, ProgramListener, ProgramSettings, PromptImage, SteerResult, WorkerAdapter } from "@super-agent2/programs";
 import { endsWork, type RunnerToHub, type RunnerWorkEvent, type TaskAssignment, type WorkEngine, type WorkEvent, type WorkTask } from "@super-agent2/protocol";
 import { afterEach, beforeEach } from "vitest";
 import { createGit, type ProcessRunner, runProcess } from "../git.js";
@@ -46,6 +46,7 @@ export class FakeHandle implements ProgramHandle {
   readonly images: (readonly PromptImage[])[] = [];
   closed = false;
   running = false;
+  background: () => BackgroundWork | null = () => null;
 
   constructor(
     readonly fake: FakePrograms,
@@ -145,6 +146,8 @@ export let opened: Works[];
 
 export const inheritedCredentials: Record<string, string> = {
   SUPERAGENT2_HUB_VERIFIES: "1",
+  SUPERAGENT2_CHECK_BASE: "inherited-check-base",
+  SUPERAGENT2_BATCH_LANE: "inherited-lane-marker",
   GH_TOKEN: "inherited-gh-token",
   GITHUB_TOKEN: "inherited-github-token",
   GH_ENTERPRISE_TOKEN: "inherited-gh-enterprise-token",

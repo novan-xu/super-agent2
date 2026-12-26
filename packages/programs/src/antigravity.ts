@@ -51,16 +51,31 @@ const Result = z.looseObject({
 
 const limitWords = /quota|rate.?limit|resource.?exhausted|too many requests|\b429\b/i;
 
-const accessWords = /not signed in|sign in|sign-in|log in|login|authenticat|unauthori[sz]ed|forbidden|\b401\b|\b403\b/i;
+const accessWords = /not (?:signed|logged) in|not logged into|(?:please|must) (?:sign|log) ?in|(?:sign|log) ?in to (?:continue|use)|(?:^|: )unauthori[sz]ed(?![\\/\w-]|\.\w)|(?:sign|log)[- ]?in (?:is )?required|(?:sign|log) ?in again|auth(?:entication)? (?:failed|required|error|timed out|expired)|(?:invalid|missing required) authentication|token (?:has )?(?:expired|been revoked)|invalid_grant|\b401 unauthori[sz]ed\b|\b403 forbidden\b|\b(?:code|status|http|error)[ :=(]{1,3}40[13]\b/i;
 
-const accountWords = /credits|spend.?cap|balance|(?:account|global|service)[ -](?:quota|rate.?limit)/i;
+const accessCodes = /\bUNAUTHENTICATED\b|\bUnauthenticated\b/;
+
+const accountWords = /\bcredits\b|spend.?cap|\bbalance\b|(?:account|global|service)[ -](?:quota|rate.?limit)/i;
+
+const startupWords = /empty conversation id/i;
+
+const crashWords = /\bpanic: |\bgoroutine \d+ \[/;
+
+export const antigravityRetryDelays: readonly number[] = [2_000, 4_000, 8_000];
+
+export type AntigravitySchedule = (run: () => void, milliseconds: number) => () => void;
+
+const scheduleTimer: AntigravitySchedule = (run, milliseconds) => {
+  const timer = setTimeout(run, milliseconds);
+  return () => clearTimeout(timer);
+};
 
 export function antigravityFailure(reason: string): ProgramEvent {
   if (/conversation .* not found/i.test(reason)) {
     return { type: "failed", reason, lostSession: true };
   }
-  if (accessWords.test(reason) || accountWords.test(reason)) return { type: "unavailable", reason, until: null, category: "problem" };
-  if (/capacity/i.test(reason)) return { type: "unavailable", reason, until: null, category: "overload" };
+  if (accessWords.test(reason) || accessCodes.test(reason) || accountWords.test(reason)) return { type: "unavailable", reason, until: null, category: "problem" };
+  if (startupWords.test(reason) || /capacity/i.test(reason)) return { type: "unavailable", reason, until: null, category: "overload" };
   if (limitWords.test(reason)) return { type: "unavailable", reason, until: null, category: "limit" };
   return { type: "failed", reason, lostSession: false };
 }
@@ -76,6 +91,14 @@ export function antigravityResult(status: string, error: string | undefined, fin
   return antigravityFailure(reason);
 }
 
+function exitFailure(reason: string): ProgramEvent {
+  return crashWords.test(reason) ? { type: "failed", reason, lostSession: false } : antigravityFailure(reason);
+}
+
+function startupFailed(event: ProgramEvent): boolean {
+  return event.type === "unavailable" && event.category === "overload" && startupWords.test(event.reason);
+}
+
 function toolFailed(state: string): boolean {
   return /err|fail|cancel|denied|reject/i.test(state);
 }
@@ -87,16 +110,16 @@ function textOf(value: unknown): string | null {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-export function antigravityAdapter(settings: ProgramSettings): ProgramAdapter<"antigravity"> {
+export function antigravityAdapter(settings: ProgramSettings, schedule: AntigravitySchedule = scheduleTimer): ProgramAdapter<"antigravity"> {
   return {
     provider: "antigravity",
     model: settings.model,
     effort: settings.effort,
-    open: (options, listener) => openAntigravity(settings, options, listener),
+    open: (options, listener) => openAntigravity(settings, options, listener, schedule),
   };
 }
 
-function openAntigravity(settings: ProgramSettings, options: OpenOptions, listener: ProgramListener): ProgramHandle {
+function openAntigravity(settings: ProgramSettings, options: OpenOptions, listener: ProgramListener, schedule: AntigravitySchedule): ProgramHandle {
   if (options.tools !== null) {
     throw new Error("Antigravity is not given the hub's tools");
   }
@@ -108,9 +131,52 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
   let closed = false;
   let reportedModel = false;
   const begun = new Set<string>();
+  const retired = new Map<LineProcess, Promise<unknown>>();
+  const noted = new Set<string>();
+  let prompt = "";
+  let promptSession = session;
+  let produced = false;
+  let retries = 0;
+  let cancelRetry: (() => void) | undefined;
 
-  const fail = (event: ProgramEvent) => {
+  const logNotes = () => {
+    for (const note of mcp?.notes() ?? []) {
+      if (!noted.has(note)) {
+        noted.add(note);
+        settings.log?.(note);
+      }
+    }
+  };
+
+  const send = () => {
+    (current ?? launch()).write({ event: "user", message: { content: prompt } });
+  };
+
+  const retry = (delay: number) => {
+    const child = current;
+    current = undefined;
+    if (child !== undefined) {
+      retired.set(child, child.exited);
+      child.end();
+      child.kill();
+    }
+    session = promptSession;
+    cancelRetry = schedule(() => {
+      cancelRetry = undefined;
+      send();
+    }, delay);
+  };
+
+  const conclude = (event: ProgramEvent) => {
     if (closed || !running) {
+      return;
+    }
+    logNotes();
+    const delay = antigravityRetryDelays[retries];
+    if (!produced && delay !== undefined && startupFailed(event)) {
+      retries += 1;
+      settings.log?.(`Antigravity did not start the turn, trying again in ${delay / 1_000} s: ${event.type === "unavailable" ? event.reason : ""}`);
+      retry(delay);
       return;
     }
     running = false;
@@ -132,10 +198,10 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
           return;
         }
         const id = init.data.conversation_id;
-        if (session !== null && id !== undefined && id !== session) {
+        if (session !== null && id !== undefined && id !== "" && id !== session) {
           stopping = true;
           child.kill();
-          fail({ type: "failed", reason: `Antigravity could not find the conversation ${session} to resume`, lostSession: true });
+          conclude({ type: "failed", reason: `Antigravity could not find the conversation ${session} to resume`, lostSession: true });
           return;
         }
         if (session === null && id !== undefined && id !== "") {
@@ -160,12 +226,14 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
         const update = step.data.step_update;
         const where = update.conversation_id ?? session ?? "agy";
         if (update.step_type === "agent_response" && update.text_delta !== undefined && update.text_delta !== "") {
+          produced = true;
           listener({ type: "text", block: `${where}:${update.step_index}`, delta: update.text_delta });
           return;
         }
         if (update.step_type !== "tool") {
           return;
         }
+        produced = true;
         const call = `${where}:${update.step_index}`;
         const info = update.tool_info;
         if (!begun.has(call)) {
@@ -191,9 +259,7 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
           return;
         }
         const { status, error, finished_reason: finishedReason } = result.data.result;
-        const event = antigravityResult(status, error, finishedReason);
-        running = false;
-        listener(event);
+        conclude(antigravityResult(status, error, finishedReason));
         return;
       }
     }
@@ -210,6 +276,8 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
         }
       },
       tree: settings.processTree === true,
+      termination: settings.termination,
+      log: settings.log,
     });
     child = started;
     current = started;
@@ -217,7 +285,7 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
       if (current === started) {
         current = undefined;
       }
-      if (closed) {
+      if (closed || retired.has(started)) {
         return;
       }
       if (stopping) {
@@ -228,7 +296,7 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
         }
         return;
       }
-      fail({ type: "failed", reason: exitReason("antigravity", exit, started.stderr()), lostSession: false });
+      conclude(exitFailure(exitReason("antigravity", exit, started.stderr())));
     });
     return started;
   };
@@ -236,13 +304,26 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
   launch();
 
   return {
-    start: (prompt) => {
+    start: (text) => {
       running = true;
       stopping = false;
-      (current ?? launch()).write({ event: "user", message: { content: prompt } });
+      prompt = text;
+      promptSession = session;
+      produced = false;
+      retries = 0;
+      send();
     },
     steer: () => Promise.resolve("queued"),
     interrupt: () => {
+      if (running && cancelRetry !== undefined) {
+        cancelRetry();
+        cancelRetry = undefined;
+        running = false;
+        queueMicrotask(() => {
+          if (!closed) listener({ type: "turn.finished", outcome: "interrupted" });
+        });
+        return;
+      }
       if (!running || current === undefined) {
         return;
       }
@@ -251,6 +332,8 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
     },
     close: async () => {
       closed = true;
+      cancelRetry?.();
+      cancelRetry = undefined;
       const child = current;
       current = undefined;
       try {
@@ -259,6 +342,8 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
           child.kill();
           await child.exited;
         }
+        await Promise.all(retired.values());
+        logNotes();
       } finally {
         mcp?.close();
       }

@@ -15,6 +15,7 @@ import { openDatabase } from "./database.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import type { Hub } from "./hub.js";
 import { migrations } from "./migrations.js";
+import { healthPath } from "./server.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import { fakeTarget, testCredentials } from "./testing/commands.js";
@@ -1209,8 +1210,97 @@ describe("topic context", () => {
       link.receive({ type: "text", conversation, turn, block: "answer", delta: answer });
       link.receive({ type: "turn.finished", conversation, turn, outcome: "completed", reason: null });
     };
-    return { link, prepare, finish };
+    return { link, sent, prepare, finish };
   }
+
+  async function readBoard(running: Hub) {
+    let text = "";
+    for (let offset: number | null = 0; offset !== null;) {
+      const reply = await requestBrainTool(running, "read_topic_board", { offset, length: 200 });
+      expect(reply.isError).toBe(false);
+      const page = JSON.parse(reply.text) as { text: string; nextOffset: number | null };
+      text += page.text;
+      offset = page.nextOffset;
+    }
+    return (JSON.parse(text) as { id: string }[]).map(({ id }) => id);
+  }
+
+  it("seeds only active and recently archived or merged topics and counts the rest", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link, sent, prepare, finish } = connected(running);
+    const db = running.database.connection;
+    const day = 24 * hour;
+    const talk = (title: string) => {
+      const id = service.create(title).id;
+      const message = service.send(id, title);
+      finish(id, `turn-${title}`, message?.id ?? "", "Done.");
+      return id;
+    };
+    const archive = (id: string) => expect(service.archive(id).ok).toBe(true);
+    const merge = (source: string, destination: string) => {
+      expect(service.merge(source, destination).ok).toBe(true);
+      const id = sent.findLast((message) => message.type === "topic.gates")?.pending[0]?.merge ?? "";
+      link.receive({ type: "topic.paused", conversation: source, merge: id });
+      link.receive({ type: "topic.paused", conversation: destination, merge: id });
+      expect(db.prepare("SELECT merged_into FROM conversations WHERE id = ?").get(source)).toEqual({ merged_into: destination });
+    };
+    const reader = talk("Reader");
+    const longArchived = talk("Long archived");
+    const longMerged = talk("Long merged");
+    const revived = talk("Archived long ago and merged now");
+    archive(longArchived);
+    archive(revived);
+    merge(longMerged, reader);
+    clock.advance(1);
+    const recentlyArchived = talk("Archived at the limit");
+    archive(recentlyArchived);
+    clock.advance(7 * day);
+    merge(revived, reader);
+    const active = talk("Active");
+    const unused = service.create("Active and unused").id;
+    const shell = service.create("Empty shell").id;
+    service.writePromptNotice("moved-away", shell, "This message moved elsewhere.");
+    archive(shell);
+    const inbox = service.create("Inbox alert").id;
+    service.writePromptNotice("alert", inbox, "The disk is nearly full.", undefined, "monitor");
+    archive(inbox);
+    const ticketed = service.create("Ticket only").id;
+    openTicket(running, ticketed);
+    db.prepare("UPDATE conversations SET topic_state = 'archived', updated_at = ? WHERE id = ?").run(clock.now(), ticketed);
+    expect(service.rename(longArchived, "Changed last").ok).toBe(true);
+
+    const listed = [reader, recentlyArchived, revived, active, unused, inbox, ticketed];
+    const request = service.send(reader, "Read the board");
+    const snapshot = prepare(reader, true);
+    expect(snapshot.board?.map(({ id }) => id).sort()).toEqual([...listed].sort());
+    expect(snapshot.seed?.boardOmitted).toBe(2);
+    expect((await readBoard(running)).sort()).toEqual([...listed, longArchived, longMerged].sort());
+
+    link.receive({ type: "session", conversation: reader, provider: "gpt", session: "saved" });
+    finish(reader, "read", request?.id ?? "", "Read.");
+    expect(prepare(reader, false).board?.map(({ id }) => id)).toEqual([reader]);
+  });
+
+  it("keeps the empty shell a handover leaves behind off the seed board and read_topic_board", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link, prepare } = connected(running);
+    const routed = (await service.sendToStream(undefined, "Please carry this whole sentence over to the other topic", []))!;
+    const source = routed.topic.id;
+    const destination = service.create("Destination").id;
+    const turn = { conversation: source, turn: "handover-turn" };
+    link.receive({ type: "turn.started", ...turn, inputs: [routed.entry.id], provider: "gpt", model: "model" });
+    link.receive({ type: "tool.started", ...turn, call: "handover", name: "handover", input: "{}" });
+    expect(service.handover(source, turn.turn, destination, routed.entry.id).ok).toBe(true);
+    link.receive({ type: "turn.finished", ...turn, outcome: "interrupted", reason: null });
+    expect(service.get(source)).toMatchObject({ topicState: "archived", title: "Please carry this whole sentence over to the other topic" });
+
+    const snapshot = prepare(destination, true);
+    expect(snapshot.board?.map(({ id }) => id)).toEqual([destination]);
+    expect(snapshot.seed?.boardOmitted).toBe(0);
+    expect(await readBoard(running)).toEqual([destination]);
+  });
 
   it("replays legacy placements without allowing an automatic handover of ambiguous input", async () => {
     const earlier = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 37) });
@@ -1415,12 +1505,45 @@ describe("topic context", () => {
     }
     addTool("bare-search", "search_topic_history", "launch query", "");
     const search = (before = Number.MAX_SAFE_INTEGER, limit = 2) => running.conversations.topics.search("launch", topic, before, limit);
-    const first = search();
+    const first = await search();
     expect(first.messages.map(({ id }) => id)).toEqual(["ticket", "command"]);
     expect(first.before).not.toBeNull();
-    expect(search(first.before!).messages.map(({ id }) => id)).toEqual([owner.id]);
-    expect(search(Number.MAX_SAFE_INTEGER, 10).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
+    expect((await search(first.before!)).messages.map(({ id }) => id)).toEqual([owner.id]);
+    expect((await search(Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
     expect(running.conversations.topics.recent(topic, Number.MAX_SAFE_INTEGER, 1).messages[0]?.id).toBe("bare-search");
+  });
+
+  it("answers another request while a search over a large history is still running", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    running.database.connection.prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 30000)
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq)
+      SELECT 'bulk-' || n, ?, n, 'text', json_object('text', n || hex(zeroblob(1000)), 'unsearched', 'needle'), 1, n FROM numbers`).run(topic);
+    let finished = false;
+    const search = running.conversations.topics.search("needle", null, Number.MAX_SAFE_INTEGER, 10).finally(() => {
+      finished = true;
+    });
+    expect((await fetch(`${base(running)}${healthPath}`)).status).toBe(200);
+    expect(finished).toBe(false);
+    expect(await search).toEqual({ messages: [], before: null });
+  });
+
+  it("searches literal text, including what the stored record escapes", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const text = 'Open "C:\\temp\\Notes" now,\nthen check the 日期 field';
+    const entry = running.conversations.send(topic, text)!;
+    const found = async (query: string) => (await running.conversations.topics.search(query, topic, Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id);
+    for (const query of ["日期", 'c:\\TEMP\\notes', '"C:', "now,\nthen", "CHECK THE"]) {
+      expect(await found(query), query).toEqual([entry.id]);
+    }
+    for (const query of ["期日", 'C:\\\\temp', "now,\\nthen", '"text"']) {
+      expect(await found(query), query).toEqual([]);
+    }
+    running.database.connection.prepare("UPDATE conversation_entries SET body = ? WHERE id = ?")
+      .run(String.raw`{"text":"\u65e5\u671f\/time"}`, entry.id);
+    expect(await found("日期")).toEqual([entry.id]);
+    expect(await found("/time")).toEqual([entry.id]);
   });
 
   it("exposes board, archived history, search and complete omitted records through MCP", async () => {
@@ -1665,7 +1788,10 @@ describe("topic corrections and archive policy", () => {
     const tidy = createTopicTidy({ database: running.database, clock, conversations: service,
       ticker: (callback) => { tick = callback; return () => {}; } });
     try {
-      expect(service.entries(current.conversation)).toContainEqual(expect.objectContaining({ text: `Topics merged: ${source} → ${destination}.` }));
+      expect(service.entries(current.conversation)).toContainEqual(expect.objectContaining({
+        text: "话题「未命名话题」已合并到「未命名话题」",
+        merged: { source: { topic: source, title: "未命名话题" }, destination: { topic: destination, title: "未命名话题" } },
+      }));
       tick();
       expect(service.entries(current.conversation)).toHaveLength(1);
       expect(service.undoMerge(source, destination).ok).toBe(true);
@@ -1745,7 +1871,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(system)).toMatchObject({ system: true, topicState: "active" });
     expect(service.list()).toContainEqual(expect.objectContaining({ id: idle, topicState: "archived" }));
     expect(running.tickets.get(ticket.id)?.conversation).toBe(idle);
-    expect(service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5).messages[0]?.id).toBe(owner.id);
+    expect((await service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5)).messages[0]?.id).toBe(owner.id);
     expect(db.prepare("SELECT topic_summary FROM turns WHERE id = ?").get("idle-turn")?.["topic_summary"]).toContain("Saved reply");
 
     const routed = await service.sendToStream(undefined, "Something new", []);
@@ -2233,7 +2359,7 @@ it("keeps machine topics outside brain routing, preserves sessions and hands rep
   const ordinary = conversations.create("Ordinary");
   expect(conversations.merge(id, ordinary.id).ok).toBe(false);
   expect(conversations.merge(ordinary.id, id).ok).toBe(false);
-  expect(conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([]);
+  expect((await conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10)).messages).toEqual([]);
   expect(conversations.topics.board().some((topic) => topic.id === id)).toBe(false);
   expect(conversations.stream().entries).toEqual([]);
   conversations.send(id, "edition?");

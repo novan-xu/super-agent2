@@ -208,7 +208,7 @@ it("uses Windows profile boundaries, checks ages and continues after a removal f
   const clean = [expired, file("tmp/old.tmp", 8), file(`${root}/Google/Chrome/User Data/Profile 1/GPUCache/data`), file(`${root}/pip/Cache/http`)];
   const keep = [recent, file("tmp/old.pdf", 40), file("tmp/recent.tmp", 6), file(`${root}/Microsoft/Edge/User Data/Default/Code Cache/js`), file(`${root}/Google/Chrome/User Data/Profile 1/Bookmarks`)];
   system.command = async () => { throw Object.assign(new Error(), { code: "EBUSY" }); };
-  system.activity = () => readActivity("win32", async () => "msedge.exe");
+  system.activity = () => readActivity("win32", async () => JSON.stringify([{ ProcessId: 4, Name: "msedge.exe", ExecutablePath: null, CommandLine: null }]));
   const targets = await cleanCaches("win32", system, "low", at);
   expect(targets.find((target) => target.name === "uv")).toMatchObject({ skipped: ["failed"], error: "EBUSY" });
   for (const path of keep) expect(existsSync(path), path).toBe(true);

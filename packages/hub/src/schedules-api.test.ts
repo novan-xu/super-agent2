@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowDetail, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
+import { type FlowDetail, parseTriggerValue, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, untrustedServiceData, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
@@ -124,6 +124,29 @@ async function approve(proposal: string, edited?: ScheduleFields): Promise<Sched
   return schedule;
 }
 
+function createWorkerFlow(): string {
+  const flow = hub.flows.create(null, {
+    title: "Answer Loom",
+    graph: {
+      nodes: [
+        { id: "when", kind: "trigger", title: "Asked", trigger: { type: "service", source: "loom" } },
+        { id: "answer", kind: "agent", title: "Answer", prompt: "Answer the request.", inputs: [{ name: "asked", kind: "json" }], outputs: [{ name: "reply", kind: "text" }] },
+        { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "reply", kind: "text" }] },
+      ],
+      edges: [{ from: { node: "when", port: "request" }, to: { node: "answer", port: "asked" } }, { from: { node: "answer", port: "reply" }, to: { node: "tell", port: "reply" } }],
+    },
+  });
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
+}
+
+async function flowStop(ticket: number): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}/api/tickets/${ticket}/stop`, {
+    method: "POST", headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base }, body: "{}",
+  });
+}
+
 function createSchedule(plan: ScheduleFields): string {
   const flow = hub.flows.create(null, scheduleDefinition(plan));
   hub.flows.confirm(flow.id, 1);
@@ -208,6 +231,19 @@ function workRequest(idempotencyKey: string, { source = "loom", token = loomToke
 }
 
 describe("scheduled work", () => {
+  it("reports a missed time only on the resume that completes the paused schedule", async () => {
+    const { link } = brain();
+    const topic = hub.conversations.create().id;
+    const schedule = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
+    hub.flowAction(schedule, "pause");
+    clock.advance(minute);
+    const asking = turn(link, topic, owner(topic, "Resume the schedule."));
+    expect((await asking.call("resume_schedule", { schedule })).text).toContain("Ask the owner for a new time");
+    expect((await asking.call("resume_schedule", { schedule })).text).not.toContain("while it was paused");
+    asking.finish();
+    expect(hub.schedules.history(schedule)?.runs).toEqual([]);
+  });
+
   it("lets an authorized scheduled turn queue a topic merge and refuses it after a pause", async () => {
     const topic = hub.conversations.create().id;
     const { link, inputs } = brain();
@@ -439,6 +475,17 @@ describe("scheduled work", () => {
     expect(hub.schedules.history(revised.id)?.runs).toMatchObject([{ state: "cancelled" }]);
   });
 
+  it("runs a long prompt in full", () => {
+    const { inputs } = brain();
+    const instruction = `${"整理资料。".repeat(3_799)}Last.`;
+    expect(instruction).toHaveLength(19_000);
+    createSchedule({ ...fields, instruction, recurrence: { cron: "* * * * *" } });
+    const schedule = hub.schedules.list().schedules[0]!;
+    expect(schedule.instruction).toBe(instruction);
+    fire(schedule, inputs);
+    expect(inputs.at(-1)?.text).toContain(instruction);
+  });
+
   it.each(["completed", "interrupted"] as const)("continues the same scheduled run until the retry is %s", async (outcome) => {
     const first = brain();
     const id = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
@@ -492,7 +539,18 @@ describe("scheduled work", () => {
     hub.schedules.tick();
     expect(inputs).toEqual([]);
     expect((await request(`/${created.id}/resume`, "POST", {})).status).toBe(200);
+    hub.schedules.tick();
+    expect(inputs).toEqual([]);
+    const missed = hub.schedules.list().schedules[0]!;
+    expect(missed).toMatchObject({ state: "completed", nextAt: null });
+    expect(hub.schedules.history(created.id)?.runs).toEqual([]);
+    expect(hub.conversations.entries(missed.topic).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("请选一个新时间") });
+    const again = await flowRequest(`/${created.id}/revisions`, "POST", { definition: scheduleDefinition({ ...plan, recurrence: { at: clock.now() + minute } }) });
+    expect(again.status).toBe(201);
+    expect((await flowRequest(`/${created.id}/revisions/4/confirm`, "POST", {})).status).toBe(200);
     const resumed = hub.schedules.list().schedules[0]!;
+    expect(resumed.state).toBe("active");
+    clock.advance(minute);
     hub.schedules.tick();
     const run = inputs.at(-1)?.scheduleRun;
     if (run === undefined) throw new Error("The resumed schedule did not run");
@@ -653,5 +711,69 @@ describe("service-triggered schedules", () => {
     expect(inputs).toHaveLength(2);
     expect((await workRequest("limited")).status).toBe(202);
     expect(inputs).toHaveLength(2);
+  });
+
+  it("starts one run of a worker flow per request key and gives it the request", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    const first = await workRequest("ask-once");
+    expect(first.status).toBe(202);
+    const receipt = await first.json() as { id: string };
+    const repeated = await workRequest("ask-once");
+    expect(repeated.status).toBe(202);
+    expect(await repeated.json()).toEqual(receipt);
+    const conflict = await workRequest("ask-once", { body: { ...loomRequest, text: "Something else" } });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "idempotency_conflict" });
+    hub.flowTriggers.tick();
+    const [run, ...others] = hub.flowRuns.list(flow);
+    expect(others).toEqual([]);
+    expect((await flowStop(run!.ticket)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(hub.flowRuns.list(flow)).toHaveLength(1);
+    const value = parseTriggerValue(hub.flowRuns.plan(run!.ticket)!.inputs.when)?.request;
+    expect(value).toEqual({ json: { source: "loom", requests: [{ ...loomRequest, ...receipt }], notice: untrustedServiceData("loom") } });
+  });
+
+  it("limits the requests of a worker flow and bounds what waits for one run", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    for (let index = 0; index < 60; index++) expect((await workRequest(`rate-${index}`)).status).toBe(202);
+    const limited = await workRequest("limited");
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "rate_limited" });
+    expect(hub.flowRuns.list(flow)).toHaveLength(1);
+    expect((await flowStop(hub.flowRuns.list(flow)[0]!.ticket)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(hub.flowRuns.list(flow)).toHaveLength(2);
+    clock.advance(minute);
+    const long = { kind: "ask", text: "x".repeat(4000) };
+    const statuses: number[] = [];
+    for (let index = 0; index < 6; index++) statuses.push((await workRequest(`long-${index}`, { body: long })).status);
+    expect(statuses).toEqual([202, 202, 202, 202, 429, 429]);
+    const full = await workRequest("long-4", { body: long });
+    expect(await full.json()).toEqual({ error: "queue_full" });
+    const huge = await workRequest("huge", { body: { kind: "ask", text: `.${"\u0001".repeat(3999)}` } });
+    expect(huge.status).toBe(413);
+  });
+
+  it("tells the owner once a day that requests to a paused flow are refused", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    expect((await flowRequest(`/${flow}/pause`, "POST", {})).status).toBe(200);
+    const topic = hub.flows.topicOf(flow);
+    const refusals = () => hub.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("被拒绝"));
+    for (let index = 0; index < 11; index++) expect((await workRequest(`paused-${index}`)).status).toBe(409);
+    expect(refusals()).toMatchObject([{ text: expect.stringContaining("Answer Loom") }]);
+    await hub.close();
+    await start();
+    expect((await workRequest("after-restart")).status).toBe(409);
+    expect(refusals()).toHaveLength(1);
+    clock.advance(24 * 60 * minute);
+    expect((await workRequest("next-day")).status).toBe(409);
+    expect(refusals()).toHaveLength(2);
+    expect(refusals().at(-1)).toMatchObject({ text: expect.stringContaining("11 次") });
+    expect((await flowRequest(`/${flow}/resume`, "POST", {})).status).toBe(200);
+    expect((await workRequest("resumed")).status).toBe(202);
   });
 });

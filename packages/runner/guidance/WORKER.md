@@ -65,6 +65,8 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   Check commands and hooks can select quick mode from `SUPERAGENT2_HUB_VERIFIES=1`.
   Report which mode ran.
   The repository's own conventions and instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, its scripts and its CI configuration) are usually the best guide to how things are done there.
+- Run a long command such as a build or a test run in the foreground, or wait for it to finish before you end your turn.
+  Ending the turn hands the work back, so do not leave a command running in the background that you still need.
 - The machine is the owner's own computer, so keep your load light.
   Your session runs at below-normal priority, and your tools inherit it.
   `SUPERAGENT2_MAX_TEST_WORKERS` holds the largest number of parallel test workers to use.
@@ -177,17 +179,22 @@ Do not open a pull request, close issues, deploy, or push the integration or def
 
 Fetch the latest integration branch named in the brief from the repository.
 Merge it into your lane branch, resolving conflicts yourself and preserving the other lanes' work.
-Run the repository's full local check on the combined result.
-In Super Agent use `corepack pnpm verify:checkout`, or `pnpm check --full` with dependencies and the browser already installed.
-Quick checks do not qualify.
+Run the quick check on the combined result.
+The full check runs once for the whole batch, on the closing ticket, so leave it to that worker, after a retry too.
+Your session sets `SUPERAGENT2_HUB_VERIFIES=1` and `SUPERAGENT2_BATCH_LANE=1`, so a check command with a quick mode picks it by itself.
+In Super Agent run `corepack pnpm check` after `corepack pnpm install --frozen-lockfile`, and after `corepack pnpm browser:install` as well for a UI change.
+There `pnpm check --full` and `pnpm verify:checkout` refuse to run in a lane.
+In a repository without a quick mode, run the checks relevant to your change.
+After a conflict, or a change with wide reach, add the targeted tests your judgement calls for.
 Push only your lane branch, then write the hand-back file with the exact checked commit from `git rev-parse HEAD`.
+Set `check` to `quick` when the repository's quick mode ran, or to `targeted` when you picked the checks yourself.
 
 ```json
 {
   "outcome": "lane",
   "head": "<40 lowercase hexadecimal characters>",
-  "fullCheck": true,
-  "summary": { "en": "Describe the work and full check.", "zh": "说明工作和完整检查结果。" },
+  "check": "quick",
+  "summary": { "en": "Describe the work and the check.", "zh": "说明工作和检查结果。" },
   "decisions": []
 }
 ```
@@ -195,4 +202,4 @@ Push only your lane branch, then write the hand-back file with the exact checked
 Each decision has bilingual `chosen`, `why` and `otherOptions` fields with `en` and `zh` copies.
 If blocked, write `{"outcome":"failed","report":{"en":"Explain the blocker.","zh":"说明阻碍。"}}` instead.
 The hub serializes fast-forwards to the integration branch and resumes you if its head moves.
-On a retry, fetch again, merge, resolve conflicts, repeat the full check, push and submit the updated SHA.
+On a retry, fetch again, merge, resolve conflicts, run the quick check again, push and submit the updated SHA.

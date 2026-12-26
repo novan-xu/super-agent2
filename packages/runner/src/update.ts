@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -25,6 +25,7 @@ export interface UpdaterOptions {
   readonly log: (line: string) => void;
   readonly now: () => number;
   readonly retryMilliseconds?: number;
+  readonly paused?: () => boolean;
 }
 
 export interface Updater {
@@ -32,6 +33,7 @@ export interface Updater {
   changed(): void;
   confirmed(): void;
   settled(): Promise<void>;
+  close(): void;
 }
 
 export const defaultRetryMilliseconds = 60 * 60 * 1000;
@@ -63,11 +65,14 @@ export function createUpdater(options: UpdaterOptions): Updater {
   const files = entryFiles(options.home);
   const retry = options.retryMilliseconds ?? defaultRetryMilliseconds;
   let preparing: Promise<void> | undefined;
+  let preparingVersion: string | undefined;
   let prepareAgain: string | undefined;
   let ready: { readonly version: string; readonly main: string } | undefined;
   let wanted: string | undefined;
   let switched = false;
   let told = "";
+  let closed = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   const once = (line: string) => {
     if (told !== line) {
@@ -76,8 +81,33 @@ export function createUpdater(options: UpdaterOptions): Updater {
     }
   };
 
+  const attempt = (what: string, work: () => void): boolean => {
+    try {
+      work();
+      return true;
+    } catch (error) {
+      options.log(`Could not ${what}: ${reasonOf(error)}`);
+      return false;
+    }
+  };
+
+  const retryLater = (version: string, delay: number) => {
+    if (closed || wanted !== version) return;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (wanted !== version || switched || closed) return;
+      if (options.paused?.() === true) {
+        retryLater(version, retry);
+        return;
+      }
+      if (preparing === undefined) startPrepare(version);
+      else if (preparingVersion !== version) prepareAgain = version;
+    }, delay);
+    retryTimer.unref?.();
+  };
+
   const trySwitch = () => {
-    if (ready === undefined || switched || ready.version !== wanted) {
+    if (closed || ready === undefined || switched || ready.version !== wanted) {
       return;
     }
     const busy = options.busy();
@@ -97,15 +127,19 @@ export function createUpdater(options: UpdaterOptions): Updater {
       }
       return;
     }
-    switched = true;
     const state = readState(files) ?? { current: options.mainPath, ...(options.version === undefined ? {} : { currentVersion: options.version }) };
-    writeState(files, {
-      current: ready.main,
-      currentVersion: ready.version,
+    const next = ready;
+    if (!attempt(`switch to ${short(next.version)}`, () => writeState(files, {
+      current: next.main,
+      currentVersion: next.version,
       previous: state.current,
       ...(state.currentVersion === undefined ? {} : { previousVersion: state.currentVersion }),
       trial: 0,
-    });
+    }))) {
+      retryLater(next.version, retry);
+      return;
+    }
+    switched = true;
     options.log(`Switching from ${short(options.version)} to ${short(ready.version)}: the runner restarts now`);
     options.restart();
   };
@@ -117,13 +151,27 @@ export function createUpdater(options: UpdaterOptions): Updater {
     }
   };
 
+  const remove = (path: string) => attempt(`remove ${path}`, () => {
+    if (existsSync(join(path, readyFile))) rmSync(join(path, readyFile));
+    rmSync(path, { recursive: true, force: true });
+  });
+
+  const clear = (folder: string) => {
+    try {
+      rmSync(join(folder, readyFile), { force: true });
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      renameSync(folder, `${folder}.old-${options.now()}`);
+    }
+  };
+
   const prepare = async (version: string) => {
-    mkdirSync(files.versions, { recursive: true });
     const final = versionFolder(files.versions, version);
     const archive = `${final}.tar.gz`;
     try {
+      mkdirSync(files.versions, { recursive: true });
       if (!existsSync(join(final, readyFile)) || !existsSync(mainIn(final))) {
-        rmSync(final, { recursive: true, force: true });
+        clear(final);
         rmSync(archive, { force: true });
         mkdirSync(final, { recursive: true });
         options.log(`The hub runs ${short(version)}; fetching it from the hub while this runner keeps working`);
@@ -139,23 +187,27 @@ export function createUpdater(options: UpdaterOptions): Updater {
         }
         writeFileSync(join(final, readyFile), `${version}\n`);
       }
-      ready = { version, main: mainIn(final) };
-      trySwitch();
     } catch (error) {
-      rmSync(archive, { force: true });
-      rmSync(final, { recursive: true, force: true });
       const reason = reasonOf(error);
-      remember(version, reason);
+      attempt("record the failed update", () => remember(version, reason));
       options.log(`The update to ${short(version)} failed, and this runner goes on at ${short(options.version)}: ${reason}`);
+      remove(archive);
+      remove(final);
+      retryLater(version, retry);
+      return;
     }
+    if (wanted === version) clearTimeout(retryTimer);
+    ready = { version, main: mainIn(final) };
+    trySwitch();
   };
 
   const startPrepare = (version: string) => {
-    preparing = prepare(version).finally(() => {
+    preparingVersion = version;
+    preparing = prepare(version).catch((error: unknown) => options.log(`The update to ${short(version)} could not finish: ${reasonOf(error)}`)).finally(() => {
       preparing = undefined;
       const again = prepareAgain;
       prepareAgain = undefined;
-      if (again !== undefined && again === wanted && !switched) {
+      if (again !== undefined && again === wanted && !switched && !closed) {
         startPrepare(again);
       }
     });
@@ -173,13 +225,15 @@ export function createUpdater(options: UpdaterOptions): Updater {
     for (const name of readdirSync(files.versions)) {
       const path = resolve(files.versions, name);
       if (!kept.has(path) && inside(files.versions, path)) {
-        rmSync(path, { recursive: true, force: true });
+        remove(path);
       }
     }
   };
 
   return {
     announced: (version) => {
+      if (closed) return;
+      if (wanted !== version) clearTimeout(retryTimer);
       wanted = version;
       if (version === options.version && ready !== undefined && !switched) {
         once(`The hub runs ${short(version)} again, the version of this runner, so it does not switch to ${short(ready.version)}`);
@@ -193,6 +247,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
       }
       const failed = readState(files)?.failed;
       if (failed !== undefined && failed.version === version && (failed.permanent || options.now() - failed.at < retry)) {
+        if (!failed.permanent) retryLater(version, Math.max(0, failed.at + retry - options.now()));
         once(`The hub runs ${short(version)}; the update to it failed (${failed.reason}), so this runner stays at ${short(options.version)}${failed.permanent ? "" : " and tries again later"}`);
         return;
       }
@@ -201,6 +256,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
         return;
       }
       if (preparing !== undefined) {
+        if (preparingVersion !== version) prepareAgain = version;
         return;
       }
       startPrepare(version);
@@ -213,11 +269,16 @@ export function createUpdater(options: UpdaterOptions): Updater {
       }
       if (state.trial !== undefined) {
         const { trial: _trial, ...rest } = state;
-        writeState(files, rest);
-        options.log(`Version ${short(state.currentVersion)} reached the hub; it stays`);
+        if (attempt("record that this version reached the hub", () => writeState(files, rest))) {
+          options.log(`Version ${short(state.currentVersion)} reached the hub; it stays`);
+        }
       }
-      refreshEntry(options.home, state.current);
-      prune();
+      attempt("refresh the start script", () => refreshEntry(options.home, state.current));
+      attempt("remove old versions", prune);
+    },
+    close: () => {
+      closed = true;
+      clearTimeout(retryTimer);
     },
     settled: async () => {
       while (preparing !== undefined) {

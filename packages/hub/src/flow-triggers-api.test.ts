@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowDefinition, FlowTrigger } from "@super-agent2/protocol";
+import { randomUUID } from "node:crypto";
+import { type FlowDefinition, type FlowTrigger, parseTriggerValue } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
@@ -53,6 +54,18 @@ async function post(path: string): Promise<Response> {
 
 const runs = (flow: string) => hub.flowRuns.list(flow);
 
+function ask(source: string, words = "Organize."): number {
+  const targets = hub.flowTriggers.requestTargets(source, { id: randomUUID(), kind: "topic", text: words });
+  targets.queue();
+  return targets.matched;
+}
+
+function asked(ticket: number): string[] {
+  const value = parseTriggerValue(hub.flowRuns.plan(ticket)?.inputs["when-1"])?.request;
+  if (value === undefined || !("json" in value)) throw new Error("The run has no request");
+  return (value.json as { requests: { text: string }[] }).requests.map((request) => request.text);
+}
+
 describe("flow triggers", () => {
   it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
     const nightly = definition({ type: "cron", cron: "*/10 * * * *" });
@@ -102,6 +115,8 @@ describe("flow triggers", () => {
     expect((await post(`/api/flows/${flow}/resume`)).status).toBe(200);
     expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "completed", nextAt: null }]);
 
+    expect(hub.conversations.entries(hub.flows.topicOf(flow)).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("请选一个新时间") });
+
     const later = confirmed({ type: "once", at: clock.now() + 5 * minute });
     clock.advance(5 * minute);
     hub.flowTriggers.tick();
@@ -114,18 +129,76 @@ describe("flow triggers", () => {
 
   it("starts a run for a service request and runs once more for requests that arrive during it", async () => {
     const flow = confirmed({ type: "service", source: "loom" });
-    expect(hub.flowTriggers.request("other")).toBe(0);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
+    expect(ask("other")).toBe(0);
+    expect(ask("loom", "First")).toBe(1);
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(1);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
+    expect(ask("loom", "Second")).toBe(1);
+    expect(ask("loom", "Third")).toBe(1);
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(1);
+    expect(asked(runs(flow)[0]!.ticket)).toEqual(["First"]);
     expect((await post(`/api/tickets/${runs(flow)[0]!.ticket}/stop`)).status).toBe(202);
     hub.flowTriggers.tick();
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(2);
+    expect(runs(flow).map((run) => asked(run.ticket))).toContainEqual(["Second", "Third"]);
+  });
+
+  it.each(["pause", "revision"])("drops requests still waiting after a %s", async (change) => {
+    const flow = confirmed({ type: "service", source: "loom" });
+    ask("loom", "First");
+    hub.flowTriggers.tick();
+    ask("loom", "Waiting");
+    if (change === "pause") {
+      expect((await post(`/api/flows/${flow}/pause`)).status).toBe(200);
+      expect(ask("loom")).toBe(0);
+      expect((await post(`/api/flows/${flow}/resume`)).status).toBe(200);
+    } else {
+      hub.flows.propose(flow, { ...definition({ type: "service", source: "loom" }), title: "Renamed" }, "editor");
+      hub.flows.confirm(flow, 2);
+    }
+    expect((await post(`/api/tickets/${runs(flow)[0]!.ticket}/stop`)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
+  });
+
+  it("keeps a paused flow paused through revisions that change its executor or its triggers", () => {
+    const cron = { type: "cron", cron: "0 9 * * *" } as const;
+    const revise = (executor: "worker" | "brain", ...triggers: FlowTrigger[]) => {
+      const base = definition(...triggers);
+      const next = { ...base, graph: { ...base.graph, nodes: base.graph.nodes.map((node) => node.kind === "agent" ? { ...node, executor } : node) } };
+      hub.flows.confirm(flow, hub.flows.propose(flow, next, "brain").revision);
+      return hub.flows.get(flow)!;
+    };
+    const flow = confirmed(cron);
+    hub.flowAction(flow, "pause");
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "paused", nextAt: null }] });
+    expect(revise("worker", cron)).toMatchObject({ scheduled: false, triggers: [{ state: "paused", nextAt: null }] });
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "paused" }] });
+    expect(revise("worker", { type: "manual" }).triggers).toEqual([]);
+    expect(revise("worker", cron)).toMatchObject({ triggers: [{ state: "paused" }] });
+    clock.advance(48 * 60 * minute);
+    hub.flowTriggers.tick();
+    hub.schedules.tick();
+    expect(runs(flow)).toEqual([]);
+    hub.flowAction(flow, "resume");
+    expect(hub.flows.get(flow)).toMatchObject({ triggers: [{ state: "active" }] });
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "active" }] });
+  });
+
+  it("reports a one-time trigger as missed only when it did not run before the pause", () => {
+    const once = { type: "once", at: clock.now() + minute } as const;
+    const cron = { type: "cron", cron: "0 9 * * *" } as const;
+    const flow = confirmed(once, cron);
+    clock.advance(minute);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
+    hub.flowAction(flow, "pause");
+    hub.flows.confirm(flow, hub.flows.propose(flow, { ...definition(once, cron), title: "Renamed" }, "brain").revision);
+    hub.flowAction(flow, "resume");
+    expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "completed" }, { state: "active" }]);
+    expect(hub.conversations.entries(hub.flows.topicOf(flow)).filter((entry) => "text" in entry && entry.text?.includes("请选一个新时间"))).toEqual([]);
   });
 
   it("refuses a step the brain runs unless it is a single scheduled step reporting to the topic", () => {

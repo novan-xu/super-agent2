@@ -52,11 +52,24 @@ describe("rules", () => {
 
 describe("signals", () => {
   it("reads references with their kind and the key the text rule compares", () => {
-    expect(namedReferences("看一下工单77、issue 5、#6 和 PR #7，还有 512", true).map(({ kind, value }) => `${kind}:${value}`)).toEqual([
+    const none = () => false;
+    expect(namedReferences("看一下工单77、issue 5、#6 和 PR #7，还有 512", true, none).map(({ kind, value }) => `${kind}:${value}`)).toEqual([
       "ticket:77", "issue:5", "issue:6", "issue:7", "number:77", "number:512",
     ]);
-    expect([...referencesIn("tkt_1A2B3C4D5E and T-12", false)].sort()).toEqual(["t:12", "tkt:1a2b3c4d"]);
-    expect([...referencesIn("下午 3:30 跑 20 次，占 15%", true)]).toEqual([]);
+    expect([...referencesIn("tkt_1A2B3C4D5E and T-12", false, none)].sort()).toEqual(["t:12", "tkt:1a2b3c4d"]);
+    expect([...referencesIn("下午 3:30 跑 20 次，占 15%", true, none)]).toEqual([]);
+  });
+
+  it("reads a dated ticket code anywhere, and a short one only after a prefix and for a ticket that exists", () => {
+    const known = (code: string) => code === "ai";
+    const read = (text: string) => [...referencesIn(text, true, known)];
+    expect(read("AI-2026-12-25 进展如何")).toEqual(["ticket:ai-2026-12-25"]);
+    expect(read("看看ai-2026-12-25进展")).toEqual(["ticket:ai-2026-12-25"]);
+    expect(read("工单 AI-2026-12-25，ticket QQ-2026-12-25")).toEqual(["ticket:ai-2026-12-25", "ticket:qq-2026-12-25"]);
+    expect(read("工单AI 和 ticket ai")).toEqual(["ticket:ai"]);
+    expect(read("ticket is broken, 工单 qq 呢")).toEqual([]);
+    expect(read("AI 模型有什么新闻")).toEqual([]);
+    expect(read("branch sa2/cc-2026-12-25-bfaf and xAI-2026-12-25")).toEqual([]);
   });
 
   it("measures characters and recognises a closing question", () => {

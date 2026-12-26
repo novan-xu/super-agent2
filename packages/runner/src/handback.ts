@@ -14,7 +14,7 @@ export interface PullRequestState {
 
 export type PullRequestReader = (repository: string, number: number, environment: Readonly<Record<string, string>>, cwd: string) => Promise<PullRequestState | string>;
 
-type GitHubContext = { readonly repository: string; readonly environment: Readonly<Record<string, string>>; readonly cwd: string };
+type GitHubContext = { readonly repository: string; readonly environment: Readonly<Record<string, string>>; readonly cwd: string; readonly signal?: AbortSignal };
 
 export type ClosedIssueReader = (context: GitHubContext, numbers: readonly number[], openBody?: (body: string) => void) => Promise<number[]>;
 export type BranchPullReader = (context: GitHubContext, branch: string, issues: readonly number[]) => Promise<number | null>;
@@ -67,7 +67,7 @@ const BranchPulls = z.array(z.object({
 }));
 
 async function readGitHub(run: ProcessRunner, gh: string, context: GitHubContext, args: string[]): Promise<unknown> {
-  const result = await run(gh, [...args, "--repo", context.repository], { cwd: context.cwd, env: context.environment });
+  const result = await run(gh, [...args, "--repo", context.repository], { cwd: context.cwd, env: context.environment, ...(context.signal === undefined ? {} : { signal: context.signal }) });
   if (result.code !== 0) {
     throw new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${`${result.stderr}${result.stdout}`.trim()}`);
   }

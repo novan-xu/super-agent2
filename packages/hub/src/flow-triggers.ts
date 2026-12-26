@@ -2,14 +2,21 @@ import {
   type FlowArrival,
   type FlowDefinition,
   type FlowNode,
+  type FlowOutputPort,
+  flowOutputs,
+  FlowRunInputs,
   type FlowTriggerAction,
   type FlowTriggerInfo,
   FlowTriggerState,
   type FlowTriggerValue,
   type FlowWatch,
+  flowPortNeededBy,
   flowWatchKey,
+  isBrainFlow,
   isLocalProjectId,
+  untrustedServiceData,
 } from "@super-agent2/protocol";
+import { isDeepStrictEqual } from "node:util";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -20,15 +27,36 @@ import { intervalTicker, type Ticker } from "./verification.js";
 
 const TriggerRow = z.object({ flow: z.string(), node: z.string(), state: FlowTriggerState, next_at: z.number().int().nullable(), pending_at: z.number().int().nullable(), armed_at: z.number().int().nullable() });
 const ItemRow = z.object({ flow: z.string(), node: z.string(), item: z.string(), state: z.enum(["queued", "started", "skipped"]), inputs: z.string(), ticket: z.number().int().nullable() });
+const RequestRow = z.object({ node: z.string(), inputs: z.string() });
+const ServiceRequest = z.object({ id: z.string(), kind: z.string(), text: z.string(), link: z.string().optional() });
+export type ServiceRequest = z.infer<typeof ServiceRequest>;
 type TriggerRow = z.infer<typeof TriggerRow>;
 type TriggerNode = Extract<FlowNode, { kind: "trigger" }>;
+
+const maxPendingRequests = 60;
+const maxInputLength = FlowRunInputs.valueType.maxLength!;
+
+export interface FlowRequestTargets {
+  readonly matched: number;
+  readonly refused?: "queue_full" | "too_large" | undefined;
+  queue(): void;
+}
+
+function serviceInput(node: TriggerNode, source: string, requests: readonly ServiceRequest[]): string {
+  return JSON.stringify({ [flowOutputs(node)[0]!.name]: { json: {
+    source,
+    requests: requests.map(({ id, kind, text, link }) => ({ kind, text, link, id })),
+    notice: untrustedServiceData(source),
+  } } });
+}
 
 interface FlowTriggerOptions {
   readonly database: HubDatabase;
   readonly clock: Clock;
   readonly runs: () => FlowRuns | undefined;
   readonly definition: (flow: string) => FlowDefinition | undefined;
-  readonly notice: (flow: string, notice: { readonly kind: "skipped"; readonly trigger: string } | { readonly kind: "refused"; readonly trigger: string; readonly reason: string }) => void;
+  readonly latest?: ((flow: string) => FlowDefinition | undefined) | undefined;
+  readonly notice: (flow: string, notice: { readonly kind: "skipped" | "expired"; readonly trigger: string } | { readonly kind: "refused"; readonly trigger: string; readonly reason: string }) => void;
   readonly changed: (flow: string) => void;
   readonly ticker?: Ticker | undefined;
   readonly report: (line: string) => void;
@@ -40,12 +68,14 @@ interface FlowTriggerOptions {
 }
 
 export interface FlowTriggers {
-  sync(flow: string, definition: FlowDefinition): void;
+  sync(flow: string, definition: FlowDefinition, options?: { readonly previous?: FlowDefinition | undefined; readonly paused?: boolean }): void;
+  paused(flow: string): boolean;
+  followers(flow: string): string[];
   clear(flow: string): void;
   info(flow: string, definition: FlowDefinition | undefined): FlowTriggerInfo[];
   has(flow: string): boolean;
   change(flow: string, action: Exclude<FlowTriggerAction, "delete">): void;
-  request(source: string): number;
+  requestTargets(source: string, request: ServiceRequest): FlowRequestTargets;
   watches(): FlowWatch[];
   arrive(arrival: Omit<FlowArrival, "type">): boolean;
   tick(): void;
@@ -53,19 +83,25 @@ export interface FlowTriggers {
   close(): void;
 }
 
-export function createFlowTriggers({ database, clock, runs, definition, notice, changed, ticker, report, projectOf, projectPath, workstreamOf, watchPath = (_project, _workstream, _source, path) => path.replace(/^\//, ""), watchesChanged }: FlowTriggerOptions): FlowTriggers {
+export function createFlowTriggers({ database, clock, runs, definition, latest = definition, notice, changed, ticker, report, projectOf, projectPath, workstreamOf, watchPath = (_project, _workstream, _source, path) => path.replace(/^\//, ""), watchesChanged }: FlowTriggerOptions): FlowTriggers {
   const { connection, ticketTimeZone } = database;
   const selectFlow = connection.prepare("SELECT * FROM flow_triggers WHERE flow = ? ORDER BY rowid");
   const deleteFlow = connection.prepare("DELETE FROM flow_triggers WHERE flow = ?");
   const insert = connection.prepare("INSERT INTO flow_triggers (flow, node, state, next_at, pending_at, armed_at) VALUES (?, ?, ?, ?, NULL, ?)");
   const insertItem = connection.prepare("INSERT OR IGNORE INTO flow_trigger_items (flow, node, item, state, inputs, ticket, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)");
-  const queuedItems = connection.prepare("SELECT * FROM flow_trigger_items WHERE state = 'queued' ORDER BY created_at, rowid");
+  const queuedItems = connection.prepare("SELECT * FROM flow_trigger_items WHERE state = 'queued' AND item NOT LIKE '/request/%' ORDER BY created_at, rowid");
+  const queuedRequests = connection.prepare("SELECT node, inputs FROM flow_trigger_items WHERE flow = ? AND state = 'queued' AND item LIKE '/request/%' ORDER BY created_at, rowid");
+  const dropRequests = connection.prepare("DELETE FROM flow_trigger_items WHERE flow = ? AND state = 'queued' AND item LIKE '/request/%'");
+  const clearPending = connection.prepare("UPDATE flow_triggers SET pending_at = NULL WHERE flow = ?");
   const markItem = connection.prepare("UPDATE flow_trigger_items SET state = ?, ticket = ? WHERE flow = ? AND node = ? AND item = ?");
   const activeRows = connection.prepare("SELECT * FROM flow_triggers WHERE state = 'active' ORDER BY rowid");
   const due = connection.prepare("SELECT * FROM flow_triggers WHERE state = 'active' AND ((next_at IS NOT NULL AND next_at <= ?) OR pending_at IS NOT NULL) ORDER BY coalesce(next_at, pending_at), rowid");
   const advance = connection.prepare("UPDATE flow_triggers SET next_at = ?, state = ?, pending_at = NULL WHERE flow = ? AND node = ?");
   const keepPending = connection.prepare("UPDATE flow_triggers SET next_at = ?, state = ? WHERE flow = ? AND node = ?");
   const setState = connection.prepare("UPDATE flow_triggers SET state = ?, next_at = ?, pending_at = NULL WHERE flow = ? AND node = ?");
+  const rearm = connection.prepare("UPDATE flow_triggers SET armed_at = ? WHERE flow = ? AND node = ?");
+  const dropQueued = connection.prepare("UPDATE flow_trigger_items SET state = 'skipped' WHERE flow = ? AND node = ? AND state = 'queued'");
+  const triggeredFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers");
   const markPending = connection.prepare("UPDATE flow_triggers SET pending_at = coalesce(pending_at, ?) WHERE flow = ? AND node = ? AND state = 'active'");
   const activeFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers WHERE state = 'active'");
   let stop: (() => void) | undefined;
@@ -86,12 +122,20 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   };
   const rowsOf = (flow: string) => selectFlow.all(flow).map((raw) => TriggerRow.parse(raw));
 
-  const fire = (flow: string, reason: string): boolean => {
+  const pendingRequests = (flow: string, node: string) => queuedRequests.all(flow).map((raw) => RequestRow.parse(raw))
+    .filter((row) => row.node === node).map((row) => ServiceRequest.parse(JSON.parse(row.inputs)));
+  const requestInputs = (flow: string): Record<string, string> => Object.fromEntries(nodesOf(flow).flatMap((node) => {
+    if (node.trigger.type !== "service") return [];
+    const requests = pendingRequests(flow, node.id);
+    return requests.length === 0 ? [] : [[node.id, serviceInput(node, node.trigger.source, requests)]];
+  }));
+
+  const fire = (flow: string, reason: string, inputs: Record<string, string>): boolean => {
     const flowRuns = runs();
     if (flowRuns === undefined) return false;
     if (flowRuns.active(flow)) return false;
     try {
-      flowRuns.start(flow, {});
+      flowRuns.start(flow, inputs);
     } catch (error) {
       if (!(error instanceof FlowRefused)) throw error;
       notice(flow, { kind: "refused", trigger: reason, reason: error.message });
@@ -99,13 +143,54 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     return true;
   };
 
-  const portsOf = (node: TriggerNode, value: (port: NonNullable<TriggerNode["outputs"]>[number]) => FlowTriggerValue[string] | undefined): string => {
+  const portsOf = (node: TriggerNode, value: (port: FlowOutputPort) => FlowTriggerValue[string] | undefined): string => {
     const ports: FlowTriggerValue = {};
-    for (const port of node.outputs ?? []) {
+    for (const port of flowOutputs(node)) {
       const given = value(port);
       if (given !== undefined) ports[port.name] = given;
     }
     return JSON.stringify(ports);
+  };
+
+  const armedNow = (flow: string, node: TriggerNode, now: number) => {
+    if (node.trigger.type !== "flow") return;
+    const flowRuns = runs();
+    for (const run of flowRuns?.list(node.trigger.flow) ?? []) {
+      const endedAt = flowRuns?.outcome(run.ticket)?.endedAt ?? null;
+      if (endedAt !== null && endedAt >= now) insertItem.run(flow, node.id, `run:${run.ticket}`, "skipped", "{}", now);
+    }
+  };
+
+  const sameProject = (one: string, other: string) => (projectOf?.(one) ?? "").toLowerCase() === (projectOf?.(other) ?? "").toLowerCase();
+
+  const checkSource = (flow: string, given: FlowDefinition, node: TriggerNode) => {
+    if (node.trigger.type !== "flow") return;
+    const refuse = (reason: string, message: string) => {
+      throw new FlowRefused(reason, "invalid", [{ rule: "schema", node: node.id, message }]);
+    };
+    const source = node.trigger.flow;
+    if (source === flow || projectOf?.(source) === undefined) refuse(`Trigger ${node.id} must follow another flow that exists.`, "The source flow must be another existing flow.");
+    const followed = latest(source);
+    const name = JSON.stringify(followed?.title ?? source);
+    if (followed !== undefined && isBrainFlow(followed.graph)) {
+      refuse(`Trigger ${node.id} cannot follow the flow ${name}, because the brain runs it. A flow can only follow a flow whose steps workers run.`, "The brain runs the source flow, and a flow cannot follow it.");
+    }
+    if (!sameProject(flow, source)) {
+      refuse(`Trigger ${node.id} cannot follow the flow ${name}, because it belongs to another project.`, "The source flow must be in the same project.");
+    }
+    const project = projectOf?.(flow);
+    const files = (node.outputs ?? []).filter((port) => port.kind === "file" || port.kind === "folder" || port.kind === "images");
+    for (const port of files) {
+      const needed = flowPortNeededBy(given.graph, { node: node.id, port: port.name });
+      if (needed === undefined) continue;
+      if (project === null || project === undefined || !isLocalProjectId(project)) {
+        refuse(`Trigger ${node.id} cannot give ${needed} the ${port.kind} ${port.name}, because only a local project keeps the files of one flow for the next.`, "Passing files between flows needs a local project.");
+      }
+      const kept = followed?.graph.nodes.some((item) => item.id === port.name && item.kind === "output" && item.destination.type === "project-path");
+      if (!kept) {
+        refuse(`Trigger ${node.id} cannot give ${needed} the ${port.kind} ${port.name}, because the flow ${name} has no output ${port.name} to a project path.`, `The source flow has no project path output named ${port.name}.`);
+      }
+    }
   };
 
   const completions = (now: number) => {
@@ -115,13 +200,15 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
       const row = TriggerRow.parse(raw);
       const node = nodesOf(row.flow).find((item) => item.id === row.node);
       if (node === undefined || node.trigger.type !== "flow" || row.armed_at === null) continue;
+      const project = projectOf?.(row.flow);
+      const keepsFiles = project !== null && project !== undefined && isLocalProjectId(project) && sameProject(row.flow, node.trigger.flow);
       const wanted = node.trigger.on === "success" ? ["delivered"] : ["delivered", "stopped"];
       for (const run of [...flowRuns.list(node.trigger.flow)].reverse()) {
-        if (run.createdAt < row.armed_at || !wanted.includes(run.state)) continue;
+        if (!wanted.includes(run.state)) continue;
         const outcome = flowRuns.outcome(run.ticket);
-        if (outcome === undefined) continue;
+        if (outcome === undefined || outcome.endedAt === null || outcome.endedAt < row.armed_at) continue;
         const inputs = portsOf(node, (port) => {
-          const path = outcome.outputs[port.name];
+          const path = keepsFiles ? outcome.outputs[port.name] : undefined;
           if (path !== undefined && (port.kind === "file" || port.kind === "folder" || port.kind === "images")) return { path };
           if (port.kind === "text") return { text: (outcome.text ?? "").slice(0, 8000) };
           if (port.kind === "json") return { json: { run: outcome.reference, state: outcome.state, outputs: outcome.outputs } };
@@ -194,7 +281,13 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
         if (busy) continue;
         advance.run(row.next_at, row.state, row.flow, row.node);
       }
-      if (fire(row.flow, node.title)) started.add(row.flow);
+      if (fire(row.flow, node.title, timed ? {} : requestInputs(row.flow))) {
+        started.add(row.flow);
+        if (!timed) {
+          dropRequests.run(row.flow);
+          clearPending.run(row.flow);
+        }
+      }
       changed(row.flow);
     }
   };
@@ -208,9 +301,9 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   };
 
   return {
-    sync: (flow, given) => {
+    sync: (flow, given, { previous, paused: wasPaused = false } = {}) => {
       const before = rowsOf(flow);
-      const paused = before.some((row) => row.state === "paused");
+      const paused = wasPaused || before.some((row) => row.state === "paused");
       for (const node of given.graph.nodes) {
         if (node.kind !== "trigger") continue;
         if (node.trigger.type === "folder") {
@@ -219,22 +312,31 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
             throw new FlowRefused(`Trigger ${node.id} watches a folder, which only a local project has.`, "invalid", [{ rule: "schema", node: node.id, message: "A folder trigger needs a local project." }]);
           }
         }
-        if (node.trigger.type === "flow" && (node.trigger.flow === flow || projectOf?.(node.trigger.flow) === undefined)) {
-          throw new FlowRefused(`Trigger ${node.id} must follow another flow that exists.`, "invalid", [{ rule: "schema", node: node.id, message: "The source flow must be another existing flow." }]);
-        }
+        checkSource(flow, given, node);
       }
       deleteFlow.run(flow);
+      dropRequests.run(flow);
       const now = clock.now();
       for (const node of given.graph.nodes) {
-        if (node.kind !== "trigger" || node.trigger.type === "manual") continue;
+        if (node.kind !== "trigger" || (node.trigger.type === "manual" && !paused)) continue;
         const next = nextOf(node, now);
-        const armed = before.find((row) => row.node === node.id)?.armed_at ?? now;
-        insert.run(flow, node.id, paused && next.state === "active" ? "paused" : next.state, next.next, armed);
+        const row = before.find((item) => item.node === node.id);
+        const followed = previous?.graph.nodes.find((item) => item.id === node.id);
+        const old = followed?.kind === "trigger" ? followed.trigger : undefined;
+        const follows = node.trigger.type === "flow" || old?.type === "flow";
+        const kept = row !== undefined && !(follows && !isDeepStrictEqual(old, node.trigger));
+        const alreadyFired = row !== undefined && row.next_at === null && isDeepStrictEqual(old, node.trigger);
+        const at = paused && node.trigger.type === "once" && !alreadyFired ? node.trigger.at : next.next;
+        insert.run(flow, node.id, paused ? "paused" : next.state, at, kept ? row.armed_at ?? now : now);
+        if (kept) continue;
+        dropQueued.run(flow, node.id);
+        armedNow(flow, node, now);
       }
       queueMicrotask(() => watchesChanged?.());
     },
     clear: (flow) => {
       deleteFlow.run(flow);
+      dropRequests.run(flow);
       queueMicrotask(() => watchesChanged?.());
     },
     watches,
@@ -253,6 +355,11 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
       return added;
     },
     has: (flow) => rowsOf(flow).length > 0,
+    paused: (flow) => rowsOf(flow).some((row) => row.state === "paused"),
+    followers: (source) => triggeredFlows.all().flatMap((raw) => {
+      const { flow } = z.object({ flow: z.string() }).parse(raw);
+      return nodesOf(flow).some((node) => node.trigger.type === "flow" && node.trigger.flow === source) ? [definition(flow)?.title ?? flow] : [];
+    }),
     info: (flow, given) => {
       const rows = new Map(rowsOf(flow).map((row) => [row.node, row]));
       return (given?.graph.nodes ?? []).flatMap((node) => {
@@ -263,6 +370,8 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     },
     change: (flow, action) => {
       const now = clock.now();
+      const expired: string[] = [];
+      if (action === "pause") dropRequests.run(flow);
       for (const row of rowsOf(flow)) {
         if (action === "pause" && row.state === "active") setState.run("paused", row.next_at, flow, row.node);
         if (action === "resume" && row.state === "paused") {
@@ -270,23 +379,42 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
           if (node === undefined) continue;
           const next = nextOf(node, now);
           setState.run(next.state, next.next, flow, row.node);
+          rearm.run(now, flow, row.node);
+          armedNow(flow, node, now);
+          if (next.state === "completed" && row.next_at !== null) expired.push(node.title);
         }
       }
+      for (const trigger of expired) notice(flow, { kind: "expired", trigger });
       changed(flow);
       watchesChanged?.();
     },
-    request: (source) => {
-      let count = 0;
-      const now = clock.now();
+    requestTargets: (source, request) => {
+      const targets: { readonly flow: string; readonly node: TriggerNode }[] = [];
       for (const raw of activeFlows.all()) {
         const flow = z.object({ flow: z.string() }).parse(raw).flow;
+        const active = new Set(rowsOf(flow).filter((row) => row.state === "active").map((row) => row.node));
         for (const node of nodesOf(flow)) {
-          if (node.trigger.type !== "service" || node.trigger.source !== source) continue;
-          if (markPending.run(now, flow, node.id).changes > 0) count += 1;
+          if (node.trigger.type === "service" && node.trigger.source === source && active.has(node.id)) targets.push({ flow, node });
         }
       }
-      if (count > 0) queueMicrotask(poll);
-      return count;
+      let refused: FlowRequestTargets["refused"];
+      for (const { flow, node } of targets) {
+        const earlier = pendingRequests(flow, node.id);
+        if (serviceInput(node, source, [request]).length > maxInputLength) refused = "too_large";
+        else if (earlier.length >= maxPendingRequests || serviceInput(node, source, [...earlier, request]).length > maxInputLength) refused ??= "queue_full";
+      }
+      return {
+        matched: targets.length,
+        refused,
+        queue: () => {
+          const now = clock.now();
+          for (const { flow, node } of targets) {
+            insertItem.run(flow, node.id, `/request/${request.id}`, "queued", JSON.stringify(request), now);
+            markPending.run(now, flow, node.id);
+          }
+          if (targets.length > 0) queueMicrotask(poll);
+        },
+      };
     },
     tick,
     resume: () => {

@@ -132,7 +132,7 @@ it("updates a closed desktop app by itself once the hub has sent its settings", 
   await service.close();
 });
 
-async function startWithClaude(answer: { signIn: "yes" | "hangs"; version?: Promise<void> }) {
+async function startWithClaude(answer: { signIn: "yes" | "no" | "hangs"; version?: Promise<void>; antigravity?: boolean }) {
   home = mkdtempSync(join(tmpdir(), "runner-programs-"));
   const files = runnerFiles(home);
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
@@ -144,12 +144,12 @@ async function startWithClaude(answer: { signIn: "yes" | "hangs"; version?: Prom
     files, platform: "win32", checkSignIn: true, environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
     sampleLoad: async () => ({ sampledAt: 0, cpuPercent: null, ownCpuPercent: null, gpuPercent: null }),
     prober: {
-      find: (name) => name === "claude" ? "/claude" : undefined,
+      find: (name) => name === "claude" ? "/claude" : name === "agy" && answer.antigravity ? "/agy" : undefined,
       capture: async (_path, args) => {
         if (args[0] === "--version") { await answer.version; return "2.1.332 (Claude Code)"; }
         if (args[0] === "auth") {
           if (answer.signIn === "hangs") throw new CaptureError("/claude auth status --json did not finish within 8 s", "timeout", "");
-          return JSON.stringify({ loggedIn: true });
+          return JSON.stringify({ loggedIn: answer.signIn === "yes" });
         }
         return models;
       },
@@ -186,6 +186,30 @@ it("keeps the programs while a sign-in check does not finish, retries, and recor
   expect(log).toContain("Probe (asked by the hub) started");
   expect(log).toContain("claude: 2.1.332 at /claude, not signed in, 0 models from none, problem: sign-in check: /claude auth status --json did not finish within 8 s");
   expect(log).toContain("Probe (retry) settled: claude 2.1.332 (1 models from program)");
+  await service.close();
+});
+
+it("checks a signed-out program again within minutes", async () => {
+  const answer: { signIn: "yes" | "no"; antigravity: boolean } = { signIn: "no", antigravity: true };
+  const { service, files, hub, latest } = await startWithClaude(answer);
+  const minutes = async (count: number) => {
+    for (let minute = 0; minute < count; minute += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      hub.ping();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  hub.open();
+  hub.message(JSON.stringify({ type: "welcome", protocol: 1, name: "test" }));
+  await service.probed;
+  expect(usable(latest())).toEqual(["antigravity"]);
+  expect(latest()?.programsProbe?.retryAt).toBeNull();
+  await minutes(5);
+  expect(usable(latest())).toEqual(["antigravity"]);
+  answer.signIn = "yes";
+  await minutes(5);
+  expect(usable(latest())).toEqual(["claude", "antigravity"]);
+  expect(readFileSync(files.probeLog, "utf8")).toContain("Sign-in recheck found signed in again: claude 2.1.332");
   await service.close();
 });
 

@@ -1,8 +1,10 @@
-import { type Choice, characterLength, decide as decideRoute, hour, minute, recentOwnerItems, recentReplyItems, referencesIn, type Rules } from "@super-agent2/routing";
+import { type Choice, characterLength, decide as decideRoute, hour, minute, recentOwnerItems, recentReplyItems, referencesIn as namedIn, type Rules } from "@super-agent2/routing";
 import type { History } from "./history.js";
 import type { Vector } from "./scorers.js";
 
-export { characterLength, type Choice, hour, minute, type QuestionRule, referencesIn, type Rule, type TimeMode } from "@super-agent2/routing";
+export { characterLength, type Choice, hour, minute, type QuestionRule, type Rule, type TimeMode } from "@super-agent2/routing";
+
+export const referencesIn = (text: string, bare: boolean): Set<string> => namedIn(text, bare, () => true);
 
 export const activeWindow = 24 * hour;
 

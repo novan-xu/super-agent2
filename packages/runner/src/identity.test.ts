@@ -31,6 +31,7 @@ describe("the worker's GitHub identity", () => {
   it("names the token in a variable that programs which hide secrets still pass on", () => {
     expect(tokenVariable).not.toMatch(/KEY|PASSWORD|SECRET|TOKEN/i);
     expect(gitConfigParameters()).not.toMatch(/KEY|PASSWORD|SECRET|TOKEN/);
+    expect(gitConfigParameters()).toContain("'http.lowSpeedLimit=1' 'http.lowSpeedTime=120'");
   });
 
   it("puts the shims first on the path and gives the token to gh and git, with the account's commit identity", () => {

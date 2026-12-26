@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
 import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
 
-it("checks out the batch head, resumes after restart and resolves overlapping edits before handing back a checked lane", async () => {
+it("checks out the batch head, resumes after restart and resolves overlapping edits before handing back a quick-checked lane", async () => {
   const seed = join(scratch, "seed");
   const integrationBranch = "batch/example";
   const repo = git(seed);
@@ -18,7 +18,9 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   const handle = await programs.prompted(1);
   expect(handle.prompts[0]).toContain("Integration branch: batch/example");
   expect(handle.prompts[0]).not.toContain("gh pr create");
-  expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
+  expect(handle.prompts[0]).toContain('"check": "quick"');
+  expect(handle.prompts[0]).not.toContain("fullCheck");
+  expect(handle.settings.environment).toMatchObject({ SUPERAGENT2_HUB_VERIFIES: "1", SUPERAGENT2_BATCH_LANE: "1", SUPERAGENT2_CHECK_BASE: `refs/remotes/origin/${integrationBranch}` });
   const cwd = handle.options.workspace;
   const readme = join(cwd, "README.md");
   expect(readFileSync(readme, "utf8").replaceAll("\r", "")).toEqual("integration\n");
@@ -32,9 +34,12 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   await repo.must(["commit", "-am", "First lane"], seed);
   await repo.must(["push", "origin", integrationBranch], seed);
   const restarted = start();
-  restarted.receive(launch);
+  const note = `Merge the latest ${integrationBranch} into your branch.`;
+  restarted.receive({ ...launch, task: { ...launch.task, note } });
   const resumed = await programs.prompted(1);
-  expect(resumed.prompts[0]).toContain("batch/example");
+  expect(resumed.prompts[0]).toContain(note);
+  expect(resumed.prompts[0]).toContain("run the quick check again");
+  expect(resumed.prompts[0]).not.toMatch(/repeat the full check|full local check/);
   const merge = await repo.run(["merge", `origin/${integrationBranch}`], cwd);
   expect(merge.code).toBe(1);
   expect(readFileSync(readme, "utf8")).toContain("<<<<<<<");
@@ -42,16 +47,19 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   await repo.must(["commit", "-am", "Keep both edits"], cwd);
   await repo.must(["push", "origin", "HEAD"], cwd);
   const head = (await repo.must(["rev-parse", "HEAD"], cwd)).trim();
-  const give = (sha: string, fullCheck: boolean) => writeFileSync(workPaths(home, repository, 6).handback, JSON.stringify({
-    outcome: "lane", head: sha, fullCheck, summary: { en: "Both edits", zh: "保留两处改动" },
+  const give = (sha: string, checked: object) => writeFileSync(workPaths(home, repository, 6).handback, JSON.stringify({
+    outcome: "lane", head: sha, ...checked, summary: { en: "Both edits", zh: "保留两处改动" },
   }));
-  give(head, false);
+  give(head, {});
   await finishTurn(restarted, resumed);
-  expect(resumed.prompts.at(-1)).toContain("fullCheck");
-  give("a".repeat(40), true);
+  expect(resumed.prompts.at(-1)).toContain('check: "quick"');
+  give(head, { fullCheck: true });
+  await finishTurn(restarted, resumed);
+  expect(resumed.prompts.at(-1)).toContain('check: "quick"');
+  give("a".repeat(40), { check: "quick" });
   await finishTurn(restarted, resumed);
   expect(resumed.prompts.at(-1)).toContain("exact checked HEAD");
-  give(head, true);
+  give(head, { check: "quick" });
   await finishTurn(restarted, resumed);
   expect(await ended(6)).toMatchObject({ kind: "lane", head });
   await repo.must(["fetch", "origin", launch.task.branch], seed);
@@ -77,6 +85,8 @@ it("resumes a lane session with a full closing brief and requires the same combi
   expect(prompt).toContain("390 × 844");
   expect(prompt).toContain(handle.options.workspace);
   expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
+  expect(handle.settings.environment.SUPERAGENT2_CHECK_BASE).toBeUndefined();
+  expect(handle.settings.environment.SUPERAGENT2_BATCH_LANE).toBeUndefined();
   handBack(7, 56, [11, 12], branch);
   await finishTurn(runner, handle);
   expect(handle.prompts.at(-1)).toContain("batch pull request #55");

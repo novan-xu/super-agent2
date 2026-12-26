@@ -9,6 +9,7 @@ import { demoTargetName } from "./harness.js";
 
 export interface LayoutFixture {
   readonly ticket: number;
+  readonly replyTicket: number;
   readonly adoption: number;
   readonly blocked: number;
   readonly codeTopic: string;
@@ -526,8 +527,15 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   hub.runners.setStorage("mac-mini", { projectsDir: "/Users/demo/Projects", artifactsDir: "/Volumes/Workspace/Artifacts", repositoryLocations });
   const machine = hub.machines.get("mac-mini");
   if (machine === undefined) throw new Error("Could not seed the layout machine");
+  let replyTicket = 0;
+  let replySequence = 1;
   const link = hub.runners.attach(machine, {
     send: (message) => {
+      if (message.type === "work.message" && message.ticket === replyTicket) {
+        replySequence += 1;
+        link.receive({ type: "work.event", ticket: message.ticket, attempt: message.attempt, seq: replySequence, at: now,
+          event: { kind: "message", id: message.id, from: message.from, text: message.text, delivery: "steered" } });
+      }
       if (message.type !== "machine.input") return;
       const { conversation, turn } = message;
       link.receive({ type: "machine.event", event: { type: "text", conversation, turn, block: "1", delta: "上次清理释放了 **14 GiB**，可用空间从 24 GiB 增加到 38 GiB。\n\n- npm 缓存释放了 5 GiB\n- 代码签名副本释放了 9 GiB\n- Playwright 最近用过，缓存已保留" } });
@@ -652,6 +660,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const reviewTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
   const review = hub.tickets.open({ form: "task", kind: "writing", repository: null, project: repositories[0], issues: [], title: reviewTitle, summary: reviewTitle, conversation: code, task: { task: reviewTitle.en, materials: [] } });
   hub.tickets.move(review.id, "working");
+  replyTicket = review.id;
   hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at, started_at, last_seq) VALUES (?, 1, 'mac-mini', 'claude', ?, ?, 'running', ?, ?, 0)")
     .run(review.id, claude.model, claude.effort, now, now);
   const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" }, [], true);
@@ -740,5 +749,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
   hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, replyTicket, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }
