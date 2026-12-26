@@ -69,8 +69,7 @@ export function topicCall(topics: TopicContext, memories: MemoryService | undefi
       if (!parsed.success) {
         return error(parsed.error.message);
       }
-      const board = topics.board().map(({ revision: _, ...entry }) => entry);
-      return output(part(JSON.stringify(board, null, 2), parsed.data));
+      return output(part(JSON.stringify(topics.board(), null, 2), parsed.data));
     }
     case "read_topic_history": {
       const parsed = History.safeParse(raw);
