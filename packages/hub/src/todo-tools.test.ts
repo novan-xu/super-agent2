@@ -164,14 +164,12 @@ it("checks the active owner turn and the explicit flag for each write", async ()
   expect(hub.todos.snapshot().todos).toMatchObject([{ id: me.id, doneAt: null }]);
 });
 
-it("persists receipts, undoes the latest creation in the topic, and leaves owner and legacy tasks alone", async () => {
+it("persists receipts, undoes the latest creation in the topic, and leaves owner tasks alone", async () => {
   const topic = hub.conversations.create().id;
   let scope = ownerTurn("Add two tasks.", topic);
   const first = await taskCall("add_todo", { owner_requested: true, title: "First" }, scope);
   const second = await taskCall("add_todo", { owner_requested: true, title: "Second" }, scope);
   const ownerTask = hub.todos.add({ title: "Owner task", notes: "", list: null, date: null, time: null });
-  const legacy = randomUUID();
-  hub.database.connection.prepare("INSERT INTO ticktick_receipts (id, topic, connection, task, project, created_at) VALUES (?, ?, 'old-connection', 'old-task', 'old-project', ?)").run(legacy, topic, clock.now());
   finish(scope);
   await hub.close();
   await start();
@@ -180,8 +178,6 @@ it("persists receipts, undoes the latest creation in the topic, and leaves owner
   expect(await taskCall("undo_created", { owner_requested: true }, scope)).toEqual({ receipt: second.receipt, undone: true, alreadyUndone: true });
   expect(await requestBrainTool(hub, "undo_created", { owner_requested: true, receipt: ownerTask.id }, scope))
     .toMatchObject({ isError: true, text: expect.stringContaining("no matching") });
-  expect(await requestBrainTool(hub, "undo_created", { owner_requested: true, receipt: legacy }, scope))
-    .toMatchObject({ isError: true, text: expect.stringContaining("created in TickTick") });
   expect(await taskCall("undo_created", { owner_requested: true, receipt: first.receipt }, scope)).toEqual({ receipt: first.receipt, undone: true });
   expect(hub.todos.snapshot().todos).toMatchObject([{ id: ownerTask.id }]);
 });

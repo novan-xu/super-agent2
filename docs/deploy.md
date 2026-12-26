@@ -163,7 +163,7 @@ This version is released by hand once, as above, from the running version, which
   A runner of the previous version still holding a writing worker finishes it under the old version first.
 - For Super Agent to deploy itself, the Mac mini's runner must be named `mac-mini` (or `target` changed), and the account it runs as must reach the NAS with `ssh novan-nas-maintenance` without a prompt.
 - `secrets/brain.env` and `secrets/hub.env` need no change.
-  `NAS_SSH_*`, `HUB_CREDENTIAL_PATHS` and any deployment settings an older hub was given are ignored.
+  `NAS_SSH_*` and any deployment settings an older hub was given are ignored.
 
 ## Updating the live system to the version without an open route
 

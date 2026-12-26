@@ -2117,6 +2117,14 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  {
+    version: 120,
+    sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+      DROP TABLE ticktick_receipts;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
