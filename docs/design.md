@@ -2017,7 +2017,7 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 One WebSocket per pane carries live updates, and the page must notice when it carries nothing.
 
 - **Probe.**
-  The page sends `ping` when it is shown again, gains the focus, or has heard nothing for 25 seconds, and replaces the socket when no `pong` arrives within four seconds of the last message.
+  The page sends `ping` when it is shown again, gains the focus, or has heard nothing for 25 seconds, and replaces the socket when no `pong` arrives within four seconds of the probe.
   A connection that has not opened and spoken within 15 seconds is replaced too.
   The page asks only a hub whose `hello` carries `answersPing`, because an older hub, such as a peer's, closes the socket on a message it does not know.
 - **Hub side.**
@@ -2048,7 +2048,7 @@ The worker does not store API data, and the page paints its content from its own
 - The files of the previous shell are kept until the next one replaces it, so a page opened before a deployment can still load its lazy chunks.
 - A deployment therefore reaches a launch one launch later at most.
 - The build writes a `page-build` hash of `index.html` into the page, and `/api/session` reports the hash of the page the hub serves.
-  The page compares the two after every connection, which every deployment causes.
+  The page compares the two after every connection and when it returns to the foreground.
 - When they differ, the worker first stores the new shell, and a page without a worker continues at once.
 - The page then reloads itself if it is shown and the owner has not touched it since it was shown or for five minutes.
   A hidden page reloads when it is shown again.
@@ -2057,7 +2057,7 @@ The worker does not store API data, and the page paints its content from its own
 
 ### Expired Access session
 
-A stored shell loads after the Access session has expired, so the page checks `/api/session` without following redirects when its socket closes or a request fails.
+A stored shell can load after the Access session has expired, so the page also checks `/api/session` without following redirects when its socket closes or a request fails.
 A redirect, an HTML answer, a 401 or a 403 shows 登录已过期 and 重新登录, and the page stays as it is with its drafts.
 重新登录 makes a top-level navigation to the current address marked `sign-in`, which the worker never answers, so Access shows its sign-in page.
 The page removes the mark after returning.

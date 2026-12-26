@@ -266,7 +266,9 @@ async function checkStalePage(browser: Browser, url: string, fixture: LayoutFixt
   };
 
   const keepsTransferPlace = async () => {
-    await Promise.all(Array.from({ length: 105 }, (_, entry) => post("/api/transfer", { text: `互传记录 ${entry + 1}`, files: [], device: "desktop" })));
+    for (let entry = 1; entry <= 105; entry += 1) {
+      await post("/api/transfer", { text: `互传记录 ${entry}`, files: [], device: "desktop" });
+    }
     const transfer = await open("phone", pagePath({ view: "transfer" }));
     try {
       const { page } = transfer;
@@ -323,8 +325,11 @@ async function checkStalePage(browser: Browser, url: string, fixture: LayoutFixt
     }
   };
 
-  const outcomes = await Promise.allSettled([replacesSilentConnection(), namesExpiredSignIn(), catchesUpFlows(), keepsTransferPlace(), refreshesForNewBuild()]);
-  for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
+  await replacesSilentConnection();
+  await namesExpiredSignIn();
+  await catchesUpFlows();
+  await keepsTransferPlace();
+  await refreshesForNewBuild();
 }
 
 async function checkRepositoryMenu(page: Page): Promise<void> {

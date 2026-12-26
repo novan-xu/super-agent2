@@ -256,8 +256,8 @@ export class HubSocket {
   }
 
   private heard(): void {
-    if (this.probing) this.awaitAnswer();
-    else if (this.answersPing) this.arm(() => this.probe(), probeInterval);
+    if (this.probing) return;
+    if (this.answersPing) this.arm(() => this.probe(), probeInterval);
     else this.disarm();
   }
 

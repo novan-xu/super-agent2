@@ -70,7 +70,7 @@ function harness(topicFrom: (conversation: string) => string | undefined = () =>
     due[0]!.cancelled = true;
     due[0]!.run();
   };
-  return { socket, sockets, timers, statuses, messages, pass, opens: () => opens };
+  return { socket, sockets, timers, guards, statuses, messages, pass, opens: () => opens };
 }
 
 const hello = JSON.stringify({ type: "hello", protocol: protocolVersion, identity: { kind: "person", email: "owner@example.com", subject: "owner" }, answersPing: true });
@@ -182,13 +182,15 @@ describe("HubSocket", () => {
     expect(messages.map(({ type }) => type)).toEqual(["hello"]);
   });
 
-  it("does not take a message from before the sleep for an answer", () => {
-    const { socket, sockets, pass } = harness();
+  it("does not let messages queued before sleep postpone the deadline for an answer", () => {
+    const { socket, sockets, pass, guards } = harness();
     socket.start();
     sockets[0]?.open();
     sockets[0]?.deliver(hello);
     socket.wake();
+    const deadline = guards.at(-1)!;
     sockets[0]?.deliver(JSON.stringify({ type: "transfer.changed" }));
+    expect(deadline.cancelled).toBe(false);
     pass(4000);
     expect(sockets).toHaveLength(2);
   });

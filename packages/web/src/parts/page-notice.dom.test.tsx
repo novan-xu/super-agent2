@@ -68,6 +68,13 @@ describe("the page notice", () => {
     expect(notice()).toBeNull();
   });
 
+  it("checks for an expired sign-in on return even if the socket stayed open", async () => {
+    await render("open");
+    session = redirected;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(notice()?.dataset["kind"]).toBe("expired");
+  });
+
   it("says that the connection is lost only after a few seconds", async () => {
     session = () => new Response(null, { status: 502 });
     await render("open");

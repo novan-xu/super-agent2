@@ -22,6 +22,13 @@ const itemSchema = z.object({ seq: z.number(), text: z.string(), device: z.enum(
 type Item = z.infer<typeof itemSchema>;
 const pageSchema = z.object({ items: z.array(itemSchema), more: z.boolean() });
 type Page = z.infer<typeof pageSchema>;
+const confirmation = z.object({ ok: z.literal(true) });
+
+async function changeTransfer(path: string, init: RequestInit): Promise<void> {
+  const response = await fetch(appPath(path), { ...init, redirect: "manual" });
+  if (!response.ok) throw new Error();
+  confirmation.parse(await response.json());
+}
 
 async function readPage(before?: number): Promise<Page> {
   const response = await fetch(appPath(`/api/transfer${before === undefined ? "" : `?before=${before}`}`), { cache: "no-store" });
@@ -160,8 +167,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     try {
       const files = await attaching.settle();
       if (files === undefined) throw new Error();
-      const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }) });
-      if (!response.ok) throw new Error();
+      await changeTransfer("/api/transfer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }) });
       setDraft(""); try { if (remoteName() === undefined) localStorage.removeItem("transfer.draft"); } catch {}
       attaching.clear(); following.current = true; await refresh();
     } catch { suspectSession(); setError(t("transfer.sendFailed")); }
@@ -169,7 +175,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   };
   const remove = async (seq: number) => {
     if (!window.confirm(t("transfer.deleteConfirm"))) return;
-    try { const response = await fetch(appPath(`/api/transfer/${seq}`), { method: "DELETE" }); if (!response.ok) throw new Error(); await refresh(); } catch { suspectSession(); setError(t("transfer.deleteFailed")); }
+    try { await changeTransfer(`/api/transfer/${seq}`, { method: "DELETE" }); await refresh(); } catch { suspectSession(); setError(t("transfer.deleteFailed")); }
   };
   const filesButton = <button className="ui-button ui-button-variant-ghost ui-button-size-sm conv-pick transfer-files-button" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button>;
   return <div className="conv conv--transfer"><div className="conv-main">{headerSlot === null ? <div className="conv-bar">

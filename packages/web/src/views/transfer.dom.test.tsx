@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onSuspectSession } from "../hub/suspicion.js";
 import { HeaderSlot } from "./header-slot.js";
 import { TransferView } from "./TransferView.js";
 
@@ -40,6 +41,29 @@ describe("the transfer page top", () => {
     expect(host.querySelector(".conv--transfer .conv-main > .conv-bar .transfer-files-button")).not.toBeNull();
     expect(header.childElementCount).toBe(0);
   });
+});
+
+it("keeps the transfer draft until the hub confirms it, even when sign-in returns HTTP 200", async () => {
+  localStorage.setItem("transfer.draft", "unfinished");
+  const check = vi.fn();
+  const stop = onSuspectSession(check);
+  try {
+    await act(async () => root.render(<TransferView />));
+    const send = () => act(async () => host.querySelector<HTMLButtonElement>(".composer-send")!.click());
+    const editor = host.querySelector("textarea")!;
+    vi.mocked(fetch).mockResolvedValueOnce(new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }));
+    await send();
+    expect(check).toHaveBeenCalledOnce();
+    expect(editor.value).toBe("unfinished");
+    expect(localStorage.getItem("transfer.draft")).toBe("unfinished");
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true }, { status: 201 }));
+    await send();
+    expect(editor.value).toBe("");
+    expect(localStorage.getItem("transfer.draft")).toBeNull();
+  } finally {
+    stop();
+    localStorage.removeItem("transfer.draft");
+  }
 });
 
 describe("a loaded transfer list", () => {

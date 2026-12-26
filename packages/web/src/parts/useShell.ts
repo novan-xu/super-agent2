@@ -85,11 +85,10 @@ export function useShell(status: SocketStatus, cache: PageCache): PageShell {
     };
   }, [connected]);
   useEffect(() => {
-    if (!expired) return;
     const shown = () => { if (document.visibilityState === "visible") void guard.check(); };
     document.addEventListener("visibilitychange", shown);
     return () => document.removeEventListener("visibilitychange", shown);
-  }, [expired, guard]);
+  }, [guard]);
   const act = useCallback(() => {
     if (expired) window.location.replace(signInAddress(window.location.href));
     else window.location.reload();
