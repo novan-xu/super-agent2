@@ -1150,7 +1150,7 @@ describe("PageController and the history", () => {
     expect(asked).toEqual([""]);
   });
 
-  it("asks the hub for the first page again when a ticket ends while a search is shown, and ignores one that was joined into another", async () => {
+  it("asks the hub for the first page again when a ticket ends while a search is shown, including a joined ticket", async () => {
     const asked: string[] = [];
     let answers = 0;
     const { page, deliver } = open(
@@ -1173,7 +1173,6 @@ describe("PageController and the history", () => {
       });
     });
     deliver({ type: "ticket", ticket: ended(3, 3000, { state: "stopped", joinedInto: 1 }) });
-    deliver({ type: "ticket", ticket: ended(2, 2000) });
     await changed;
     expect(ids(page)).toEqual([2, 1]);
     expect(asked).toEqual(["|", "日期|", "日期|"]);

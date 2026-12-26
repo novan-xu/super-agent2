@@ -41,8 +41,6 @@ import {
   isNativeImage,
   localRunExpectedFile,
   flowSources,
-  flowUsesPen,
-  mentionsPen,
   runFolderPath,
   parseFlowApproval,
   type MessageWork,
@@ -707,12 +705,8 @@ export function createWorks(options: WorksOptions): Works {
     changed();
   };
 
-  const preparePen = async (work: Work, task: WorkTask | TaskAssignment, issueRequiresPen = false) => {
-    const flow = "flow" in task ? task.flow : undefined;
-    const marked = task.pen || issueRequiresPen || mentionsPen(task.title, task.note)
-      || ("task" in task && (mentionsPen(task.task) || task.materials.some((item) => mentionsPen(item.name, item.source, item.text))))
-      || (flow && flowUsesPen(flow.definition, flow.inputs, flow.modules));
-    if (!marked) return true;
+  const preparePen = async (work: Work, task: WorkTask | TaskAssignment) => {
+    if (!task.pen) return true;
     work.penAbort = new AbortController();
     const pending = acquirePen(work.penAbort.signal, (detail) => emit(work, { kind: "phase", phase: "preparing", detail }));
     work.preparing = pending;
@@ -1536,9 +1530,8 @@ export function createWorks(options: WorksOptions): Works {
     });
     const context = issueContext(work, task);
     let closedOutside: number[];
-    let issueRequiresPen = task.issues.some((issue) => mentionsPen(issue.title));
     try {
-      closedOutside = await readClosedIssues(context, context.outstanding, (body) => { issueRequiresPen ||= mentionsPen(body); });
+      closedOutside = await readClosedIssues(context, context.outstanding);
     } catch (error) {
       if (!work.stopping) {
         await end(work, { kind: "failed", failure: "prepare", reason: `Could not check the chain's issues on GitHub: ${messageOf(error)}` });
@@ -1585,7 +1578,7 @@ export function createWorks(options: WorksOptions): Works {
     if (work.stopping) {
       return;
     }
-    if (!await preparePen(work, task, issueRequiresPen) || work.stopping) return;
+    if (!await preparePen(work, task) || work.stopping) return;
     const session = task.session ?? work.record.session;
     try {
       openProgram(work, task, session);

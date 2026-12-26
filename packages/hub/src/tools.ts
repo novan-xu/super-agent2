@@ -265,6 +265,7 @@ const MessageWorkerArguments = z.object({ ticket: TicketReference, text: z.strin
 const ChainArgument = z.object({
   urgent: z.boolean().optional(),
   phone: z.boolean().optional(),
+  pen: z.boolean().optional(),
   name: z.string().trim().min(1).max(100),
   repository: RepositoryName,
   issues: z.array(z.number().int().positive()).min(1),
@@ -290,6 +291,7 @@ const MergeArguments = z.object({ ticket: TicketReference, reason: z.string().tr
 
 const DefaultsArgument = z.object({
   phone: z.boolean().optional(),
+  pen: z.boolean().optional(),
   ticket: TicketReference,
   kind: TicketKind,
   issues: z.array(z.object({ number: z.number().int().positive(), difficulty: Difficulty })).optional(),
@@ -562,6 +564,7 @@ function defaultsDefinitions() {
                 reason: generatedSchema("one-line reason for the chain's difficulty"),
                 platform: { type: "string", enum: [...platforms], description: "The platform the work needs" },
                 phone: phoneRequirement,
+                pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
                 ...pinArguments,
               },
               required: ["ticket", "kind", "reason", "platform"],
@@ -639,6 +642,7 @@ function chainDefinitions(batches?: Batches) {
                 summary: generatedSchema("one or two sentence chain summary"),
                 kind: { type: "string", enum: [...codeKinds], description: "The chain's kind, if not its first ticket's" },
                 phone: phoneRequirement,
+                pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
                 ...startChoices,
               },
               required: ["name", "repository", "issues"],
@@ -1791,6 +1795,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
             parsed.data.chains.map((chain) => ({
               ...(chain.urgent === undefined ? {} : { urgent: chain.urgent }),
               phone: chain.phone,
+              pen: chain.pen,
               name: chain.name,
               repository: chain.repository,
               issues: chain.issues,

@@ -78,6 +78,18 @@ describe("filing an issue", () => {
     expect(imported).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] } });
   });
 
+  it("respects explicit opt-outs and ignores pencil icons", async () => {
+    setUp();
+    for (const request of [filing({ body: "Use the pencil icon for editing titles" }), filing({ body: "Run adb shell and edit design.pen.", phone: false, pen: false })]) {
+      const result = await filer.file(request);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.ticket.pen).toBeUndefined();
+        expect(result.ticket.phone).toBeUndefined();
+      }
+    }
+  });
+
   it("keeps Pen requirements on individual issues when filing or importing them", async () => {
     setUp();
     expect(await filer.file(filing({ body: "Open the mockup in pen.dev." }))).toMatchObject({ ticket: { pen: true, issues: [{ pen: true }] } });

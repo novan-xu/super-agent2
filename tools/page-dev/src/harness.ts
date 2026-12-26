@@ -621,7 +621,7 @@ export function createHarness(options: HarnessOptions): Harness {
         kind: "fix",
       });
       tickets.change((writes) => writes.join(noise.id, first.id, { en: `Joined ticket ${first.id} by an arrangement`, zh: `按新的安排并入了工单 ${first.id}` }));
-      added.push({ id: noise.id, state: "stopped, joined, not listed" });
+      added.push({ id: noise.id, state: "joined" });
     }
     json(response, 200, { added: added.length, newest: added[0]?.id ?? null, tickets: added.slice(0, 12) });
   };
