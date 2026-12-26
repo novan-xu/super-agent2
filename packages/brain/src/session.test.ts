@@ -686,9 +686,9 @@ describe("the brain's session", () => {
     afterMachine.handle.finish("Mochi。");
     await turnEnded(conversation.id, 5);
     expect(second.text).not.toContain("Owner: 记住：我的猫叫 Mochi。");
-    expect(afterBrain.text).toContain("Owner: 记住：我的猫叫 Mochi。");
+    expect(afterBrain.text).not.toContain("Owner: 记住：我的猫叫 Mochi。");
     expect(afterHub.text).not.toContain("Owner: 记住：我的猫叫 Mochi。");
-    expect(afterMachine.text).toContain("Owner: 记住：我的猫叫 Mochi。");
+    expect(afterMachine.text).not.toContain("Owner: 记住：我的猫叫 Mochi。");
   });
 
   it("runs a scheduled input in its own turn between owner messages", async () => {
@@ -733,7 +733,7 @@ describe("the brain's session", () => {
     await turnEnded(topic.id, 4);
   });
 
-  it("closes a topic at its idle deadline and sends a seed when resuming the same saved session", async () => {
+  it("closes a topic at its idle deadline and sends only what changed when resuming the same saved session", async () => {
     await startHub();
     let timer: { callback: () => void; deadline: number } | undefined;
     const current = startBrain(["gpt"], {
@@ -743,9 +743,17 @@ describe("the brain's session", () => {
         return () => { timer = undefined; };
       },
     });
+    running().memories.add("Write dates in full.");
+    const known = await newConversation();
+    await say(known.id, "Known topic");
+    (await programs.gpt.next()).handle.finish("Known status.");
+    await turnEnded(known.id, 1);
     const topic = await newConversation();
     await say(topic.id, "Decide the release date");
     const opening = await programs.gpt.next();
+    expect(opening.text).toContain("[hub] Topic board\n");
+    expect(opening.text).toContain("Known status.");
+    expect(opening.text).toContain("Write dates in full.");
     opening.handle.emit({ type: "session", session: "saved-at-idle" });
     opening.handle.finish("Release on Friday.\nSecond detail.");
     await turnEnded(topic.id, 1);
@@ -758,13 +766,30 @@ describe("the brain's session", () => {
     await current.settled();
     expect(opening.handle.closed).toBe(true);
 
+    const added = await newConversation();
+    await say(added.id, "Added topic");
+    (await programs.gpt.next()).handle.finish("Added status.");
+    await turnEnded(added.id, 1);
     await say(topic.id, "Which day?");
     const resumed = await programs.gpt.next();
     expect(resumed.handle.options.session).toBe("saved-at-idle");
-    expect(resumed.text).toContain("Assistant (GPT): Release on Friday.\nSecond detail.");
-    expect(resumed.text).toContain("[hub] Topic board\n");
+    for (const repeated of ["Release on Friday", "Second detail", "Known status", known.id, "Write dates in full", "[hub] Your memory", "[hub] Topic board\n", "[hub] Topic history", "[hub] Open tickets"]) {
+      expect(resumed.text).not.toContain(repeated);
+    }
+    expect(resumed.text).toContain("[hub] Topic board changes\n");
+    expect(resumed.text).toContain("Added status.");
+    expect(resumed.text.endsWith("Which day?")).toBe(true);
     resumed.handle.finish("Friday.");
     await turnEnded(topic.id, 2);
+
+    running().memories.add("Name the time zone.");
+    await say(topic.id, "What time?");
+    const informed = await programs.gpt.next();
+    expect(informed.text).toContain("[hub] Your memory changed since you last saw it.");
+    expect(informed.text).toContain("Name the time zone.");
+    expect(informed.text).not.toContain("Added status.");
+    informed.handle.finish("Noon.");
+    await turnEnded(topic.id, 3);
   });
 
   it("holds a waiting topic until a slot is fully closed and evicts the least recently used idle topic", async () => {
@@ -920,7 +945,8 @@ describe("the brain's session", () => {
     const claudeAgain = await programs.claude.next();
     expect(claudeAgain.handle.options.session).toBe("claude-session-1");
     expect(claudeAgain.text).toContain("Owner: 我叫什么？");
-    expect(claudeAgain.text).toContain("Assistant (Claude): CI 是绿的。");
+    expect(claudeAgain.text).not.toContain("CI 是绿的。");
+    expect(claudeAgain.text).not.toContain("Owner: 我叫 Novan。");
     claudeAgain.handle.emit({ type: "unavailable", reason: "rate limited", until: clock.now() + 3_600_000 });
     const deepseek = await programs.deepseek.next();
     expect(deepseek.text).toContain("Owner: 我叫 Novan。");
@@ -941,7 +967,9 @@ describe("the brain's session", () => {
     await say(conversation.id, "GPT 回来了吗？");
     const gptBack = await programs.gpt.next();
     expect(gptBack.handle.options.session).toBe("gpt-session-1");
+    expect(gptBack.text).toContain("Assistant (Claude): CI 是绿的。");
     expect(gptBack.text).toContain("Assistant (DeepSeek): 不客气。");
+    expect(gptBack.text).not.toContain("你好 Novan。");
     expect(gptBack.text).toContain("GPT 回来了吗？");
     gptBack.handle.finish("回来了。");
     await turnEnded(conversation.id, 5);
@@ -1030,6 +1058,7 @@ describe("the brain's session", () => {
     await say(conversation.id, "代号是什么？");
     const resumed = await programs.gpt.next();
     expect(resumed.handle.options.session).toBe("gpt-session-1");
+    expect(resumed.text).not.toContain("好的。");
     resumed.handle.emit({ type: "failed", reason: "No conversation found with session ID", lostSession: true });
     const fresh = await programs.gpt.next();
     expect(fresh.handle.options.session).toBeNull();
@@ -1037,7 +1066,19 @@ describe("the brain's session", () => {
     expect(fresh.text).toContain("代号是什么？");
     fresh.handle.emit({ type: "session", session: "gpt-session-2" });
     fresh.handle.finish("Falcon。");
-    await turnEnded(conversation.id, 2);
+    const turns = await turnEnded(conversation.id, 2);
+    expect(turns).toMatchObject([{ state: "completed" }, { state: "completed", provider: "gpt", reason: null }]);
+    expect(fresh.text.split("代号是什么？")).toHaveLength(2);
+    expect(detail(conversation.id).entries.map((entry) => "text" in entry ? entry.text : entry.kind)).toEqual(["项目代号是 Falcon。", "好的。", "代号是什么？", "Falcon。"]);
+
+    await say(conversation.id, "谢谢。");
+    const next = await programs.gpt.next();
+    expect(next.handle.options.session).toBe("gpt-session-2");
+    expect(next.text).not.toContain("Owner: 项目代号是 Falcon。");
+    expect(next.text).not.toContain("Assistant (GPT)");
+    next.handle.finish("不客气。");
+    await turnEnded(conversation.id, 3);
+    expect(programs.gpt.handles).toHaveLength(4);
   });
 
   it("records a turn cut off by a brain restart as interrupted and still answers a message that was waiting", async () => {

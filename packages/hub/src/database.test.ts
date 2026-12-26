@@ -43,6 +43,31 @@ describe("openDatabase", () => {
     }
   });
 
+  it("keeps what a saved session has seen when upgrading", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 129) });
+    prior.connection.exec(`
+      INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('topic', 'Topic', 'idle', 1, 1), ('fresh', 'Fresh', 'idle', 1, 1);
+      INSERT INTO turns (id, conversation_id, provider, model, state, started_at) VALUES
+        ('one', 'topic', 'gpt', 'm', 'completed', 1), ('two', 'topic', 'claude', 'm', 'completed', 2);
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, taken, created_at, stream_seq) VALUES
+        ('a', 'topic', 1, 'owner', 'one', '{"text":"a"}', 1, 1, 1), ('queued', 'topic', 2, 'owner', 'two', '{"text":"b"}', 1, 1, 2),
+        ('c', 'topic', 3, 'text', 'one', '{"text":"c"}', NULL, 1, 3), ('d', 'topic', 4, 'text', 'two', '{"text":"d"}', NULL, 1, 4);
+      INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES ('topic', 'gpt', 'g', 3, 1), ('topic', 'claude', 'c', 4, 1), ('fresh', 'gpt', 'f', 0, 1);
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT session, turn_seen, entries_seen, entries_offered FROM program_sessions ORDER BY rowid").all()).toEqual([
+        { session: "g", turn_seen: "one", entries_seen: 3, entries_offered: 3 },
+        { session: "c", turn_seen: "two", entries_seen: 4, entries_offered: 4 },
+        { session: "f", turn_seen: null, entries_seen: 0, entries_offered: 0 },
+      ]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each([true, false])("seeds the existing pc checkout once, preserving saved folders (%s)", (saved) => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });

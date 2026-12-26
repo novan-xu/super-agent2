@@ -62,6 +62,16 @@ describe("the topic seed", () => {
     expect(result.endsWith(input.text)).toBe(true);
   });
 
+  it("labels what is new for a resumed session apart from a seed", () => {
+    const { seed, ...rest } = context;
+    const result = build(12_000, { ...rest, changes: { ...seed!, summary: "", olderTurns: 0 } });
+    for (const heading of ["[hub] New in this topic since you last took part (topic)", "[hub] Ticket changes since you last took part", "[hub] Topic board changes"]) {
+      expect(result).toContain(heading);
+    }
+    expect(result).toContain("#11 This topic's ticket");
+    expect(result).not.toMatch(/\[hub\] (Topic history|Open tickets|Topic board\n)/u);
+  });
+
   it("states how many old archived topics the board leaves out and how to read them", () => {
     const note = "[hub] 3 topic(s) archived or merged more than 7 days ago left off the topic board. Use read_topic_board.";
     expect(build(12_000, { ...context, seed: { ...context.seed!, boardOmitted: 3 } })).toContain(note);

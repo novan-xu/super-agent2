@@ -6325,3 +6325,36 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   When the hub already has later numbers than the file, the runner continues after the hub's.
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
+
+## 2026-12-26 — A resumed session gets only what changed since it last saw the topic (#787)
+
+- **Chosen** — The hub sends a complete seed only for a new session, for the replacement of a lost one, and for a saved session in which no turn was ever applied.
+  Every other resume gets the unseen turns and notices, memory changes, changed ticket lines and changed board entries.
+  This replaces the rule from #102 that a topic gets a full seed whenever it acquires a slot again or switches back to a provider with a saved session.
+- **Why** — The owner requires it: the resumed session already holds the earlier content, and sending it again after every idle close, eviction and deployment cost more as the history grew.
+- **Other options** — Keep the complete seed as a safety net, or confirm the resume before sending anything, which adds a round trip to every resume.
+
+- **Chosen** — Record the last turn applied in each session, and select unseen entries by their turn.
+  Entries outside a turn are compared with the position at which the session's last context was prepared.
+- **Why** — An entry position alone misses a message that arrived while the session was working and was then answered by another provider, and a notice posted during the session's own turn.
+  The complete seed used to cover both after a reopening.
+- **Other options** — Compare positions only, or send the last few turns again as an overlap.
+
+- **Chosen** — Content counts as seen only after a turn that carried it was applied in the session.
+  A turn that was cut off before that sends the same changes again, or the complete seed when the session has no applied turn.
+- **Why** — The hub cannot tell how much of an unapplied prompt the program saved, and repeating a little is safer than leaving a gap.
+- **Other options** — Count content as seen as soon as it is sent, which could lose messages without a sign.
+
+- **Chosen** — When another provider takes over and already has a saved session for the topic, it resumes that session with the changes since its own last applied turn.
+  A provider without one starts a new session with the complete seed.
+- **Why** — Each provider's session keeps its own position, so the owner's rule applies to it like to any other resume.
+- **Other options** — Start a new session with the complete seed on every switch, which costs more and discards what that provider already holds.
+
+- **Chosen** — Keep the open ticket lines each session last saw and send the lines that differ, with the final state of a ticket that has closed.
+  Between turns a live topic gets the same ticket changes.
+- **Why** — Ticket versions also advance for changes that do not show in the line, and a closed ticket would otherwise disappear without a word.
+- **Other options** — Send all open ticket lines on every resume, or leave tickets to the reading tools.
+
+- **Chosen** — After the upgrade, a session saved earlier keeps its position and gets the open ticket lines once more.
+- **Why** — The hub had not recorded which ticket lines it saw.
+- **Other options** — Drop the saved sessions and seed every topic again.

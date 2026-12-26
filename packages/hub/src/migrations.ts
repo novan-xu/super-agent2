@@ -2178,6 +2178,21 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
     `,
   },
+  {
+    version: 129,
+    sql: `
+      ALTER TABLE program_sessions ADD COLUMN turn_seen TEXT;
+      ALTER TABLE program_sessions ADD COLUMN entries_seen INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN entries_offered INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN tickets_seen TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE program_sessions ADD COLUMN tickets_offered TEXT NOT NULL DEFAULT '{}';
+      UPDATE program_sessions SET entries_seen = through, entries_offered = through, turn_seen = (
+        SELECT e.turn_id FROM conversation_entries e JOIN turns t ON t.id = e.turn_id
+        WHERE e.conversation_id = program_sessions.conversation_id AND e.seq <= program_sessions.through AND e.taken IS NULL
+        ORDER BY e.seq DESC LIMIT 1
+      );
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
