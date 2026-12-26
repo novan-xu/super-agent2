@@ -6410,6 +6410,21 @@ This changes when the release of "The NAS owns a release through recovery" backs
   A resume cut off while it waits for a provider to recover (#783) had no chance to finish, so it is resumed again in full and keeps the authorization.
 - **Other options** — Redelivering the owner's message as new would hide from the brain that part of it may already have taken effect.
 
+## 2026-12-25 — Batches never wait for each other, and only an owner's unfinished lanes carry a start (#771)
+
+- **Chosen** — The hub follows one graph of ticket waits, deployment waits, batch closing and batch opening across repositories after each arrangement, choice of defaults and manual move.
+  A pending lane that depends on its own open batch closing is placed in the next batch, together with the pending lanes that then depend on it.
+  An arrangement that no placement can run, including a deployment wait inside the next batch, is refused with the waits in the cycle.
+  A manual move that would create such a cycle is refused.
+  A batch also counts as waiting when a lane in another queued batch keeps its start card from being pressed.
+  A batch passes its start to a joining lane, or keeps it when it opens, only while it holds unfinished lanes of that start, and a queued batch with no unfinished lane stops when its turn comes.
+- **Why** — Two batches waiting for each other stayed that way with nobody told.
+  A queued batch kept an old start after its lanes left, so unrelated work started without 开始.
+  A queued batch can also mix authorized and unstarted lanes, so the batch's start time alone does not say what the owner authorized.
+- **Other options** — Refuse every dependency on a deferred lane, which makes the brain move lanes by hand.
+  Move further lanes during a manual move, which changes more than the owner pressed.
+  Clear only the start of an empty queued batch, which leaves unstarted lanes able to inherit it.
+
 ## 2026-12-26 — A resumed session gets only what changed since it last saw the topic (#787)
 
 - **Chosen** — The hub sends a complete seed only for a new session, for the replacement of a lost one, and for a saved session in which no turn was ever applied.
