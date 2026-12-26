@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type ReadingBudget, ticketReference, WorkEngine, WorkEvent } from "@super-agent2/protocol";
+import { fetchingArticleReason, type ReadingBudget, ticketReference, WorkEngine, WorkEvent } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Tell } from "./chains.js";
 import type { Clock } from "./clock.js";
@@ -63,7 +63,7 @@ export function createWorkerSilence(
       COALESCE(e.received_at, e.at, a.started_at, a.created_at) AS activity
     FROM ticket_attempts a JOIN tickets t ON t.id = a.ticket_id
     LEFT JOIN ticket_work_events e ON e.ticket_id = a.ticket_id AND e.attempt = a.attempt AND e.seq = a.last_seq
-    WHERE a.state IN ('preparing', 'running') AND a.unreachable_since IS NULL AND t.state = 'working'
+    WHERE a.state IN ('preparing', 'running') AND a.unreachable_since IS NULL AND t.state = 'working' AND a.reason IS NOT ?
       AND a.attempt = (SELECT MAX(attempt) FROM ticket_attempts WHERE ticket_id = a.ticket_id)
       AND NOT EXISTS (SELECT 1 FROM light_task_questions WHERE ticket = a.ticket_id AND attempt = a.attempt AND answered_by IS NULL)
   `);
@@ -126,7 +126,7 @@ export function createWorkerSilence(
       const now = clock.now();
       checkQueued(now);
       const next = new Map<number, SilenceNotice>();
-      for (const row of running.all()) {
+      for (const row of running.all(fetchingArticleReason)) {
         const work = Running.parse(row);
         const connectedAt = linked.get(work.machine);
         if (connectedAt === undefined) continue;
