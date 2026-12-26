@@ -1643,6 +1643,7 @@ Proper nouns and technical terms may stay as they are.
 
 - The interface's own text comes from one Chinese catalog.
 - The page's markup holds no literal text: every label comes from the catalog, and `pnpm check` fails otherwise.
+- Dates and times are written for `zh-CN`, whatever the browser's language.
 - Text an LLM generates for the owner to see is kept twice: the English original, which goes to GitHub and to other LLMs, and a Chinese copy written at the same time by whoever generated it.
   That covers a ticket's title and summary, a worker's report, the brain's guidance, the reason a ticket stopped, and notices.
   The page shows the Chinese copy.
@@ -1696,6 +1697,7 @@ The hub checks the kind before it sends and takes every push from the event that
 - 待办提醒 keeps its own switch and the daily summary time.
 
 Each push has a short Chinese title and body cut to the push budget, opens its ticket, topic message or flow, and carries a stable tag so a newer push about the same item replaces the older one.
+A tapped push goes to a window that can follow it, never to one showing a single file preview, and opens a new window when there is no other.
 
 ## Interface
 
@@ -1722,6 +1724,7 @@ New entries follow the saved rows.
 The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
+In a combined stream, each working topic's 正在思考 row has its own 停止, and the primary control stops that topic when it is the only one working there and the draft is empty.
 On desktop and tablet the composer is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
 On phones the attach, editor, model pill and send or stop controls share a row while the draft is empty or fits on one line, with quotes and pending attachments above the pill.
 Once a draft wraps in that row on a composer up to 560 px wide, the editor takes a full-width row of its own, with attach at the left and the model pill and send or stop at the right of a second row.
@@ -1863,6 +1866,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   A finger tap highlights the element before confirmation, while a mouse highlights it on hover.
   完成 places the notes in the topic’s pending annotations alongside marked images for a single send.
   Each page group identifies its source and document-relative CSS-pixel bounds, with a selector and label for picked elements.
+  Closing the image editor with marks, or leaving the element picker by any route with notes, keeps them in the pending annotations as 完成 does.
+  A marked image that could not be saved is discarded by a second close.
 - The 话题 picker shows the topics of the selected scope with recent topics first, a preview of the latest visible message, a search field, and 全部, 等你 and 已归档 tabs.
   Read positions are stored in the current browser for each installation, and viewing a stream marks the topics in its scope as read.
   Selecting a topic opens its conversation and sends input directly there.
@@ -1871,6 +1876,7 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   On phones Back returns from a topic to its stream and from a stream to the repository list.
   The picker creates a blank topic in the current scope without starting a brain turn.
   Topics can be renamed, merged or archived from the picker or the topic view.
+  Merge and move choose the destination in a searchable topic list, with active topics before archived ones and the most recently active first, and move also offers 新话题.
 - 工单 follows the [desktop](ui/batch-board/concept-E-desktop.png) and [phone](ui/batch-board/concept-E-phone.png) designs for the global overview.
   等你 counts questions, stuck work, failed checks, starts and command confirmations across every project even when the work below is filtered.
   Each pending batch has one start prompt with the existing choice dialog and its included lanes.
@@ -2063,6 +2069,8 @@ The brain changes the same settings with the `auto_update` action of `hub_settin
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to turn all automatic updates off on a machine regardless of the settings; the page reports the override.
 The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
 Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
+A runner sends each of its fixed reasons as a code with values, which the page translates through the catalog, and keeps the output of npm and other commands as it is.
+The report also keeps the English sentence for the brain and for pages that do not know the codes.
 The automatic check records its results there too, so a failed automatic update stays visible, and a successful one sends no push notification.
 Each entry keeps its last version change with the time and whether it was automatic or requested, and the report carries the time of the last automatic check and what it changed.
 The runner keeps both in `program-updates.json` in its folder, so they survive a restart.

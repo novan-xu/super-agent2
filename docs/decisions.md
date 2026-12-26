@@ -5932,3 +5932,32 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Runners send update reasons as codes, and the page translates them (#803)
+
+- **Chosen** — Every sentence the runner writes about a program update is a code with values in `reasonParts`, including errors thrown during an installation and the parts of a combined reason.
+  The output of npm, vendor installers and other commands stays raw.
+  The English `reason` is still sent.
+  The route descriptions "in-app updater" and "(all users)" are translated too.
+- **Why** — The issue asks for a Chinese interface, and translating only some fixed sentences would leave English on the same page.
+  The brain reads the English sentence, and an older hub or page keeps working without the codes.
+- **Other options** — Writing Chinese in the runner would put interface text outside the catalog.
+  Matching English sentences on the page would break whenever one is reworded.
+
+## 2026-12-25 — Closing annotations keeps them (#803)
+
+- **Chosen** — Closing the image editor with new or changed marks saves them as 完成 does, and every way out of the element picker keeps its notes.
+  After a failed save, a second close discards the marks.
+  Removing every mark from an image that was already pending and closing keeps the earlier marks.
+- **Why** — Losing drawn marks to a stray close costs more than removing one unwanted entry from the pending annotations.
+  A save that keeps failing must not trap the owner in the editor.
+- **Other options** — Asking before discarding adds a step to every close.
+
+## 2026-12-25 — Merge and move choose from the searchable topic list (#803)
+
+- **Chosen** — Merge and move open the topic picker's list without its tabs, listing every destination topic with active ones first and the most recently active at the top, and keep a separate button to confirm.
+  Undoing a merge keeps its short system list.
+  The old workbench list, its start blocks and their unused helpers are removed, and their card tests now render the cards directly.
+- **Why** — A system list of several hundred topics cannot be searched, and a merge or move is worth one confirming tap.
+  Destinations stay unrestricted by repository, as before.
+- **Other options** — Applying the choice on the first tap would make a mistaken merge one tap away.
