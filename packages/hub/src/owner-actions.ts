@@ -219,7 +219,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     if (work === undefined || tickets?.get(ticket) === undefined) return missing();
     const chosen = attachmentChoice(given.attachments);
     if (!chosen?.ok) return conflict();
-    const sent = work.message(ticket, given.text, "owner", chosen.attachments, turn(ctx));
+    const sent = work.message(ticket, given.text, "owner", chosen.attachments, turn(ctx), given.id);
     return sent.ok ? ok({ id: sent.id }, 202) : conflict();
   });
   add("ticket_action", "review_decision", "POST", "/api/tickets/:ticket/decisions/:decision", DecisionReview, ({ ticket, decision }, given, ctx) => {
