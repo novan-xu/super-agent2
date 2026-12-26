@@ -6010,3 +6010,17 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Executable names alone, as the issue suggested, miss package managers that run inside interpreters.
   Asking the Windows Restart Manager would name the process that holds a file, at the cost of native calls for every file.
   Applying the narrower rule to macOS waits for evidence of the same problem there.
+
+## 2026-12-26 — Limits on runner preparation, and logs for what is dropped (#776)
+
+- **Chosen** — Each `git` and `gh` command of the runner has a fixed limit, and an HTTP transfer below one byte a second for 120 seconds is aborted, for the workers' own git commands too.
+  Stopping kills network commands at once and local git commands after 30 seconds.
+  A preparation stopped this way saves nothing unless the folder is already on the ticket's branch.
+- **Why** — A hung command held its ticket and every ticket of the same repository, while killing a local command at once could leave a half-written folder.
+- **Other options** — One limit for every command, limits the owner can set, or letting a stop wait for the limit.
+
+- **Chosen** — A damaged work record stays out of the runner's list of held work, so the hub still marks the attempt lost.
+  Removal deletes the ticket's folder and releases its local run lock, which the runner also keeps in `local-run.json`.
+  A worktree the ticket may have had stays, and so does a folder that holds the move log of an unfinished adoption.
+- **Why** — Without a readable record the runner cannot tell whether a worktree holds wanted work or which checkout it belongs to.
+- **Other options** — Report damaged records to the hub as held work, which needs a protocol change, or guess the worktree's path and delete it.

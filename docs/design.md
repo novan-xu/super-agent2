@@ -512,6 +512,12 @@ The database, page routes, runner messages and folder paths use the stable inter
    A confirmed schedule authorizes the hub to start the work opened by each of its runs.
 5. **Work.**
    The runner creates a git worktree on a new branch and starts a worker in full-access mode.
+   Every `git` and `gh` command the runner runs has a time limit: 60 minutes for a clone, 15 for another network git command, 10 for a local one and 5 for `gh`; an HTTP transfer that stays below one byte a second for two minutes ends sooner.
+   A command that reaches its limit is killed and fails the preparation with a reason that names it.
+   Stopping a ticket or starting a newer attempt kills its network commands at once, gives a local git command 30 seconds, and takes the ticket out of the queue for its repository.
+   A local project's check before a run has a limit of 30 minutes and is stopped with the ticket.
+   A worker process that survives two kills is logged with its PID, kept for the next cleanup and no longer waited for.
+   A `work.json` the runner cannot read is logged, the hub marks the attempt lost, and a later removal still deletes the ticket's folder and releases its local run lock.
    Before starting or resuming a code worker, the runner checks the issue state on GitHub and marks any issue already closed as requiring no work.
    A lane worker integrates the latest batch head, resolves conflicts and runs the full local check before handing back its pushed commit.
    The hub fast-forwards the integration branch and releases dependent lanes.

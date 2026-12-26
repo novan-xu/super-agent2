@@ -268,6 +268,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   `);
   const runners = createRunners({
     machines,
+    log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
     retiredFolders: (name) => retiredFolders.all(name).map((row) => Number(row["folder"])),
     lowSpace: (name, free, threshold) => conversations.systemNotice(text("machine.cleanup.lowNotice", { name, free: `${(free / 2 ** 30).toFixed(1)} GiB`, threshold: `${threshold} GiB` })),
     now: () => clock.now(),
