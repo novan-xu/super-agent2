@@ -19,9 +19,9 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
-  it("preserves an existing verification wait and its pipeline notices on upgrade", () => {
+  it.each([122, 125])("preserves an existing verification wait and its pipeline notices on upgrade from version %i", (from) => {
     const clock = new TestClock();
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 122) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= from) });
     try {
       prior.connection.exec(`
         INSERT INTO tickets (id, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
