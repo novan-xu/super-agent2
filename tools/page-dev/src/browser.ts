@@ -1354,7 +1354,8 @@ async function showToolDetails(page: Page, _width: Width, { longTopic }: LayoutF
     });
     server.onMessage((message) => {
       const event = typeof message === "string" ? JSON.parse(message) : null;
-      if (event?.type !== "topic.detail" || event.requested !== longTopic.id) return route.send(message);
+      const opened = event?.type === "topic.detail" ? event.requested : event?.type === "topic.resumed" ? event.conversation.id : null;
+      if (opened !== longTopic.id) return route.send(message);
       route.send(JSON.stringify({ ...event, conversation: { ...event.conversation, state: "working" }, turns: [...event.turns, turn], entries: [...event.entries, { ...tool, summary: true }] }));
     });
   });
