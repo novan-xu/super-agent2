@@ -1411,9 +1411,10 @@ export function createConversationService(options: ConversationServiceOptions): 
           : Math.max(session.memory_seen, message.steer ? session.memory_offered : 0);
         const changedMemory = memory?.brief(message.conversation, memorySeen) ?? null;
         const brief = changedMemory ?? (snapshot ? memory?.brief(message.conversation, null) ?? null : null);
-        const board = structured && !message.steer ? topics.board(snapshot ? 0 : (session?.board_seen ?? 0)) : [];
+        const board = !structured || message.steer ? undefined
+          : snapshot ? topics.seedBoard(clock.now()) : topics.boardChanges(session?.board_seen ?? 0);
         if (!message.steer && get(message.conversation) !== undefined) {
-          offerContext.run(message.conversation, message.provider, memoryRevision, board.at(-1)?.revision ?? session?.board_seen ?? 0, clock.now());
+          offerContext.run(message.conversation, message.provider, memoryRevision, board?.revision ?? session?.board_seen ?? 0, clock.now());
         }
         const exclude = new Set(message.exclude);
         const prepared: Prepared = {
@@ -1423,8 +1424,8 @@ export function createConversationService(options: ConversationServiceOptions): 
           ...(topic?.["needs_classification"] === 1 ? { classificationPrompt } : {}),
           history: snapshot || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude, !structured),
           memory: brief,
-          ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true) } : {}),
-          ...(structured && !message.steer ? { board: board.map(({ revision: _, ...entry }) => entry) } : {}),
+          ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true, board?.omitted ?? 0) } : {}),
+          ...(board === undefined ? {} : { board: board.entries }),
           ...(!message.steer && topic?.["title_origin"] === "automatic" ? { automaticTitle: true as const } : {}),
           ...(message.steer ? { memoryRevision } : {}),
         };
