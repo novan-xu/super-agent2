@@ -219,17 +219,17 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     if (work === undefined || tickets?.get(ticket) === undefined) return missing();
     const chosen = attachmentChoice(given.attachments);
     if (!chosen?.ok) return conflict();
-    const sent = work.message(ticket, given.text, "owner", chosen.attachments, turn(ctx));
+    const sent = work.message(ticket, given.text, "owner", chosen.attachments, turn(ctx), given.id);
     return sent.ok ? ok({ id: sent.id }, 202) : conflict();
   });
   add("ticket_action", "review_decision", "POST", "/api/tickets/:ticket/decisions/:decision", DecisionReview, ({ ticket, decision }, given, ctx) => {
     const outcome = reviews?.review(ticket, decision, given, turn(ctx));
     return outcome?.ok ? ok({ ticket: outcome.ticket }, 202) : outcome === undefined || outcome.error === "not_found" ? missing() : conflict();
   });
-  add("ticket_action", "decide_adoption_plan", "POST", "/api/tickets/:ticket/adoption/:approval", AdoptionDecision, ({ ticket, approval }, given) => {
+  add("ticket_action", "decide_adoption_plan", "POST", "/api/tickets/:ticket/adoption/:approval", AdoptionDecision, ({ ticket, approval }, given, ctx) => {
     if (adoptions === undefined) return missing();
     try {
-      return ok({ decision: adoptions.decide(ticket, approval, given) }, 202);
+      return ok({ decision: adoptions.decide(ticket, approval, given, turn(ctx)) }, 202);
     } catch (error) {
       if (error instanceof AdoptionRefused) return refusal(error.status, error.status === 404 ? "not_found" : "conflict", { reason: error.message });
       throw error;
@@ -348,8 +348,8 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     const started = flowRuns.start(run.flow, undefined, ticket);
     return ok({ run: flowRuns.run(started.id) ?? null }, 201);
   });
-  add("flow_action", "decide_approval", "POST", "/api/flows/runs/:ticket/approvals/:approval", FlowApprovalDecision, ({ ticket, approval }, given) =>
-    flowRuns === undefined ? missing() : ok({ run: flowRuns.decide(ticket, approval, given) }));
+  add("flow_action", "decide_approval", "POST", "/api/flows/runs/:ticket/approvals/:approval", FlowApprovalDecision, ({ ticket, approval }, given, ctx) =>
+    flowRuns === undefined ? missing() : ok({ run: flowRuns.decide(ticket, approval, given, turn(ctx)) }));
   add("flow_action", "decide_proposal", "POST", "/api/flows/runs/:ticket/proposals/:proposal", FlowProposalDecision, ({ ticket, proposal }, given) =>
     flowProposals === undefined ? missing() : ok({ proposal: flowProposals.decide(ticket, proposal, given.accept) }));
 

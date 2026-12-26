@@ -1030,7 +1030,10 @@ const views = {
     ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     prepare: openAggregateOnPhone,
-    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image"),
+    after: async (page, width, { deliveredPreview }) => {
+      await settleDiagrams(page);
+      await showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image");
+    },
   },
   "ticket-preview": {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
@@ -1308,11 +1311,17 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
   });
 }
 
-async function checkDiagrams(page: Page) {
+async function settleDiagrams(page: Page) {
   const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
   const images = message.locator(".diagram-preview img");
   await images.nth(1).waitFor();
   await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
+  await loadImages(images);
+  return { message, images };
+}
+
+async function checkDiagrams(page: Page) {
+  const { message, images } = await settleDiagrams(page);
   await images.evaluateAll(async elements => {
     for (const image of elements as HTMLImageElement[]) {
       await image.decode();
@@ -3221,9 +3230,61 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
   if (problems.length > 0) throw new Error(`Row insets:\n${[...new Set(problems)].join("\n")}`);
 }
 
+async function checkLostReplies(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const page = await browser.newPage({ viewport: viewports.desktop, reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", serviceWorkers: "block" });
+  page.setDefaultTimeout(15_000);
+  const dropFirstReply = async (pattern: string) => {
+    let dropped = false;
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== "POST" || dropped) return route.continue();
+      dropped = true;
+      const accepted = await route.fetch();
+      if (!accepted.ok()) return route.fulfill({ response: accepted });
+      await route.abort("connectionreset");
+    });
+  };
+  const sendTwice = async (form: Locator, text: string, what: string) => {
+    const field = form.locator("textarea");
+    const button = form.locator("button[type=submit]:not([disabled])");
+    await field.fill(text);
+    const lost = page.waitForEvent("requestfailed", (request) => request.method() === "POST");
+    await button.click();
+    await lost;
+    await button.waitFor();
+    if (await field.inputValue() !== text) throw new Error(`${what} lost its unsent text with the reply`);
+    await button.click();
+    await page.waitForFunction((element) => (element as HTMLTextAreaElement).value === "", await field.elementHandle());
+    await page.reload();
+  };
+  const once = async (found: Locator, what: string) => {
+    await found.first().waitFor();
+    const count = await found.count();
+    if (count !== 1) throw new Error(`A resend after a lost reply left ${count} copies of ${what}`);
+  };
+  const note = "回复丢失后重发的内容";
+  try {
+    await dropFirstReply(`**/api/tickets/${fixture.replyTicket}/messages`);
+    await page.goto(url + pagePath({ view: "ticket", ticket: fixture.replyTicket }));
+    await sendTwice(page.locator(".steer"), note, "The worker message");
+    await once(page.locator(".timeline .work-msg-text").getByText(note, { exact: true }), "the worker message");
+    await dropFirstReply("**/api/transfer");
+    await page.goto(url + pagePath({ view: "transfer" }));
+    const composerForm = page.locator(".conv--transfer .composer");
+    await composerForm.locator('input[type="file"]').setInputFiles({ name: "resend.txt", mimeType: "text/plain", buffer: Buffer.from("resend") });
+    await composerForm.locator('.composer-attachment[data-upload="done"]').waitFor();
+    await sendTwice(composerForm, note, "The transfer entry");
+    const entry = page.locator(".conv--transfer .stream article").filter({ hasText: note });
+    await once(entry, "the transfer entry");
+    await once(entry.locator(".msg-files a[download]"), "its file");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.close();
+  }
+}
+
 async function run(names: readonly ViewName[], widths: readonly Width[], mode: Mode, pageDir?: string, minimalIntegrations = false, remoteFixture = false): Promise<void> {
   const executablePath = chromiumExecutable();
-  const scratch = resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
+  const scratch = process.platform === "win32" ? tmpdir() : resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
   await mkdir(scratch, { recursive: true });
   const data = await mkdtemp(join(scratch, "page-layout-"));
   const push = names.includes("notifications") || (!minimalIntegrations && names.includes("settings"));
@@ -3285,6 +3346,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkLostReplies(current, url, fixture), "A worker message and a transfer entry resent after a lost reply each arrived once"],
       ] as const;
       for (const [check, passed] of checks) {
         try {
