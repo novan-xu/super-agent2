@@ -1,4 +1,5 @@
 import type { ExtraMcpServer, Provider } from "@super-agent2/protocol";
+import type { BackgroundWork } from "./background.js";
 import type { WriteBoundary } from "./write-guard.js";
 
 export type ProgramEvent =
@@ -47,6 +48,7 @@ export interface ProgramHandle {
   interrupt(): void;
   close(): Promise<void>;
   processId?(): number | undefined;
+  background?(): BackgroundWork | null;
 }
 
 export type WorkerProgramName = Provider | "antigravity";
