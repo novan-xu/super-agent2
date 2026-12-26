@@ -1,4 +1,5 @@
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { PushPayload } from "@super-agent2/protocol";
 import { importJWK, SignJWT } from "jose";
 import type { Clock } from "./clock.js";
@@ -17,6 +18,7 @@ export const maximumPlaintext = recordSize - 86 - 17;
 const tokenLifetimeSeconds = 12 * 60 * 60;
 const messageLifetimeSeconds = 24 * 60 * 60;
 const sendTimeout = 15_000;
+export const pushRetryDelays: readonly number[] = [1_000, 5_000, 25_000];
 
 function decoded(value: string): Buffer {
   return Buffer.from(value, "base64url");
@@ -110,12 +112,15 @@ export interface PushSender {
   send(target: PushTarget, payload: PushPayload): Promise<PushOutcome>;
 }
 
+export type PushWait = (milliseconds: number, stopped: AbortSignal | undefined) => Promise<void>;
+
 export interface PushSenderOptions {
   readonly keys: VapidKeys;
   readonly subject?: string | undefined;
   readonly fetch: typeof fetch;
   readonly clock: Clock;
   readonly stopped?: AbortSignal;
+  readonly wait?: PushWait | undefined;
 }
 
 export function createPushSender(options: PushSenderOptions): PushSender {
@@ -140,6 +145,40 @@ export function createPushSender(options: PushSenderOptions): PushSender {
       .setExpirationTime(Math.floor(options.clock.now() / 1000) + tokenLifetimeSeconds)
       .sign(await signingKey);
 
+  const wait: PushWait = options.wait ?? ((milliseconds, stopped) => sleep(milliseconds, undefined, { signal: stopped }));
+
+  const halted = () => options.stopped?.aborted === true;
+
+  const post = async (endpoint: string, proof: string, body: Buffer): Promise<PushOutcome | "unavailable"> => {
+    const timeout = AbortSignal.timeout(sendTimeout);
+    let response: Response;
+    try {
+      response = await options.fetch(endpoint, {
+        method: "POST",
+        headers: {
+          authorization: `vapid t=${proof}, k=${options.keys.publicKey}`,
+          "content-encoding": "aes128gcm",
+          "content-type": "application/octet-stream",
+          ttl: String(messageLifetimeSeconds),
+          urgency: "high",
+        },
+        body: new Uint8Array(body),
+        redirect: "manual",
+        signal: options.stopped === undefined ? timeout : AbortSignal.any([timeout, options.stopped]),
+      });
+    } catch {
+      return "unavailable";
+    }
+    await response.body?.cancel().catch(() => undefined);
+    if (response.status >= 200 && response.status < 300) {
+      return "sent";
+    }
+    if (response.status >= 500) {
+      return "unavailable";
+    }
+    return response.status === 404 || response.status === 410 ? "gone" : "failed";
+  };
+
   return {
     send: async (target, payload) => {
       let body: Buffer;
@@ -150,30 +189,24 @@ export function createPushSender(options: PushSenderOptions): PushSender {
       } catch {
         return "failed";
       }
-      const timeout = AbortSignal.timeout(sendTimeout);
-      let response: Response;
-      try {
-        response = await options.fetch(target.endpoint, {
-          method: "POST",
-          headers: {
-            authorization: `vapid t=${proof}, k=${options.keys.publicKey}`,
-            "content-encoding": "aes128gcm",
-            "content-type": "application/octet-stream",
-            ttl: String(messageLifetimeSeconds),
-            urgency: "high",
-          },
-          body: new Uint8Array(body),
-          redirect: "manual",
-          signal: options.stopped === undefined ? timeout : AbortSignal.any([timeout, options.stopped]),
-        });
-      } catch {
-        return "failed";
+      for (let attempt = 0; ; attempt += 1) {
+        const outcome = await post(target.endpoint, proof, body);
+        if (outcome !== "unavailable") {
+          return outcome;
+        }
+        const pause = pushRetryDelays[attempt];
+        if (pause === undefined || halted()) {
+          return "failed";
+        }
+        try {
+          await wait(pause, options.stopped);
+        } catch {
+          return "failed";
+        }
+        if (halted()) {
+          return "failed";
+        }
       }
-      await response.body?.cancel().catch(() => undefined);
-      if (response.status >= 200 && response.status < 300) {
-        return "sent";
-      }
-      return response.status === 404 || response.status === 410 ? "gone" : "failed";
     },
   };
 }

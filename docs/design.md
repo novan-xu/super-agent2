@@ -202,6 +202,7 @@ Revocation hides the row, and registering the same name again creates an indepen
 The hub sends messages over the authenticated runner connection without opening a ticket or starting a brain turn.
 Only that runner can report events for the active turn or fetch its attachments.
 Offline sends are refused, and a lost connection interrupts the active turn without replaying commands on reconnect.
+The hub records why it interrupted such a turn as a fixed reason code, and the page shows that reason from the Chinese catalog.
 
 The runner uses its own state directory under `machine-chat/<conversation>` and resumes the saved provider session on each turn.
 A resident turn shares the heavy job limit and process priority with other work and consumes no ticket slot.
@@ -292,6 +293,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   Set `HUB_TOPIC_ARCHIVE_MS` to change the age.
   The hub also reviews similar idle topics daily at 05:00 America/New_York without creating an owner schedule.
   Set `HUB_TOPIC_TIDY_TIME` to an `HH:MM` local time or `HUB_TOPIC_TIDY_ENABLED=false` to disable this review.
+  A merge the review makes is reported in System with both topic titles, each linking to its topic.
   System is exempt.
   An open ticket can stay linked to an archived topic.
   The hub persists any missing finished-turn summaries before archiving, including when a program session is still open.
@@ -320,7 +322,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   | Step | Rule |
   | --- | --- |
   | a | Open question: the most recently active candidate is waiting for the owner (an unanswered question card, or its last assistant reply has `?` or `？` in its last line within the last 40 characters) and was active at most 30 minutes ago. Join it. |
-  | e | Reference: the message names a ticket (`ticket aa` or `工单 aa`), an issue or a pull request (`#n`, `issue n`, `PR n`) that belongs to exactly one candidate. The hub looks up the ticket's topic first, directly by code or through its issues and pull requests. A reference the database does not know matches the candidates whose messages or replies contain it. Join that topic. |
+  | e | Reference: the message names a ticket (a dated code such as `AA-2026-11-19` anywhere, or `ticket aa` or `工单 aa` for a code that a ticket has), an issue or a pull request (`#n`, `issue n`, `PR n`) that belongs to exactly one candidate. The hub looks up the ticket's topic first, directly by code or through its issues and pull requests. A reference the database does not know matches the candidates whose messages or replies contain it. Join that topic. |
   | b | Short reply: at most 12 characters, no attachment, and the most recently active candidate was active at most 30 minutes ago. Join it. |
   | c | Score: the best similarity between the message and a topic's texts (its first owner message, its last five owner messages and its last three replies clipped to 320 characters), minus `decay × log2(1 + idle / 10 min)`. Join the best topic if it reaches the threshold and leads the runner-up by the margin. |
   | d | Otherwise open a new topic titled with the message's first line, marked as possibly belonging to the best-scoring candidate when there is one. |
@@ -466,6 +468,7 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
   The hub ties the write to the topic turn and refuses it when the ticket has changed since that topic's last read or successful write.
   The topic reads it again before retrying.
   The hub checks the lock and the ticket version together with the write.
+  An adoption plan or flow approval that the brain decides is such a write, while the owner's own decision on the page is not held by the lock.
   A change that touches several tickets checks and takes the locks for all of them together.
 - The hub releases the locks when the turn ends, including on failure or interruption.
   When a turn is lost, the hub ends it and revokes its ability to write before releasing its locks.
@@ -1727,6 +1730,9 @@ An inbox file send opens 传输 and includes the file names within the push payl
 设置 → 通知 holds this device's push switch, one switch for each kind of push, and the list of subscribed devices.
 The kinds are one installation-wide hub setting at `/api/settings/push-categories`, all on by default, which the brain can also change through `hub_settings`.
 The hub checks the kind before it sends and takes every push from the event that posts its notice, never from message text.
+A send that cannot reach the push service, or that it answers with a 5xx status, is retried after 1, 5 and 25 seconds.
+A subscription the push service reports as gone is removed.
+The hub stores which 等你 cards it has notified, so a card still open after a restart whose push had not gone out is sent then.
 - 等你处理 covers held operations, start cards, stuck tickets and flow approvals.
   Turning it back on does not send what arrived while it was off.
 - 问题卡片 covers the brain's question cards and all worker questions.
