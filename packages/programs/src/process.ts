@@ -61,6 +61,8 @@ export interface SpawnOptions {
 
 const stderrLimit = 4_000;
 
+const drainMilliseconds = 1_000;
+
 export function spawnLines(invocation: Invocation, options: SpawnOptions): LineProcess {
   let child: ChildProcessWithoutNullStreams;
   let tail = "";
@@ -100,10 +102,16 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
     }
   });
   child.on("exit", (code, signal) => {
-    if (alive) {
-      alive = false;
-      resolveExit({ code, signal });
+    if (!alive) {
+      return;
     }
+    alive = false;
+    const settle = () => {
+      clearTimeout(drain);
+      resolveExit({ code, signal });
+    };
+    const drain = setTimeout(settle, drainMilliseconds);
+    child.once("close", settle);
   });
   child.stdin.on("error", () => undefined);
   child.stderr.setEncoding("utf8");
