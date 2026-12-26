@@ -172,10 +172,12 @@ describe("a ticket that ends while the list is open", () => {
     expect(receiveEnded(changed, ended(2, 2000, { updatedAt: 5000 }))).toBe(changed);
   });
 
-  it("is not listed while it is still open, or when it was joined into another", () => {
+  it("lists joined tickets but excludes open tickets", () => {
     const state = loaded([ended(1, 1000)]);
     expect(receiveEnded(state, ticket(2, { state: "working" }))).toBe(state);
-    expect(receiveEnded(state, ended(2, 2000, { state: "stopped", joinedInto: 1 }))).toBe(state);
+    const joined = ended(2, 2000, { state: "stopped", joinedInto: 1 });
+    expect(ids(receiveEnded(state, joined))).toEqual([2, 1]);
+    expect(historyLine(joined).how).toBe("joined");
   });
 
   it("is left for the page read later when it is older than the pages read so far, and more remain", () => {
@@ -240,7 +242,7 @@ describe("what a row says", () => {
 
   it("says why a ticket was stopped, in Chinese, when the hub recorded it", () => {
     expect(historyLine(ended(1, 1000, { state: "stopped", stopReason: { en: "The owner stopped it", zh: "你停止了它" } }))).toEqual({ how: "stopped", reason: "你停止了它" });
-    expect(historyLine(ended(1, 1000, { state: "stopped", stopReason: { en: "Superseded", zh: " 被新的安排取代 " } }))).toEqual({ how: "stopped", reason: "被新的安排取代" });
+    expect(historyLine(ended(1, 1000, { state: "stopped", stopReason: { en: "Superseded", zh: " 被新的安排取代 " } }))).toEqual({ how: "superseded", reason: "被新的安排取代" });
   });
 
   it("says only that it stopped when no reason was recorded", () => {

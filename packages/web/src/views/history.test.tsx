@@ -62,6 +62,16 @@ describe("历史", () => {
     expect(html).not.toContain("还没有结束的工单");
   });
 
+  it("distinguishes joined and superseded tickets from stopped work", () => {
+    const html = plain(render(shown([
+      ended(3, 3000, { state: "stopped", joinedInto: 1 }),
+      ended(2, 2000, { state: "stopped", stopReason: { en: "Superseded by ticket AA", zh: "由新安排取代" } }),
+    ])));
+    expect(html).toContain("已并入");
+    expect(html).toContain("已被取代");
+    expect(html).not.toContain("已停止");
+  });
+
   it("lists each ended ticket as a link to its detail, newest first, with how it ended", () => {
     const html = render(
       shown([

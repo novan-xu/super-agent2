@@ -225,7 +225,7 @@ export interface TicketWrites {
   topic(id: number): string;
   activateFlowTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
-  requirePhone(id: number): void;
+  requirements(id: number, spec: { phone?: boolean | undefined; pen?: boolean | undefined }): void;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
   describe(id: number, description: TicketDescription): void;
   setWaits(id: number, waits: readonly WaitToSet[]): void;
@@ -811,8 +811,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const issues = selectIssues.all(value.id).map((entry) => {
       const issue = IssueRow.parse(entry);
       return {
-        ...(issue.phone || mentionsPhone(issue.title_en, issue.summary_en, issue.title_zh, issue.summary_zh) ? { phone: true as const } : {}),
-        ...(issue.pen || mentionsPen(issue.title_en, issue.summary_en) ? { pen: true as const } : {}),
+        ...(issue.phone ? { phone: true as const } : {}),
+        ...(issue.pen ? { pen: true as const } : {}),
         repository: issue.repository,
         number: issue.number,
         url: issue.url,
@@ -851,8 +851,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       codeDate: value.code_date,
       form: value.form,
       directDelivery: value.light ?? undefined,
-      ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone) || mentionsPhone(value.title_en, value.summary_en, value.title_zh, value.summary_zh)) ? { phone: true } : {}),
-      ...(task?.pen || issues.some((issue) => issue.pen) || mentionsPen(value.title_en, value.summary_en) ? { pen: true } : {}),
+      ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone)) ? { phone: true } : {}),
+      ...(task?.pen || issues.some((issue) => issue.pen) ? { pen: true } : {}),
       repository: value.repository,
       ...(value.project === null ? {} : { project: value.project }),
       ...(value.workstream === null ? {} : { workstream: value.workstream }),
@@ -968,8 +968,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     for (const listener of listeners) {
       try {
         listener(ticket);
-      } catch {
-        continue;
+      } catch (error) {
+        console.error(`Listener failed for ticket ${ticketReference(ticket)}`, error);
       }
     }
   };
@@ -1054,8 +1054,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     }
     const value = TaskRow.parse(row);
     return {
-      ...(value.phone || mentionsPhone(value.task) ? { phone: true as const } : {}),
-      ...(value.pen || mentionsPen(value.task) ? { pen: true as const } : {}),
+      ...(value.phone ? { phone: true as const } : {}),
+      ...(value.pen ? { pen: true as const } : {}),
       task: value.task,
       materials: z.array(TaskMaterial).parse(JSON.parse(value.materials)),
       commitRef: value.commit_ref,
@@ -1169,8 +1169,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       insertIssues(id, request.issues);
       if (request.task !== undefined) {
         insertTask.run(id, request.task.task.trim(), JSON.stringify(request.task.materials), request.task.commitRef ?? null, request.task.deploys === true ? 1 : 0, request.task.localBuild === true ? 1 : 0,
-          request.task.pen || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)) ? 1 : 0,
-          request.task.phone || request.task.materials.some((item) => mentionsPhone(item.name, item.source, item.text)) ? 1 : 0);
+          (request.task.pen ?? (mentionsPen(request.task.task) || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)))) ? 1 : 0,
+          (request.task.phone ?? (mentionsPhone(request.task.task) || request.task.materials.some((item) => mentionsPhone(item.name, item.source, item.text)))) ? 1 : 0);
       }
       for (const before of new Set(request.waitsFor ?? [])) {
         insertWait.run(id, before, 0);
@@ -1207,9 +1207,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         return topic;
       },
       open,
-      requirePhone: (id) => {
+      requirements: (id, spec) => {
+        if (spec.phone === undefined && spec.pen === undefined) return;
         const table = existing(id).form === "task" ? "ticket_tasks" : "ticket_issues";
-        connection.prepare(`UPDATE ${table} SET phone = 1 WHERE ticket_id = ? AND phone = 0`).run(id);
+        connection.prepare(`UPDATE ${table} SET phone = COALESCE(?, phone), pen = COALESCE(?, pen) WHERE ticket_id = ?`).run(
+          spec.phone === undefined ? null : Number(spec.phone), spec.pen === undefined ? null : Number(spec.pen), id);
         touch(id);
       },
       setIssues: (id, issues) => {
@@ -1295,7 +1297,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           platform: old.platform ?? undefined,
           requiredMachine: old.machinePinned === true ? undefined : old.requiredMachine,
           deploymentTargets: old.deploymentTargets,
-          ...(task === undefined ? {} : { task: { phone: task.phone, pen: task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
+          ...(task === undefined ? {} : { task: { phone: !!task.phone, pen: !!task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
         }, writes.topic(id));
         writes.inheritPins(repair, old);
         if (task?.commit !== undefined && task.commit !== null) {
@@ -1731,8 +1733,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       if (ticket === undefined) continue;
       try {
         options.ended?.(ticket, end);
-      } catch {
-        continue;
+      } catch (error) {
+        console.error(`End callback failed for ticket ${ticketReference(ticket)}`, error);
       }
     }
     return result;
@@ -1778,7 +1780,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const older = before === undefined ? "" : " AND (t.ended_at < ? OR (t.ended_at = ? AND t.id < ?))";
       const matching = terms.map(() => ` AND (${searchedText}) LIKE ? ESCAPE '${escapeCharacter}'`).join("");
       const rows = connection
-        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
+        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.ended_at IS NOT NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
         .all(...finishedTicketStates, ...(before === undefined ? [] : [before.endedAt, before.endedAt, before.id]), ...terms.map(likePattern), limit + 1);
       const found = rows.flatMap((row) => {
         const ticket = get(FoundRow.parse(row).id);
