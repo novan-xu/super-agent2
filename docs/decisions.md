@@ -5946,3 +5946,27 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — A count limit would drop active topics.
   Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
   Deleting shells or adding a column for them needs a data change that a query condition avoids.
+
+## 2026-12-25 — Waiting, leftover folders and outages do not fail a ticket (#786)
+
+- **Chosen** — When a turn ends without a valid hand-back while a command still runs in the background, the runner waits for it before it prompts, and that turn does not count towards the cap of "End hand-back retries after three idle turns".
+  The runner learns of the command from what Claude Code, Codex and dsh report: background tasks, unfinished command items and jobs.
+  One wait lasts at most two hours, after which the runner prompts, says that the command is still running and does not wait for that command again.
+  A turn that Claude Code or dsh starts itself about a finished command is part of the wait.
+- **Why** — Three prompts in a row ended workers that were only waiting.
+  The programs keep child processes while idle, such as stdio MCP servers, a search server and prewarmed shells, so a child process does not show that a command runs.
+- **Other options** — Watching the program's process tree, as the issue suggested, would wait for the full limit after most turns.
+  A command detached by the shell itself and anything Antigravity runs are not reported, and only the worker guidance covers them.
+  No limit would leave a worker with a forgotten server running for good.
+
+- **Chosen** — A folder that is in the way inside the runner's `_agent` area is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and the ticket starts.
+  A folder that another running ticket works in, one with a `.git` of its own and one outside the area are refused, with what to do.
+  Nothing deletes the renamed folders.
+- **Why** — A leftover kept one ticket from running until somebody deleted it, and renaming loses nothing.
+- **Other options** — Deleting the leftover could destroy the only copy of unfinished work.
+
+- **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
+  The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
+  Other failures are tried three times at once, as before.
+- **Why** — The article is already written, and another worker would only write it again.
+- **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
