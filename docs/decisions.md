@@ -6334,6 +6334,7 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   The rows are ordered by kind: held commands, questions and approvals with the newest first, stuck work and failed checks, then starts.
   The hub serves approval images at `/api/tickets/<ticket>/approvals/<id>/images/<index>`, and the pages open them in the file viewer.
   On a ticket page the 去审批 button opens a flow's row in 等你, and scrolls to the migration plan that is already on the page for an adoption.
+  The card of an adoption in 等你 carries the plan's summary, counts and workstreams, and leaves the list of deletions and the table of files to the ticket page.
   An adoption approval sends no push notification, as before.
 - **Why** — An approval stopped a run while 等你 showed nothing, and the menu counted other things than the list did.
   A held command could be folded away behind a question, a stuck ticket and a start.
