@@ -2121,6 +2121,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 121,
     sql: `
+      CREATE TABLE notified_cards (key TEXT PRIMARY KEY) STRICT;
+      INSERT INTO notified_cards (key) VALUES ('');
+    `,
+  },
+  {
+    version: 122,
+    sql: `
       CREATE TABLE local_project_declarations (
         project TEXT PRIMARY KEY,
         path TEXT NOT NULL,
