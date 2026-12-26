@@ -5979,6 +5979,23 @@ Assuming a valid account from the installed executable could route a job to a si
   Rendering only the visible rows with a list library would replace the browser's own find, selection and anchoring, which `content-visibility` keeps.
   Sending the window over HTTP and following it over the socket would need a rule for the changes between the two.
 
+## 2026-12-25 — The page opens from a local cache and asks only for changes (#763)
+
+- **Chosen** — The page keeps the topic list, 50 topics, 10 aggregate streams, 30 tickets and the latest settings and board in IndexedDB, shows them at once and marks them stale until the hub has answered.
+  The list, topics, streams, tickets and ticket logs are refreshed from a revision or the last known entry, and the hub falls back to a full answer when it cannot continue from there.
+  The first launch loads the whole list once, archived topics included, and later launches load only its changes.
+  Private content stays on the device, 设置 → 外观 has a button that clears it, and a refused session clears it automatically.
+  The three newest topics are fetched after connecting, and others when the pointer or the focus reaches their row.
+- **Why** — The owner wants launching, refreshing and returning to show the last content at once.
+  Hashes of the list recognise an unchanged list without a change log in every table that contributes to a row, and still work after a restart.
+  A history revision per topic means a correction invalidates only the topics it touched.
+  A version computed from the cached schemas cannot be forgotten when a shape changes.
+- **Other options** — Loading archived topics on demand would make the first launch smaller, but search, links and merges on the page use the whole list.
+  A database trigger log of every change would give exact differences for any age, at a cost on every write.
+  Caching the raw API answers in the service worker would show old content too, but could not merge changes into it.
+  A banner on stale content would flash on nearly every launch.
+  Encrypting the cache would not help, because the key would lie beside it on the same device.
+
 ## 2026-12-25 — Views load on demand and the build caps the first load (#762)
 
 - **Chosen** — The conversation view, the composer and the navigation stay in the first load.

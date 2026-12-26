@@ -2117,6 +2117,7 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  { version: 120, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -144,6 +144,37 @@ async function checkAccentWithoutBootstrap(browser: Browser, url: string, fixtur
   }
 }
 
+async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const context = await browser.newContext({ viewport: viewports.desktop, serviceWorkers: "block" });
+  try {
+    const address = url + pagePath({ view: "code", conversation: fixture.codeTopic });
+    const online = await context.newPage();
+    await online.goto(address);
+    await online.locator(".chat-message.msg--me .msg-text").first().waitFor({ state: "attached" });
+    const stored = () => online.evaluate(async () => {
+      const answered = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const database = await answered(indexedDB.open("super-agent.pages"));
+      const keys = await answered(database.transaction("records").objectStore("records").getAllKeys());
+      database.close();
+      return keys.map(String);
+    });
+    while (!(await stored()).some((key) => key.endsWith(`/${fixture.codeTopic}`))) await online.waitForTimeout(100);
+    await online.close();
+
+    const stalled = await context.newPage();
+    await stalled.routeWebSocket("**/ws", () => undefined);
+    await stalled.route("**/api/**", () => undefined);
+    await stalled.goto(address);
+    await stalled.locator(".chat-message.msg--me .msg-text").first().waitFor({ state: "attached" });
+    await stalled.locator(".topic-row-link").first().waitFor();
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkRepositoryMenu(page: Page): Promise<void> {
   await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
@@ -3395,6 +3426,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     if (mode.kind === "check") {
       const checks = [
         [(current: Browser) => checkAccentWithoutBootstrap(current, url, fixture), "Accent changes and reloads with the appearance bootstrap blocked"],
+        [(current: Browser) => checkCachedLaunch(current, url, fixture), "The topic list and the last topic open from the device cache with the hub stalled"],
         [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
         [(current: Browser) => checkTicketLog(current, url, fixture), "A ticket with 50,000 events opens on one page, loads older progress in place and skips items off screen"],
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],

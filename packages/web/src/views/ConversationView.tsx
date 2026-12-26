@@ -351,6 +351,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
 
 interface ConversationBrowser {
   readonly markRead: (conversation: string, through: number) => void;
+  readonly prefetch?: (conversation: string) => void;
   readonly visible: boolean;
   readonly openTransfer: () => void;
   readonly phone: boolean;
@@ -477,7 +478,7 @@ export function ConversationView(props: ConversationViewProps) {
   const blocked = machine && (!online || !machine.online ? text("machine.chatOffline")
     : !machine.engine || !machine.engines.includes(machine.engine) ? text("machine.chatUnavailable") : null);
   const engine = machine && conversation && <EnginePicker key={conversation} id={conversation} machine={machine} disabled={working || !online} />;
-  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, repositoryLabel: browser?.repositoryLabel };
+  const listRows = { current: conversation, hrefOf, open: openTopic, prefetch: browser?.prefetch, now, scope, edit: openEdit, awaiting, repositoryLabel: browser?.repositoryLabel };
   const togglePanel = (next: typeof panel) => {
     movePanelFocus.current = true;
     setPanel(next);
@@ -720,7 +721,9 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     return combinedStreamItems(entries, turns, now, submittedQuestions);
   }, [state, stream, entries, topics, scope, now, submittedQuestions]);
   const thisYear = new Date(now).getFullYear();
-  const { before = null, loading = false } = (stream === null ? state : stream) ?? {};
+  const loaded = stream === null ? state : stream;
+  const before = loaded?.before ?? null;
+  const loading = loaded !== null && (loaded.loading || loaded.stale !== undefined);
   const firstLoaded = useMemo(() => {
     const pending = new Set(stream === null ? state?.pending.map(({ id }) => id) : []);
     const first = items.find((item) => item.kind === "entry" && !pending.has(item.entry.id));

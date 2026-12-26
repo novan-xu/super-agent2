@@ -304,6 +304,12 @@ describe("a ticket's worker for the page and the brain", () => {
     }
     const outputs = Array.from({ length: 998 }, (_, index) => 49_002 + index).filter((seq) => seq >= 49_998 || seq % 3 === 1);
     expect([...seqs].sort((a, b) => a - b)).toEqual(Array.from({ length: 50_000 }, (_, index) => index + 1).filter((seq) => !outputs.includes(seq)));
+    const last = newest.events.at(-1)!.id;
+    expect(await read(`&after=${last}`)).toEqual({ events: [], before: null });
+    const near = await read(`&after=${last - 30}`);
+    expect(near.before).toBeNull();
+    expect(near.events.every((entry) => entry.id > last - 30)).toBe(true);
+    expect((await read(`&after=${last - 5_000}`)).before).toBe(newest.before);
     expect((await owner(running, `/api/tickets/${ticket.id}/work?order=newest&before=x`)).status).toBe(404);
   });
 

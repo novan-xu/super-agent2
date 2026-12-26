@@ -4,6 +4,7 @@ import { renderHtml } from "./html-render.js";
 import { Previews, previewFile } from "./previews.js";
 import { join } from "node:path";
 import { sendFile } from "./file-response.js";
+import { createTopicListRevisions, revised } from "./revisions.js";
 import { serveTransfer } from "./transfer.js";
 import { hasTransfer, type HubFeature } from "@super-agent2/protocol";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -347,6 +348,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     : headerValue(request);
   const previews = options.converterUrl === undefined ? undefined : new Previews(join(options.database.dataDir, "previews"), options.converterUrl);
   const sockets = new WebSocketServer({ noServer: true });
+  const topicListSince = createTopicListRevisions();
   const ownerSockets = new Set<WebSocket>();
   const board = options.tickets && createBoard(options.database, options.tickets);
   let boardTimer: NodeJS.Timeout | undefined;
@@ -1189,7 +1191,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return false;
       }
       sendJson(response, 200, {
-        brain: conversations.brainStatus(), conversations: conversations.list(limit),
+        brain: conversations.brainStatus(), ...(all ? topicListSince(conversations.list(limit), url.searchParams.get("since")) : { conversations: conversations.list(limit) }),
         ...(all ? { repositories: options.repositories?.conversationNames() ?? [] } : {}),
       });
       return true;
@@ -1234,7 +1236,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (limit === undefined || limit < 1 || query.length > historyQueryLength || (given !== null && before === undefined)) {
       return false;
     }
-    sendJson(response, 200, tickets.history({ query, limit, ...(before === undefined ? {} : { before }) }));
+    sendJson(response, 200, revised(tickets.history({ query, limit, ...(before === undefined ? {} : { before }) }), url.searchParams.get("revision")));
     return true;
   };
 
@@ -1275,7 +1277,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (detail === undefined) {
       return false;
     }
-    sendJson(response, 200, detail);
+    sendJson(response, 200, revised(detail, url.searchParams.get("revision")));
     return true;
   };
 
@@ -1295,8 +1297,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (url.searchParams.get("order") === "newest") {
       const before = integerParameter(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
       const limit = integerParameter(url, "limit", workPageEvents, workPageEvents);
-      if (before === undefined || limit === undefined || limit === 0) return false;
-      sendJson(response, 200, work.page(id, url.searchParams.has("before") ? before : undefined, limit));
+      const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
+      if (before === undefined || after === undefined || limit === undefined || limit === 0) return false;
+      sendJson(response, 200, work.page(id, url.searchParams.has("before") ? before : undefined, limit, after));
       return true;
     }
     const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
@@ -1501,7 +1504,12 @@ export function createHubServer(options: HubServerOptions): HubServer {
             send({ type: "stream.page", ...conversations.stream(undefined, undefined, message.scope), ...streamTag(),
               ...(message.scope === undefined ? {} : { revision }), ...(reset ? { reset: true } : {}) });
           } else if (message.scope !== undefined) {
-            send({ type: "stream.page", ...conversations.streamAfter(message.after, message.scope), resumed: true, revision, ...streamTag() });
+            const changes = conversations.streamAfter(message.after, message.scope);
+            if (message.bounded === true && changes.entries.length > streamPageSize) {
+              send({ type: "stream.page", ...conversations.stream(undefined, undefined, message.scope), reset: true, revision, ...streamTag() });
+            } else {
+              send({ type: "stream.page", ...changes, resumed: true, revision, ...streamTag() });
+            }
           } else {
             const { entries, turns } = conversations.streamAfter(message.after);
             for (const turn of turns) {
@@ -1536,7 +1544,13 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return;
       }
       if (message.type === "watch") {
-        sendTopic(message.conversation, message.from);
+        const resumed = message.resume === undefined ? undefined : options.conversations?.resume(message.conversation, message.resume);
+        if (resumed === undefined) {
+          sendTopic(message.conversation, message.from);
+        } else {
+          watched.set(message.conversation, message.resume?.start ?? resumed.entries[0]?.id);
+          send({ type: "topic.resumed", ...resumed });
+        }
         return;
       }
       if (message.type === "read.topic") {

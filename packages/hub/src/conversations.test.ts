@@ -5,7 +5,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages } from "@super-agent2/catalog";
-import { brainLinkPath, brainToolsPath, ConversationList, ConversationResponse, ConversationState, EntryResponse, type HubToBrain, largestMessageBytes, MachineReport, protocolVersion, ServerMessage, StreamEntry, StreamPage, StreamPreview, topicWindowSize, TurnState } from "@super-agent2/protocol";
+import { brainLinkPath, brainToolsPath, type ConversationDetail, ConversationList, ConversationResponse, ConversationState, EntryResponse, type HubToBrain, largestMessageBytes, MachineReport, protocolVersion, ServerMessage, StreamEntry, StreamPage, StreamPreview, type TopicResume, topicWindowSize, TurnState } from "@super-agent2/protocol";
 import { hour, minute } from "@super-agent2/routing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -2016,8 +2016,9 @@ describe("topic windows", () => {
     if (fields.finish !== false) link.receive({ type: "turn.finished", conversation, turn, outcome: "completed", reason: null });
   }
 
-  function fill(running: Hub, link: Link, conversation: string, rounds: number, tools = 0) {
-    return Array.from({ length: rounds }, (_, round) => {
+  function fill(running: Hub, link: Link, conversation: string, rounds: number, tools = 0, first = 0) {
+    return Array.from({ length: rounds }, (_, index) => {
+      const round = first + index;
       const { id } = running.conversations.send(conversation, `Request ${round}`)!;
       work(link, conversation, `${conversation}-${round}`, { inputs: [id], text: `Reply ${round}`, tools });
       return id;
@@ -2150,6 +2151,99 @@ describe("topic windows", () => {
     service.send(topic, "About the first one", [], first);
     expect(service.detail(topic)?.entries.at(-1)).toMatchObject({ quotedMessage: first, quotedText: "Request 0" });
     expect(service.stream().entries.at(-1)?.entry).toMatchObject({ quotedText: "Request 0" });
+  });
+
+  describe("resumed from a page's cache", () => {
+    const resumeAt = (detail: ConversationDetail, open: string[] = []): TopicResume => ({
+      revision: detail.revision!, after: detail.entries.at(-1)?.seq ?? 0, before: detail.before, start: detail.entries[0]!.id, open,
+    });
+
+    it("sends nothing it already has, then only what came after it and what was still open", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link } = connect(running);
+      const topic = service.create().id;
+      fill(running, link, topic, 60, 1);
+      const settled = service.detail(topic)!;
+      expect(service.resume(topic, resumeAt(settled))).toMatchObject({ conversation: { id: topic }, entries: [], pending: [] });
+
+      const { id: request } = service.send(topic, "Still going")!;
+      work(link, topic, "live", { inputs: [request], text: "One", finish: false });
+      const live = service.detail(topic)!;
+      const text = live.entries.at(-1)!;
+      link.receive({ type: "text", conversation: topic, turn: "live", block: "reply", delta: " two" });
+      link.receive({ type: "turn.finished", conversation: topic, turn: "live", outcome: "completed", reason: null });
+      fill(running, link, topic, 1, 0, 60);
+      const { socket, received } = await pageSocket(running);
+      socket.send(JSON.stringify({ type: "watch", conversation: topic, snapshot: true, resume: resumeAt(live, [text.id, "live"]) }));
+      await until(() => received.some((message) => message.type === "topic.resumed"), socket);
+      const resumed = received.find((message) => message.type === "topic.resumed")!;
+      expect(resumed.entries).toMatchObject([{ id: text.id, text: "One two" }, { text: "Request 60" }, { text: "Reply 60" }]);
+      expect(resumed.turns.find(({ id }) => id === "live")).toMatchObject({ state: "completed" });
+      expect(received.some((message) => message.type === "topic.detail")).toBe(false);
+      service.send(topic, "Watched");
+      await until(() => received.some((message) => message.type === "entry" && message.entry.kind === "owner" && message.entry.text === "Watched"), socket);
+    });
+
+    it("sends the latest window instead when more came than a window holds, or when the topic's own history changed", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link, messages } = connect(running);
+      const [topic, other, unrelated] = [service.create().id, service.create().id, service.create().id];
+      for (const id of [topic, other, unrelated]) fill(running, link, id, 2);
+      const before = resumeAt(service.detail(topic)!);
+      const untouched = resumeAt(service.detail(unrelated)!);
+      expect((await topicRequest(running, other, "/merge", { destination: topic })).status).toBe(200);
+      const merge = messages.findLast((message) => message.type === "topic.gates")!.pending[0]!.merge;
+      for (const conversation of [other, topic]) link.receive({ type: "topic.paused", conversation, merge });
+      expect(service.resume(topic, before)).toBeUndefined();
+      expect(service.resume(other, { ...before, start: undefined })).toBeUndefined();
+      expect(service.resume(unrelated, untouched)).toMatchObject({ entries: [] });
+      const { socket, received } = await pageSocket(running);
+      socket.send(JSON.stringify({ type: "watch", conversation: topic, snapshot: true, resume: before }));
+      await until(() => received.some((message) => message.type === "topic.detail"), socket);
+      expect(received.find((message) => message.type === "topic.detail")!.entries).toHaveLength(8);
+      const merged = resumeAt(service.detail(topic)!);
+      fill(running, link, unrelated, topicWindowSize, 0, 2);
+      expect(service.resume(unrelated, untouched)).toBeUndefined();
+      expect(service.resume(topic, merged)).toMatchObject({ entries: [] });
+    });
+
+    it("restarts a stored stream from its latest page when too much came since", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link } = connect(running);
+      const topic = service.create().id;
+      fill(running, link, topic, 1);
+      const revision = service.historyRevision();
+      const after = service.stream(undefined, undefined, { kind: "daily" }).entries.at(-1)!.position;
+      const { socket, received } = await pageSocket(running);
+      const watch = (subscription: number) => socket.send(JSON.stringify({ type: "watch.stream", after, scope: { kind: "daily" }, subscription, revision, bounded: true }));
+      const page = async (subscription: number) => {
+        watch(subscription);
+        const found = () => received.find((message) => message.type === "stream.page" && message.subscription === subscription);
+        await until(() => found() !== undefined, socket);
+        return found();
+      };
+      fill(running, link, topic, 2, 0, 1);
+      expect(await page(1)).toMatchObject({ resumed: true, entries: { length: 4 } });
+      fill(running, link, topic, 40, 0, 3);
+      expect(await page(2)).toMatchObject({ reset: true, entries: { length: 50 } });
+    });
+
+    it("answers an unchanged topic list with its revision alone", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const kept = service.create("Kept").id;
+      const read = async (query = "") => ConversationList.parse(await (await fetch(`${base(running)}/api/conversations?all=1${query}`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } })).json());
+      const first = await read();
+      expect(first.conversations).toHaveLength(1);
+      expect(await read(`&since=${first.revision}`)).toMatchObject({ since: first.revision, revision: first.revision, conversations: [], removed: [] });
+      service.rename(kept, "Renamed");
+      const added = service.create("Added").id;
+      const next = await read(`&since=${first.revision}`);
+      expect(new Set(next.conversations.map(({ id }) => id))).toEqual(new Set([kept, added]));
+    });
   });
 
   it("opens a tool call in full and streams its output only to the pages that opened it", async () => {

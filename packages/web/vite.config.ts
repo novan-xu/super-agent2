@@ -7,8 +7,10 @@ import { build, defineConfig } from "vite";
 import { checkScriptBudget, scriptBudget } from "./size-budget.js";
 import { versionThemeScript } from "./theme-version.js";
 import { listShellFiles } from "./shell-files.js";
+import { cacheShape } from "./src/hub/cache-shape.js";
 
 export default defineConfig({
+  define: { "import.meta.env.VITE_CACHE_SHAPE": JSON.stringify(createHash("sha256").update(cacheShape()).digest("hex").slice(0, 16)) },
   plugins: [react(), { name: "versioned-icons", async closeBundle() {
     const icons = ["apple-touch-icon.png", "mark.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
     const urls = new Map<string, string>();

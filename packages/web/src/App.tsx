@@ -2,9 +2,10 @@ import { AnnotationHost, useAnnotationDestination } from "./parts/annotations/An
 import { text } from "@super-agent2/catalog";
 import { defaultHiddenLevels, knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type BrainChoice, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, hubApi } from "./hub/api.js";
 import { PageController } from "./hub/controller.js";
+import { PageCache } from "./hub/page-cache.js";
 import { browserPush } from "./hub/browser-push.js";
 import { PushController } from "./hub/push.js";
 import { browserSocket } from "./hub/socket.js";
@@ -61,7 +62,7 @@ function useNow(): number {
   return now;
 }
 
-function usePageController(showFailure: (failure: Failure) => void, notifyTransfers: boolean): PageController {
+function usePageController(showFailure: (failure: Failure) => void, primary: boolean, cache: PageCache): PageController {
   const [controller] = useState(
     () =>
       new PageController({
@@ -75,7 +76,9 @@ function usePageController(showFailure: (failure: Failure) => void, notifyTransf
           },
         },
         onFailure: showFailure,
-        notifyTransfers,
+        notifyTransfers: primary,
+        primary,
+        cache,
         frame: (run) => {
           window.setTimeout(run, workFlushDelay);
         },
@@ -148,6 +151,7 @@ type OpenBoardTicket = ReturnType<typeof useNavigation>["openBoardTicket"];
 interface RoutedPageProps extends ReturnType<typeof useAppearance> {
   readonly address: Address;
   readonly controller: PageController;
+  readonly cache: PageCache;
   readonly page: PageState;
   readonly openAddress: OpenAddress;
   readonly openBoardTicket: OpenBoardTicket;
@@ -175,12 +179,13 @@ interface RoutedPageProps extends ReturnType<typeof useAppearance> {
 type SecondaryProps = Omit<RoutedPageProps, "controller" | "page"> & { readonly showFailure: (failure: Failure) => void };
 
 function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
-  const controller = usePageController(showFailure, false);
+  const controller = usePageController(showFailure, false, props.cache);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
   return <RoutedPage {...props} controller={controller} page={page} />;
 }
 
-export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
+export function App({ signedIn = false, cache: stored }: { readonly signedIn?: boolean; readonly cache?: PageCache }) {
+  const [cache] = useState(() => stored ?? new PageCache());
   const appearance = useAppearance();
   const now = useNow();
   const [toast, setToast] = useState<Toast | null>(null);
@@ -190,7 +195,7 @@ export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
   }, []);
-  const shell = useShell(signedIn);
+  const shell = useShell(signedIn, cache);
   const { failed } = shell;
   const showFailure = useCallback((failure: Failure) => {
     failed(failure);
@@ -198,7 +203,7 @@ export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
   }, [failed, showToast]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   useEffect(() => preloadOnIntent(), []);
-  const controller = usePageController(showFailure, true);
+  const controller = usePageController(showFailure, true, cache);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
   const { status } = shell;
   useEffect(() => status(page.status), [page.status, status]);
@@ -268,7 +273,7 @@ export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { ...appearance, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
+  const routed = { ...appearance, cache, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -323,7 +328,7 @@ export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
   </AnnotationHost></HiddenLevelsContext.Provider></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, cache, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -434,7 +439,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   const ticketId = route.view === "ticket" ? route.ticket : null;
   const detail = page.detail?.id === ticketId ? page.detail : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void controller.openTicket(ticketId);
   }, [controller, ticketId]);
 
@@ -465,7 +470,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
     if (inHistory) void controller.openHistory();
   }, [controller, inHistory]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     controller.open(conversationId, inStream, scope, focusEntry);
   }, [controller, conversationId, focusEntry, inStream, scope]);
 
@@ -613,9 +618,14 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       setContributor: (repository, contributor) => controller.setContributor(repository, contributor),
       setTable: (table) => controller.setTable(table),
       setAppearance: chooseAppearance,
+      clearCache: async () => {
+        const cleared = await cache.clear().then(() => true, () => false);
+        showToast(text(cleared ? "cache.cleared" : "cache.clearFailed"), cleared ? "success" : "error");
+        return cleared;
+      },
       notify: (message, tone) => showToast(message, tone),
     }),
-    [controller, showToast, chooseAppearance],
+    [cache, controller, showToast, chooseAppearance],
   );
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 
@@ -671,7 +681,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           openStream={openStream}
           phoneHeaderAction={remoteReturn}
           transferContent={inTransfer ? (transferAvailable ? <TransferView phone={!desktop} headerAction={remoteReturn} /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
-          browser={{ visible, markRead: controller.markRead, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
+          browser={{ visible, markRead: controller.markRead, prefetch: (topic) => void controller.prefetchTopic(topic), openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
             sidebar, order: (ids) => controller.setSidebarOrder(ids), creations: projectCreations }}

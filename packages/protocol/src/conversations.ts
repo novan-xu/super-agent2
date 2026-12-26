@@ -259,6 +259,9 @@ export const ConversationList = z.object({
   brain: BrainStatus,
   conversations: z.array(Conversation),
   repositories: z.array(ProjectName).optional(),
+  revision: z.string().min(1).optional(),
+  since: z.string().min(1).optional(),
+  removed: z.array(ConversationId).optional(),
 });
 export type ConversationList = z.infer<typeof ConversationList>;
 
@@ -279,11 +282,16 @@ export type TopicWindow = z.infer<typeof TopicWindow>;
 export const ConversationDetail = TopicWindow.extend({
   conversation: Conversation,
   pending: z.array(ConversationEntry).default([]),
+  revision: z.number().int().nonnegative().optional(),
 });
 export type ConversationDetail = z.infer<typeof ConversationDetail>;
 export const TopicDetailUpdate = ConversationDetail.extend({
   type: z.literal("topic.detail"), requested: ConversationId,
 });
+export const TopicResumed = TopicWindow.omit({ before: true }).extend({
+  type: z.literal("topic.resumed"), conversation: Conversation, pending: z.array(ConversationEntry),
+});
+export type TopicResumed = z.infer<typeof TopicResumed>;
 export const TopicPageUpdate = TopicWindow.extend({
   type: z.literal("topic.page"), conversation: ConversationId, through: z.number().int().positive(),
 });
@@ -377,6 +385,7 @@ export const WatchStream = z.object({
   scope: TopicScope.optional(),
   subscription: StreamSubscription,
   revision: z.number().int().nonnegative().optional(),
+  bounded: z.literal(true).optional(),
 });
 export const MarkTopicRead = z.object({ type: z.literal("topic.read"), conversation: ConversationId, through: z.number().int().positive() });
 export const UnwatchStream = z.object({ type: z.literal("unwatch.stream") });
@@ -428,11 +437,23 @@ export const BrainUpdate = z.object({
 });
 export type BrainUpdate = z.infer<typeof BrainUpdate>;
 
+export const topicResumeLimit = 200;
+
+export const TopicResume = z.object({
+  revision: z.number().int().nonnegative(),
+  after: z.number().int().nonnegative(),
+  before: z.number().int().positive().nullable(),
+  start: MessageId.optional(),
+  open: z.array(MessageId).max(topicResumeLimit),
+});
+export type TopicResume = z.infer<typeof TopicResume>;
+
 export const WatchConversation = z.object({
   type: z.literal("watch"),
   conversation: ConversationId,
   from: MessageId.optional(),
   snapshot: z.literal(true).optional(),
+  resume: TopicResume.optional(),
 });
 export type WatchConversation = z.infer<typeof WatchConversation>;
 

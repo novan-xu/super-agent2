@@ -35,6 +35,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     setContributor: vi.fn(async (): Promise<"saved" | "busy" | "failed"> => "saved"),
     setTable: vi.fn(async () => "saved" as const),
     setAppearance: vi.fn(),
+    clearCache: vi.fn(async () => true),
     notify: vi.fn(),
     ...overrides,
   };
