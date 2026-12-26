@@ -531,6 +531,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const followUp = followUpContext(ticket);
     const session = attempt.session ?? attempt.resume_session;
     const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
+    const mergeDefault = ticket.lane && ticket.waits.some((wait) => {
+      if (wait.waived) return false;
+      const before = tickets.get(wait.ticket);
+      return before?.form === "code" && before.repository?.toLowerCase() === ticket.repository?.toLowerCase()
+        && before.lane?.batch !== ticket.lane?.batch;
+    });
     return {
       ticket: ticket.id,
       ...(ticket.pen ? { pen: true as const } : {}),
@@ -562,6 +568,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
+      ...(mergeDefault ? { mergeDefault: true } : {}),
       ...(ticket.closingBatch ? { batchClose: { pullRequest: ticket.pullRequest } } : {}),
       ...(!ticket.lane && !ticket.closingBatch && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),

@@ -169,7 +169,7 @@ export function createBatches(options: BatchOptions) {
   function standing(ticket: Ticket): string {
     if (ticket.state === "stuck") return "stuck and waiting for the owner";
     if (ticket.state !== "working") {
-      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket))).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
+      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket), ticket)).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
       return [ticket.state, before.length ? "after ticket " + before.join(", ") : null, ticket.startBlock?.en].filter(Boolean).join(", ");
     }
     const latest = ticket.work;
@@ -365,6 +365,12 @@ export function createBatches(options: BatchOptions) {
     }
   }
 
+  function canUseBranch(id: number) {
+    const lane = tickets.get(id);
+    return lane && (lane.state === "waiting" || lane.state === "working") &&
+      lane.waits.every((wait) => waitMet(wait, tickets.get(wait.ticket), lane));
+  }
+
   async function drain(code: string) {
     const failures = new Map<number, unknown>();
     do {
@@ -375,12 +381,14 @@ export function createBatches(options: BatchOptions) {
       if (batch.state !== "open") return;
       const branch = `batch/${code}`;
       if (!batch.ready) {
+        if (!members(code).some(canUseBranch)) return;
         await prepare(batch, options.forge(batch.repository), branch);
         if (closed) return;
         ready();
         continue;
       }
-      const row = (pending.all(code) as unknown as Submission[]).find((submission) => !failures.has(submission.ticket_id));
+      const row = (pending.all(code) as unknown as Submission[]).find((submission) =>
+        !failures.has(submission.ticket_id) && canUseBranch(submission.ticket_id));
       if (!row) break;
       try {
         await integrate(batch, options.forge(batch.repository), branch, row);
@@ -434,7 +442,10 @@ export function createBatches(options: BatchOptions) {
   }
 
   const unsubscribe = tickets.subscribe((ticket) => {
-    if (ticket.closingBatch) wake(ticket.closingBatch.code);
+    if (ticket.closingBatch) {
+      wake(ticket.closingBatch.code);
+      if (ticket.state === "merged") resume();
+    }
     if (!ticket.lane) return;
     const code = ticket.lane.batch;
     if (ticket.state === "stopped") {
@@ -447,7 +458,7 @@ export function createBatches(options: BatchOptions) {
   timer.unref();
 
   return {
-    attach, start, resume, moveToNext, get, members,
+    attach, start, resume, moveToNext, get, members, wake,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

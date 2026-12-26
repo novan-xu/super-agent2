@@ -6326,6 +6326,17 @@ This extends "A file for a worker lands outside its worktree, and a message wait
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
 
+## 2026-12-26 — Start dependent lanes with the code they need (#769)
+
+- **Chosen** — The hub checks current batch membership and reads the closing ticket's merge state when evaluating a lane dependency.
+  It creates the integration branch when the first authorized lane can use it.
+  For a same-repository dependency outside the batch, the runner merges the default branch into the fresh lane branch before the worker begins.
+  The worker resolves any conflicts there.
+- **Why** — A later batch may already contain independent work when the earlier batch merges.
+  Waiting for the closing merge alone would leave a new worktree based on an older integration branch.
+- **Other options** — Delaying the entire batch would also delay unrelated work.
+  Updating the shared integration branch directly would affect every running lane and leave no worker responsible for resolving conflicts.
+
 ## 2026-12-26 — Old work logs move into compressed archives beside the database (#793)
 
 - **Chosen** — The hub moves the work log of a ticket that ended at least 14 days ago, and long command output after 30 days, into gzip-compressed JSON lines under `archive` in its data folder.
