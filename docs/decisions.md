@@ -5962,6 +5962,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
+
+- **Chosen** — A dated code is a ticket reference anywhere.
+  A short code counts only after `ticket` or `工单` and only when a ticket has it.
+  A push is retried after 1, 5 and 25 seconds, and the cards already open when the hub first records notifications count as notified.
+  The stored machine chat reasons stay as the fixed English strings, and the page translates them.
+- **Why** — Codes run from `aa` upwards each day, so `AI`, `is` and `an` are real codes, and reading a bare `AI` as a ticket would send ordinary messages about AI into that ticket's topic.
+  Seeding the record avoids pushing every open card again after the upgrade.
+  Translating on the page also covers the turns already stored.
+- **Other options** — Accept a bare code without a prefix when a ticket has it, as the issue suggested, or only in capitals.
+  Push every open card once after the upgrade.
+  Store Chinese reasons in the hub, which leaves older turns in English.
+
 ## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
 
 - **Chosen** — Antigravity's "empty conversation id" before any output is retried after 2, 4 and 8 seconds and then counts as an overload.

@@ -2121,6 +2121,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 121,
     sql: `
+      CREATE TABLE notified_cards (key TEXT PRIMARY KEY) STRICT;
+      INSERT INTO notified_cards (key) VALUES ('');
+    `,
+  },
+  {
+    version: 122,
+    sql: `
       ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
       CREATE TABLE log_archives (
         source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),

@@ -1,4 +1,4 @@
-import type { ConversationEntry } from "@super-agent2/protocol";
+import type { ConversationEntry, Turn } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { sizeOf } from "../live/size.js";
@@ -32,6 +32,26 @@ it("labels an inbox message with its source and treats its text as plain text", 
   expect(html).toContain("shortcut");
   expect(html).toContain("&lt;b&gt;Hello&lt;/b&gt;");
   expect(html).not.toContain("<b>Hello</b>");
+});
+
+it("links both topics of a merge notice by their titles", () => {
+  const entry: ConversationEntry = { id: "merge", conversation: id, seq: 1, at, kind: "notice", turn: null, text: "话题「石材」已合并到「门厅」",
+    merged: { source: { topic: "stone", title: "石材" }, destination: { topic: "lobby", title: "门厅", repository: "owner/store" } } };
+  const html = renderToString(<StreamEntry item={{ kind: "entry", key: entry.id, entry, lead: false, live: false }} thisYear={2026} />);
+  expect(html).toContain('<a href="/daily/stone">石材</a>');
+  expect(html).toContain('<a href="/code/lobby?repository=owner%2Fstore">门厅</a>');
+});
+
+it.each([
+  ["Machine disconnected", "机器断开了连接，这一轮被中断"],
+  ["Machine revoked", "机器已被移除，这一轮被中断"],
+  ["Hub restarted", "hub 重启了，这一轮被中断"],
+  ["Interrupted", "你中断了这一轮"],
+  ["spawn codex ENOENT", "spawn codex ENOENT"],
+])("shows why a turn ended: %s", (reason, shown) => {
+  const turn: Turn = { id: "t1", conversation: id, provider: "gpt", model: "test", state: "interrupted", reason, startedAt: at, endedAt: at };
+  const html = renderToString(<StreamEntry item={{ kind: "ended", key: turn.id, turn }} thisYear={2026} />);
+  expect(html).toContain(`<span class="sysline-reason">${shown}</span>`);
 });
 
 describe("a delivery in the conversation", () => {
