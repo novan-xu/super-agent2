@@ -8,7 +8,7 @@ import { extraMcpVariable } from "./settings.js";
 const bridge = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./mcp-stdio.ts" : "./mcp-stdio.js", import.meta.url));
 
 export function antigravityMcp(servers: readonly ExtraMcpServer[]) {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), "superagent2-agy-mcp-"));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "superagent2-agy-mcp-")));
   const close = () => rmSync(directory, { recursive: true, force: true });
   const notesFile = join(directory, "notes.log");
   const notes = (): string[] => {

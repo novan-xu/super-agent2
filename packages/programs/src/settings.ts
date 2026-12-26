@@ -1,4 +1,5 @@
 import type { Clock } from "./clock.js";
+import type { Termination } from "./tree.js";
 
 export const toolTokenVariable = "SUPER_AGENT_HUB_TOKEN";
 
@@ -14,6 +15,7 @@ export interface ProgramSettings {
   readonly client?: string;
   readonly codexConfig?: Readonly<Record<string, unknown>>;
   readonly processTree?: boolean;
+  readonly termination?: Termination;
   readonly log?: (line: string) => void;
 }
 

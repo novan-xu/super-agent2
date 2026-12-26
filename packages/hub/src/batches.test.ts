@@ -251,6 +251,8 @@ it("retries a rejected push and defers an active lane until the next integration
   submit(a, 1);
   await hub.chains.idle();
   expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(starts.at(-1)?.task.note).toContain("run the lane check your brief describes");
+  expect(starts.at(-1)?.task.note).not.toContain("full");
   forge.repository(repository).refs.set(branch(a), sha(8));
   submit(a, 9);
   await hub.chains.idle();
@@ -451,6 +453,7 @@ it("routes a failed pipeline to the named session or a fresh worker and rechecks
   expect(result.isError, result.text).toBe(false);
   expect(read(id).machine).toBe(lane.machine);
   expect(starts.at(-1)?.task).toMatchObject({ ticket: id, session: "session-0", branch: `batch/${code}`, batchClose: { pullRequest: 50 } });
+  expect(starts.at(-1)?.task.integrationBranch).toBeUndefined();
   await handIn(id, sha(11), "failure");
   expect((await guide()).isError).toBe(false);
   expect(starts.at(-1)?.task.session).toBeNull();
