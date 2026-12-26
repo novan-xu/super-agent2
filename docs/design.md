@@ -1940,6 +1940,7 @@ Its `before` is the position to continue from and is null when the window starts
   Unread counts and read positions come from the topic's summary, so they do not depend on what is loaded.
 - **Rendering.**
   An entry that has been laid out once uses `content-visibility: auto`, so the browser skips it while it is off screen and remembers its height.
+  A change of the column's width lays every loaded entry out once more.
 
 The page also works with a remote peer that still runs the previous version, which sends the whole topic for the same `watch`.
 

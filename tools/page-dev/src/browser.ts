@@ -2628,6 +2628,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const message = page.locator(".stream .msg-text").first();
       const composer = page.locator(".composer textarea").first();
       const sizes = async () => Promise.all([message, composer].map((item) => item.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))));
+      await message.scrollIntoViewIfNeeded();
       const baseline = await sizes();
       await page.evaluate(() => {
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");

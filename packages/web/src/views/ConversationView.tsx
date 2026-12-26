@@ -668,6 +668,16 @@ function restoreStreamTop(element: HTMLElement, top: number, following: RefObjec
   return element.scrollTop;
 }
 
+function settleItems(scroller: HTMLElement): () => void {
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => {
+      if (scroller.checkVisibility?.() === false) return;
+      for (const item of scroller.querySelectorAll<HTMLElement>(".stream-item:not([data-settled])")) item.dataset["settled"] = "";
+    });
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 function rendered(scroller: HTMLElement, entry: string): HTMLElement | null {
   return scroller.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry)}"]`);
 }
@@ -769,15 +779,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (mediaScrollTop.current === null && element.scrollHeight <= element.clientHeight) loadNearTop(element, 1);
   }, [items, before, loading, online, tool, following, firstLoaded, streamKey]);
 
-  useEffect(() => {
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        if (scroller.current === null || scroller.current.checkVisibility?.() === false) return;
-        for (const item of scroller.current.querySelectorAll<HTMLElement>(".stream-item:not([data-settled])")) item.dataset["settled"] = "";
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [items]);
+  useEffect(() => scroller.current === null ? undefined : settleItems(scroller.current), [items]);
 
   useLayoutEffect(() => {
     if (mediaOpen || focusEntry === undefined || focused.current === focusEntry) return;
@@ -793,7 +795,15 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (element === null || typeof ResizeObserver === "undefined") {
       return;
     }
+    let width = element.clientWidth;
+    let stopSettling = () => {};
     const observer = new ResizeObserver((entries) => {
+      if (element.clientWidth !== width && element.clientWidth > 0) {
+        width = element.clientWidth;
+        for (const item of element.querySelectorAll<HTMLElement>(".stream-item[data-settled]")) delete item.dataset["settled"];
+        stopSettling();
+        stopSettling = settleItems(element);
+      }
       holdAnchor(element, anchor.current?.entry);
       if (mediaScrollTop.current !== null) {
         restoreStreamTop(element, mediaScrollTop.current, following);
@@ -810,7 +820,10 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     });
     observer.observe(element);
     if (element.firstElementChild !== null) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
+    return () => {
+      stopSettling();
+      observer.disconnect();
+    };
   }, [following]);
 
   const topicLabel = (id: string) => {
