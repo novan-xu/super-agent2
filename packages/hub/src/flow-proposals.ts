@@ -21,7 +21,7 @@ import {
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
-import type { FlowRuns } from "./flow-runs.js";
+import { type FlowRuns, flowWorkEvents } from "./flow-runs.js";
 import { FlowRefused, type Flows } from "./flows.js";
 import type { TicketService } from "./tickets.js";
 
@@ -64,8 +64,8 @@ function applyTask(proposal: DistilProposal, edits: readonly ProjectEdit[], flow
 
 export function createFlowProposals({ database, clock, flows, runs, tickets }: FlowProposalOptions): FlowProposals {
   const { connection } = database;
-  const selectProposals = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'flow.proposals' ORDER BY attempt DESC, seq DESC LIMIT 1");
-  const selectFailures = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'flow.node' AND json_extract(event, '$.state') = 'failed' ORDER BY attempt, seq");
+  const selectProposals = connection.prepare(`SELECT event ${flowWorkEvents} AND json_extract(event, '$.kind') = 'flow.proposals' ORDER BY attempt DESC, seq DESC LIMIT 1`);
+  const selectFailures = connection.prepare(`SELECT event ${flowWorkEvents} AND json_extract(event, '$.kind') = 'flow.node' AND json_extract(event, '$.state') = 'failed' ORDER BY attempt, seq`);
   const selectDecisions = connection.prepare("SELECT * FROM flow_proposal_decisions WHERE ticket = ? ORDER BY position");
   const insertDecision = connection.prepare("INSERT INTO flow_proposal_decisions (ticket, position, accepted, decided_at, result_ticket, result_flow, result_revision) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const insertEdits = connection.prepare("INSERT INTO ticket_project_edits (ticket_id, edits) VALUES (?, ?)");

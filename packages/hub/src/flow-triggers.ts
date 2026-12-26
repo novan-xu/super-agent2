@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused } from "./flows.js";
-import type { FlowRuns } from "./flow-runs.js";
+import { type FlowRuns, listedRuns } from "./flow-runs.js";
 import { intervalTicker, type Ticker } from "./verification.js";
 
 const TriggerRow = z.object({ flow: z.string(), node: z.string(), state: FlowTriggerState, next_at: z.number().int().nullable(), pending_at: z.number().int().nullable(), armed_at: z.number().int().nullable() });
@@ -68,6 +68,12 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   const setState = connection.prepare("UPDATE flow_triggers SET state = ?, next_at = ?, pending_at = NULL WHERE flow = ? AND node = ?");
   const markPending = connection.prepare("UPDATE flow_triggers SET pending_at = coalesce(pending_at, ?) WHERE flow = ? AND node = ? AND state = 'active'");
   const activeFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers WHERE state = 'active'");
+  // The finished runs the run list shows that this trigger has not registered, so an idle pass reads no run at all.
+  const newRuns = connection.prepare(`SELECT r.ticket FROM (SELECT ticket, created_at FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT ${listedRuns}) r
+    JOIN tickets t ON t.id = r.ticket
+    WHERE r.created_at >= ? AND t.state IN ('delivered', ?)
+      AND NOT EXISTS (SELECT 1 FROM flow_trigger_items i WHERE i.flow = ? AND i.node = ? AND i.item = 'run:' || r.ticket)
+    ORDER BY r.created_at, r.ticket`);
   let stop: (() => void) | undefined;
   let closed = false;
 
@@ -115,10 +121,10 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
       const row = TriggerRow.parse(raw);
       const node = nodesOf(row.flow).find((item) => item.id === row.node);
       if (node === undefined || node.trigger.type !== "flow" || row.armed_at === null) continue;
-      const wanted = node.trigger.on === "success" ? ["delivered"] : ["delivered", "stopped"];
-      for (const run of [...flowRuns.list(node.trigger.flow)].reverse()) {
-        if (run.createdAt < row.armed_at || !wanted.includes(run.state)) continue;
-        const outcome = flowRuns.outcome(run.ticket);
+      const alsoOn = node.trigger.on === "success" ? "delivered" : "stopped";
+      for (const found of newRuns.all(node.trigger.flow, row.armed_at, alsoOn, row.flow, row.node)) {
+        const { ticket } = z.object({ ticket: z.number().int() }).parse(found);
+        const outcome = flowRuns.outcome(ticket);
         if (outcome === undefined) continue;
         const inputs = portsOf(node, (port) => {
           const path = outcome.outputs[port.name];
@@ -127,7 +133,7 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
           if (port.kind === "json") return { json: { run: outcome.reference, state: outcome.state, outputs: outcome.outputs } };
           return undefined;
         });
-        insertItem.run(row.flow, row.node, `run:${run.ticket}`, "queued", inputs, now);
+        insertItem.run(row.flow, row.node, `run:${ticket}`, "queued", inputs, now);
       }
     }
   };
