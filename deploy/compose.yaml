@@ -120,20 +120,28 @@ services:
 
 volumes:
   hub-data:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-hub-data
   hub-home:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-hub-home
   brain-link:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-link
   brain-codex:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-codex
   brain-claude:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-claude
   brain-dsh:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-dsh
   brain-programs:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-programs
   brain-workspace:
+    external: true
     name: ${SUPERAGENT2_PROJECT}-brain-workspace
 
 networks:
