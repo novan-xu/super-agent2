@@ -2759,7 +2759,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           const bubble = element.closest(".msg-text")!;
           stream.scrollTop += bubble.getBoundingClientRect().bottom - stream.getBoundingClientRect().bottom + 24;
         });
-        if (!phone) await table.hover();
+        if (!phone) await table.hover({ position: { x: 12, y: 12 } });
       }
       if (name === "remote-conversation") {
         const delivery = page.locator(".stream .delivery").first();
