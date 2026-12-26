@@ -29,7 +29,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(handles.map((handle) => handle.close()));
-  rmSync(directory, { recursive: true, force: true });
+  rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
 });
 
 function settings(program: string, model: string, effort: string): ProgramSettings {
