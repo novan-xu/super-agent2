@@ -322,18 +322,25 @@ start_installed_services() {
 }
 
 record_set() {
-  local file="$1/state" key=$2 value
-  value=$(printf '%s' "$3" | tr '\n\r\t' '   ')
+  local file="$1/state" key=$2 value=$3 line
   {
-    grep -v "^$key=" "$file" 2> /dev/null || true
-    printf '%s=%s\n' "$key" "$value"
+    while IFS= read -r line; do
+      [[ "$line" = "$key="* ]] || printf '%s\n' "$line"
+    done < "$file"
+    printf '%s=%s\n' "$key" "${value//[$'\n\r\t']/ }"
   } > "$file.next"
   mv "$file.next" "$file"
 }
 
 record_get() {
+  local line
   [ -f "$1/state" ] || return 0
-  sed -n "s/^$2=//p" "$1/state" | tail -n 1
+  while IFS= read -r line; do
+    if [[ "$line" = "$2="* ]]; then
+      printf '%s\n' "${line#*=}"
+      return 0
+    fi
+  done < "$1/state"
 }
 
 lock="$root/.deploy.lock"
@@ -438,6 +445,7 @@ go_back() {
       return 0
     }
   done
+  services_stopped=yes
   if ! compose stop brain hub; then
     finish "$dir" unrecovered "$why Could not stop both services safely."
     return 0
@@ -504,6 +512,7 @@ release() {
   say "built the images of $commit"
   record_set "$dir" step backup
   say "stopping $project-hub and $project-brain to back up the hub's database"
+  services_stopped=yes
   if ! compose stop brain hub; then
     start_running
     finish "$dir" unchanged "Could not stop both services for backup. Nothing was switched."
@@ -554,21 +563,60 @@ release() {
 run_release() {
   local dir=$1
   own_path "$dir"
-  record_set "$dir" pid "$$"
-  trap stopped_release EXIT
+  [ "$dir" = "$root/releases/$(cat "$root/latest-release")" ] && [ -d "$lock" ] &&
+    [ "$(record_get "$dir" state)" = running ] && mkdir "$dir/started" || fail "not a pending release"
   release_dir=$dir
+  trap stopped_release EXIT
+  trap 'exit 143' TERM
+  record_set "$dir" pid "$$"
   release "$dir" "$(record_get "$dir" commit)"
   prune || true
 }
 
 stopped_release() {
-  local dir=${release_dir:-}
-  [ -n "$dir" ] || return 0
-  [ "$(record_get "$dir" state)" = running ] || return 0
-  case "$(record_get "$dir" step)" in
-    start | compare | fetch | build | backup) finish "$dir" unchanged "The release script stopped unexpectedly at step $(record_get "$dir" step), before anything was switched; see $dir/log." ;;
-    *) finish "$dir" unrecovered "The release script stopped unexpectedly at step $(record_get "$dir" step); see $dir/log." ;;
-  esac
+  trap '' TERM
+  set +e
+  local dir=$release_dir step result reason
+  if [ "$(record_get "$dir" state)" = running ]; then
+    step=$(record_get "$dir" step)
+    reason="The release script stopped unexpectedly at step $step."
+    case "$step" in
+      start | compare | fetch | build | backup) result=unchanged ;;
+      *) result=unrecovered ;;
+    esac
+    if [ "${services_stopped:-}" = yes ]; then
+      say "attempting to restart the current images after interruption"
+      if start_services ""; then
+        reason="$reason Restarted the current images and verified health."
+      else
+        reason="$reason Tried to restart the current images but could not verify health."
+      fi
+    fi
+    finish "$dir" "$result" "$reason See $dir/log."
+  fi
+  unlock_deployment
+  if [ ! -s "$dir/result" ]; then
+    record_get "$dir" state > "$dir/result.next"
+    mv "$dir/result.next" "$dir/result"
+  fi
+}
+
+step_wait() {
+  [ "$#" -eq 1 ] && [[ "$1" =~ ^manual-[0-9]+-[a-f0-9]+-[0-9]+$ ]] || fail "wait takes a release id"
+  local dir="$root/releases/$1" line pid
+  [ -f "$dir/log" ] && [ -f "$dir/state" ] || fail "no release $1"
+  exec 3< "$dir/log"
+  while [ ! -s "$dir/result" ]; do
+    while IFS= read -r line <&3; do printf '%s\n' "$line" >&2; done
+    pid=$(record_get "$dir" pid)
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null && [ ! -s "$dir/result" ]; then
+      fail "release $1 stopped without a result; inspect $dir"
+    fi
+    sleep 1
+  done
+  while IFS= read -r line <&3; do printf '%s\n' "$line" >&2; done
+  exec 3<&-
+  release_result "$(cat "$dir/result")"
 }
 
 new_record() {
@@ -597,9 +645,18 @@ step_release() {
   new_record "$dir" "$id" "$1"
   record_set "$dir" force "${2:-}"
   install -m 0700 "$script" "$dir/deploy.sh"
-  say "releasing $1 in the foreground; the record is $dir"
-  bash "$dir/deploy.sh" run-release "$dir" 2>&1 | tee "$dir/log" >&2
-  release_result "$(record_get "$dir" state)"
+  : > "$dir/log"
+  trap '' HUP
+  trap - EXIT
+  (
+    if command -v setsid > /dev/null; then
+      exec setsid bash "$dir/deploy.sh" run-release "$dir"
+    fi
+    exec bash "$dir/deploy.sh" run-release "$dir"
+  ) < /dev/null >> "$dir/log" 2>&1 &
+  trap - HUP
+  say "releasing $1 as $id; reconnect with deploy.sh wait $id"
+  step_wait "$id"
 }
 
 step_rollback() {
@@ -633,6 +690,9 @@ step_rollback() {
     [ "${1:-}" = --discard-newer-data ] || fail "rollback requires --discard-newer-data"
     mode=confirmed
   fi
+  release_dir=$dir
+  trap stopped_release EXIT
+  trap 'exit 143' TERM
   record_set "$dir" state running
   go_back "$dir" "$previous" "Manual rollback from $current." "$mode"
   [ "$(record_get "$dir" state)" = rolled-back ]
@@ -815,6 +875,7 @@ usage() {
 usage: bash /share/Container/<instance>/deploy.sh <step> [arguments]
 a release, run on the NAS by a person or by a worker over their own sign-in:
   release <commit> [--force]  fetch, build while the old version runs, back up the database, switch, check, and go back on failure
+  wait <id>                follow the release log and return its original exit code
   rollback [--discard-newer-data]  recover an unrecovered switch
   status                   the containers, the running commit and the latest releases
 first deployment and upkeep:
@@ -831,6 +892,7 @@ main() {
   [ "$#" -gt 0 ] && shift
   case "$step" in
     release) step_release "$@" ;;
+    wait) step_wait "$@" ;;
     rollback) step_rollback "$@" ;;
     status) step_status ;;
     run-release) run_release "$@" ;;

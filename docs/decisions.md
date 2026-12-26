@@ -5932,3 +5932,19 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
+
+- **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
+  The initiating command and `wait <id>` read that log and return the recorded outcome.
+  On a catchable interruption after stopping services, try to start the current images and record what happened.
+  A shared lock covers the release through pruning and excludes manual rollback.
+  Only an unrecovered switch that still matches the installed and previous revisions can be rolled back by hand.
+  A manual restore requires explicit permission to lose writes since the backup.
+  GitHub compares the two commits before building unless the operator forces a release.
+- **Why** — The worker can lose SSH after stopping the hub and brain.
+  An earlier foreground release could then leave both down, and retrying rollback after a failed build could revert a healthy deployment and its database.
+  The NAS installs archives without Git history.
+- **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
+  A local Git mirror could compare commits offline but would need its own fetch and storage.
+  Looking up the last successful release for rollback could cross a later failure that changed nothing.

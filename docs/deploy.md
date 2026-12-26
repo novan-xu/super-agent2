@@ -77,7 +77,13 @@ Release and rollback share an exclusive lock in the instance folder.
 The script compares the running and requested commits through GitHub because the installed source is an archive without Git history.
 It allows the same commit or a descendant and refuses an older, divergent or unverifiable target before building.
 Use `release <commit> --force` only for an intentional override, including an uploaded commit that GitHub cannot compare.
-It runs in the foreground, prints each step and ends with its result.
+The command prints a release ID and follows a detached process on the NAS.
+If SSH drops, reconnect and run `bash /share/Container/superagent2/deploy.sh wait <id>` to replay the log, follow the same release and return its original exit code.
+Use `status` to find the ID if needed and check the commit in the record before acting.
+If a rollback has installed a script without `wait`, run `SUPERAGENT2_ROOT=/share/Container/superagent2 bash /share/Container/superagent2/releases/<id>/deploy.sh wait <id>`.
+A catchable termination after stopping services makes the script try to start the current images and record the result.
+Power loss or a hard kill can leave `.deploy.lock` behind.
+Check the recorded PID, log, containers and installed files before manually clearing a stale lock.
 It needs neither the hub nor the brain:
 
 1. fetches the commit from GitHub with `GITHUB_TOKEN_NOVAN_XU` from `secrets/hub.env` (or unpacks `incoming/<commit>.tar`, if one was uploaded) into `src.next`;
@@ -116,7 +122,8 @@ Release and rollback invoke the installed version’s internal `start-services <
 Keep that entry point compatible in future versions.
 For older versions without it, the invoking script starts the default Compose services itself.
 Startup fails if any default service is not running.
-An already installed script from before this mechanism cannot use it until a release has installed this version; that first release still uses the old script’s startup logic.
+The installed script launches each release, so the first upgrade from an older script still uses its release logic.
+Detachment, exit codes and rollback guards apply to releases launched by the updated script.
 
 To release a commit that is not on GitHub, upload its archive first.
 From a clone, with `C` the commit:

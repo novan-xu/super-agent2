@@ -1,7 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { readDeploymentFile } from "@super-agent2/protocol";
@@ -204,6 +205,14 @@ case " $* " in
       if bash deploy.sh rollback > lock-result 2>&1; then exit 1; fi
     fi
     if [ -n "\${FAIL_BUILD:-}" ]; then exit 1; fi ;;
+  *' stop brain hub '*)
+    if [ -n "\${INTERRUPT:-}" ]; then
+      kill -TERM "$(sed -n 's/^pid=//p' "releases/$(cat latest-release)/state")"
+    fi
+    if [ -n "\${PAUSE:-}" ]; then
+      echo 'services stopped' >&2
+      until [ -f resume ]; do sleep 0.1; done
+    fi ;;
   *' image inspect '*':previous '*) if [ -n "\${NO_PREVIOUS:-}" ]; then exit 1; fi ;;
   *' up -d --no-deps hub '*)
     if [ -n "\${MIGRATE:-}" ] && grep -q new compose.yaml; then
@@ -323,6 +332,44 @@ esac
     const result = release({ CHECK_LOCK: "yes" });
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(root, "lock-result"), "utf8")).toContain("another release or rollback");
+  });
+
+  it("finishes after losing the foreground output and lets another session follow the same release", async () => {
+    const launch = (args: string[]) => spawn(bash, [...shellArgs("superagent2-test"), ...args], {
+      cwd: home, env: { ...process.env, GH_TOKEN: "fixture", PAUSE: "yes" },
+    });
+    const first = launch(["release", commit]);
+    const closed = once(first, "close");
+    let output = "";
+    for await (const chunk of first.stderr) {
+      output += String(chunk);
+      if (output.includes("services stopped")) break;
+    }
+    expect(output).toContain("services stopped");
+    const id = basename(latest());
+    const second = launch(["wait", id]);
+    const result = once(second, "close");
+    let replay = "";
+    for await (const chunk of second.stderr) {
+      replay += String(chunk);
+      if (replay.includes("services stopped")) writeFileSync(join(root, "resume"), "");
+    }
+    expect((await result)[0], replay).toBe(0);
+    await closed;
+    expect(replay).toContain("ended succeeded");
+    expect(readFileSync(log, "utf8")).toContain("up -d --no-deps brain");
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain("state=succeeded");
+  });
+
+  it("starts the current images on termination after stop and replays the exit code", () => {
+    const result = release({ INTERRUPT: "yes" });
+    expect(result.status, result.stderr).toBe(10);
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain("Restarted the current images and verified health");
+    const calls = readFileSync(log, "utf8");
+    expect(calls).toContain("up -d --no-deps hub");
+    expect(calls).toContain("up -d --no-deps brain");
+    expect(command(["wait", basename(latest())]).status).toBe(10);
+    expect(command(["wait", "../src"]).status).not.toBe(0);
   });
 
   it("refuses an ancestor before building unless explicitly forced", () => {

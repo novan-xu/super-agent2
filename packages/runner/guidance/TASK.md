@@ -77,6 +77,8 @@ The runner checks that this machine is listed and fills in `{commit}` in any com
   Run the health check until it passes or its period is over.
 - For Super Agent itself, use the rollback command only after `deploy.sh release` exits 12 (unrecovered) and health still fails.
   Exit 0 means success, 10 means nothing switched and 11 means automatic rollback succeeded.
+  If SSH drops, reconnect to the NAS and run `bash /share/Container/superagent2/deploy.sh wait <id>` with the printed release ID to follow the log and get the original exit code.
+  Use `deploy.sh status` and the recorded commit to identify the release if necessary.
   Never infer a failed switch from a connection error or an unknown exit code.
   Get the owner's explicit approval before overriding ancestry with `--force` or accepting the printed data loss with `rollback --discard-newer-data`.
 - For other repositories, use the rollback command when the new version does not come up.
