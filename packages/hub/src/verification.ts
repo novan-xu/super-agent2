@@ -1058,8 +1058,14 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (outcome.assignment !== undefined) {
       const elapsed = clock.now() - outcome.assignment.assigned_at;
       if (elapsed >= firstAllowance) {
-        tellOnce(ticket, `check-long:${outcome.assignment.id}`, text("notice.checkLong", { ticket: ticket.code, machine: outcome.assignment.machine }),
-          `[hub] The repository check for ${described(ticket)} on ${outcome.assignment.machine} is still waiting after ${durationWords(elapsed)}. The result is pending and the hub will keep waiting.`);
+        const { machine } = outcome.assignment;
+        const away = checks.offline(machine);
+        const behind = checks.behind(repository, id).map((other) => tickets.reference(other)).filter((reference) => reference !== undefined);
+        tellOnce(ticket, `check-long:${outcome.assignment.id}`, text("notice.checkLong", { ticket: ticket.code, machine }), [
+          `[hub] The repository check for ${described(ticket)} on ${machine}${away} is still waiting after ${durationWords(elapsed)}. The result is pending and the hub will keep waiting.`,
+          `${repository} runs one check at a time${behind.length === 0 ? "" : `, so these tickets wait behind this one: ${behind.join(", ")}`}.`,
+          ...(away === "" ? [] : [`If ${machine} will not come back, ask the owner to revoke it in 设置 › 机器; that frees the check for another machine.`]),
+        ].join("\n"));
       }
     }
     return undefined;

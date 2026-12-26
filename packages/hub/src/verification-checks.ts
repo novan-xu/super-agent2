@@ -6,7 +6,7 @@ import type { HubDatabase } from "./database.js";
 import type { Runners } from "./runners.js";
 
 const Assignment = z.object({
-  id: z.string(), ticket_id: z.number(), entry: z.number(), head: z.string(), machine: z.string(), assigned_at: z.number(), result: z.string().nullable(),
+  id: z.string(), ticket_id: z.number(), entry: z.number(), repository: z.string(), head: z.string(), machine: z.string(), assigned_at: z.number(), result: z.string().nullable(),
 });
 type Assignment = z.infer<typeof Assignment>;
 type Request = Omit<RunCheck, "type" | "id"> & { readonly entry: number; readonly preferred: string | null };
@@ -33,7 +33,37 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
     WHERE c.result IS NULL AND (t.state <> 'verifying' OR v.entry IS NOT c.entry OR v.head IS NOT c.head
       OR v.rule IS NOT 'check' OR v.skip_at IS NOT NULL OR v.waiting = 'closed')
   `);
+  const unfinished = db.prepare("SELECT * FROM repository_checks WHERE result IS NULL");
+  const queued = db.prepare(`
+    SELECT t.id FROM tickets t JOIN ticket_verifications v ON t.id = v.ticket_id
+    WHERE t.repository = ? COLLATE NOCASE AND t.state = 'verifying' AND v.rule = 'check' AND v.waiting = 'check' ORDER BY t.id
+  `);
   const declined = new Map<number, { entry: number; head: string; machines: Map<string, string> }>();
+  const cancels = new Map<string, string>();
+
+  const offline = (machine: string): string => {
+    const status = runners?.statuses().find(({ name }) => name === machine);
+    return status === undefined || status.online || status.lastSeenAt === null ? "" : `, offline since ${new Date(status.lastSeenAt).toISOString()}`;
+  };
+
+  const release = () => {
+    if (runners === undefined) return;
+    const online = new Map(runners.statuses().map((status) => [status.name, status.online]));
+    for (const [id, machine] of cancels) {
+      if (online.get(machine) === false) continue;
+      cancels.delete(id);
+      runners.sendCheck(machine, { type: "check.cancel", id });
+    }
+    for (const raw of unfinished.all()) {
+      const row = Assignment.parse(raw);
+      const reachable = online.get(row.machine);
+      if (reachable === true || (reachable === false && current.get(row.ticket_id, row.entry, row.head) !== undefined)) continue;
+      if (reachable === false) cancels.set(row.id, row.machine);
+      discard.run(row.id);
+      for (const waiting of queued.all(row.repository)) changed(Number(waiting["id"]));
+    }
+  };
+  const unwatch = runners?.subscribe(release);
 
   const unbind = runners?.bindChecks((machine, { id, result }) => {
     const raw = byId.get(id, machine);
@@ -69,12 +99,12 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
           return { kind: "finished", machine: assignment.machine, result };
         }
         const online = runners?.sendCheck(assignment.machine, { type: "check.run", ...request, id: assignment.id });
-        return { kind: "waiting", reason: online ? `Waiting for the check on ${assignment.machine}` : `Waiting for ${assignment.machine} to reconnect with its check`, assignment };
+        return { kind: "waiting", reason: online ? `Waiting for the check on ${assignment.machine}` : `Waiting for ${assignment.machine} to reconnect with its check${offline(assignment.machine)}`, assignment };
       }
       const held = active.get(request.repository);
       if (held !== undefined) {
         const other = Assignment.parse(held);
-        return { kind: "waiting", reason: `Waiting for the repository's current check on ${other.machine}` };
+        return { kind: "waiting", reason: `Waiting for the repository's current check on ${other.machine}${offline(other.machine)}` };
       }
       const tried = declined.get(request.ticket);
       const rejected = tried?.entry === entry && tried.head === request.head ? tried.machines : undefined;
@@ -93,12 +123,15 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
       runners?.sendCheck(selected.name, { type: "check.run", ...request, id });
       return { kind: "waiting", reason: `Waiting for the check on ${selected.name}`, assignment };
     },
+    offline,
+    behind: (repository: string, holder: number): number[] => queued.all(repository).map((row) => Number(row["id"])).filter((id) => id !== holder),
     cancelRetired: () => {
+      release();
       for (const raw of retired.all()) {
         const row = Assignment.parse(raw);
         runners?.sendCheck(row.machine, { type: "check.cancel", id: row.id });
       }
     },
-    close: () => { unbind?.(); declined.clear(); },
+    close: () => { unbind?.(); unwatch?.(); declined.clear(); cancels.clear(); },
   };
 }

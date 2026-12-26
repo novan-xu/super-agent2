@@ -29,6 +29,7 @@ import {
   detachedReason,
   needsPhone,
   noPhoneReason,
+  offlineQueueReason,
   phoneBusyPrefix,
   phoneQueueReason,
   type ProgramId,
@@ -284,7 +285,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const tell: Tell = options.tell ?? (() => undefined);
   const log = options.log ?? (() => undefined);
   const budget = options.budget ?? (() => readingBudget("gpt"));
-  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, options.silenceMinutes);
+  const selectLastSeen = connection.prepare("SELECT last_seen_at FROM machines WHERE name = ?");
+  const lastSeen = (machine: string): number | null => z.object({ last_seen_at: z.number().int().nullable() }).optional().parse(selectLastSeen.get(machine))?.last_seen_at ?? null;
+  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, {
+    online: (machine) => runners.report(machine) !== undefined,
+    lastSeen,
+  }, options.silenceMinutes);
   const followUps = createFollowUpRecords(options.database);
   const suffix = options.branchSuffix ?? (() => randomBytes(2).toString("hex"));
   const listeners = new Set<WorkListener>();
@@ -751,9 +757,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
-        ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
+      const held = holder === undefined ? null : holdReason(ticket, holder);
+      const reason = usbReason ?? (report === undefined ? held ?? phoneReason ?? offlineQueueReason(attempt.machine, lastSeen(attempt.machine))
+        : missingPen ? `${attempt.machine} has not reported Pen installed.`
+          : held ?? (loaded ? loadQueueReason(attempt.machine) : phoneReason));
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }

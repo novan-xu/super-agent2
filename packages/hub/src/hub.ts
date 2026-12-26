@@ -744,6 +744,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         deploymentBlocked: (ticket, reason) => told.tell(ticket.id, text("notice.batchDeploymentBlocked", { ticket: ticket.code }),
           `[hub] Ticket ${ticketReference(ticket)} merged but its automatic deployment could not start. ${reason} The hub will retry. Report the blocker and do not open a duplicate deployment.`),
         retry: (id, note) => work?.again(id, note).ok ?? false,
+        tell: told.tell,
+        ...(config.workerSilenceMinutes === undefined ? {} : { stallMinutes: config.workerSilenceMinutes }),
         report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       }) }),
       database,
