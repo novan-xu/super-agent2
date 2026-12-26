@@ -6,7 +6,7 @@ import { scanOffThread } from "./history-search.js";
 import { historyLookupTools } from "./topic-tools.js";
 
 const BoardRow = TopicBoardEntry.extend({ revision: z.number().int(), recent: z.number(), shell: z.number() });
-const SeedTicket = z.object({ code: z.string(), codeDate: z.string(), own: z.number(), state: z.string(), repository: z.string().nullable(), title: z.string() });
+const SeedTicket = z.object({ id: z.number(), code: z.string(), codeDate: z.string(), own: z.number(), state: z.string(), repository: z.string().nullable(), title: z.string() });
 const HistoryRow = z.object({ id: z.string(), conversation_id: z.string(), turn_id: z.string().nullable(), stream_seq: z.number(), kind: z.string() });
 const TurnId = z.object({ id: z.string() });
 const TurnSummary = z.object({
@@ -14,6 +14,14 @@ const TurnSummary = z.object({
   state: z.string(),
   topic_summary: z.string().nullable(),
 });
+
+export type TicketLines = Readonly<Record<string, string>>;
+
+export interface SeenContext {
+  readonly turn: string;
+  readonly entries: number;
+  readonly tickets: TicketLines;
+}
 
 function headline(value: string): string {
   const line = value.split(/\r?\n/u).find((part) => part.trim() !== "")?.trim() ?? "";
@@ -39,17 +47,18 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
       FROM conversations AS c WHERE machine_name IS NULL AND board_revision > ? ORDER BY board_revision`,
   );
   const selectTickets = connection.prepare(
-    `SELECT code, code_date AS codeDate, conversation_id IS ? AS own, state, coalesce(repository, project) AS repository, title_en AS title FROM tickets
-      WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) ORDER BY own DESC, created_at DESC, id DESC`,
+    `SELECT id, code, code_date AS codeDate, conversation_id IS ? AS own, state, coalesce(repository, project) AS repository, title_en AS title FROM tickets
+      WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) OR id IN (SELECT value FROM json_each(?)) ORDER BY own DESC, created_at DESC, id DESC`,
   );
+  const afterTurn = "rowid > coalesce((SELECT rowid FROM turns WHERE id = ?), 0)";
   const selectTurns = connection.prepare(
-    `SELECT id FROM turns WHERE conversation_id = ? AND (state <> 'running' OR ?)
+    `SELECT id FROM turns WHERE conversation_id = ? AND (state <> 'running' OR ?) AND ${afterTurn}
       ORDER BY started_at DESC, rowid DESC LIMIT 50`,
   );
-  const countTurns = connection.prepare("SELECT count(*) AS count FROM turns WHERE conversation_id = ? AND (state <> 'running' OR ?)");
+  const countTurns = connection.prepare(`SELECT count(*) AS count FROM turns WHERE conversation_id = ? AND (state <> 'running' OR ?) AND ${afterTurn}`);
   const selectSummaryTurns = connection.prepare(
     `SELECT id, state, topic_summary FROM turns WHERE conversation_id = ? AND state <> 'running'
-      ORDER BY started_at DESC, rowid DESC LIMIT 12 OFFSET ?`,
+      ORDER BY started_at DESC, rowid DESC LIMIT ? OFFSET ?`,
   );
   const selectUnsummarized = connection.prepare("SELECT id, state, topic_summary FROM turns WHERE conversation_id = ? AND state <> 'running' AND topic_summary IS NULL");
   const selectFirst = connection.prepare(
@@ -64,8 +73,8 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
   const saveTurnSummary = connection.prepare("UPDATE turns SET topic_summary = ? WHERE id = ?");
   const saveStatus = connection.prepare("UPDATE conversations SET board_status = ? WHERE id = ?");
   const selectSeedEntries = connection.prepare(
-    `SELECT * FROM conversation_entries WHERE conversation_id = ? AND taken IS NOT 0
-      AND (turn_id IS NULL OR turn_id IN (SELECT value FROM json_each(?))) ORDER BY seq`,
+    `SELECT * FROM conversation_entries WHERE conversation_id = ? AND taken IS NOT 0 AND (hidden = 0 OR ?)
+      AND ((turn_id IS NULL AND seq > ?) OR turn_id IN (SELECT value FROM json_each(?))) ORDER BY seq`,
   );
   const isMachine = connection.prepare("SELECT 1 FROM conversations WHERE machine_name IS NOT NULL AND id = ?");
   const outsideMachines = "conversation_id NOT IN (SELECT id FROM conversations WHERE machine_name IS NOT NULL)";
@@ -89,9 +98,9 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
     return { status, summary: request === "" ? status : `Request: ${request} — ${status}` };
   };
 
-  const summary = (topic: string, skipRecent = 0): string => {
-    const rows = selectSummaryTurns.all(topic, skipRecent).map((row) => TurnSummary.parse(row));
-    const first = selectFirst.get(topic);
+  const summary = (topic: string, skipRecent = 0, unseen?: number): string => {
+    const rows = selectSummaryTurns.all(topic, Math.min(12, unseen ?? 12), skipRecent).map((row) => TurnSummary.parse(row));
+    const first = unseen === undefined ? selectFirst.get(topic) : undefined;
     const read = ({ id, state, topic_summary }: z.infer<typeof TurnSummary>) => topic_summary ?? turnSummary(id, state).summary;
     const lines = rows.reverse().map(read);
     if (rows.length > 0 && first !== undefined) {
@@ -103,11 +112,15 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
     return lines.map((line) => `- ${line}`).join("\n");
   };
 
-  const tickets = (topic: string | null): TopicSeed["tickets"] => selectTickets.all(topic, ...openTicketStates).map((row) => {
+  const ticketLines = (topic: string | null, also: readonly number[] = []) => selectTickets.all(topic, ...openTicketStates, JSON.stringify(also)).map((row) => {
     const ticket = SeedTicket.parse(row);
-    const { own, state, repository, title } = ticket;
-    return { own: own === 1, line: `ticket ${ticketReference(ticket)} [${state}]${repository === null ? "" : ` ${repository}`} — ${title.replace(/\s+/gu, " ")}` };
+    const { id, own, state, repository, title } = ticket;
+    return { id, own: own === 1, line: `ticket ${ticketReference(ticket)} [${state}]${repository === null ? "" : ` ${repository}`} — ${title.replace(/\s+/gu, " ")}` };
   });
+
+  const tickets = (topic: string | null, seen: TicketLines = {}): TopicSeed["tickets"] => ticketLines(topic, Object.keys(seen).map(Number))
+    .filter(({ id, line }) => seen[id] !== line)
+    .map(({ own, line }) => ({ own, line }));
 
   const boardRows = (since: number, archivedSince = 0) => selectBoard.all(archivedSince, since).map((row) => {
     const { recent, shell, revision, ...entry } = BoardRow.parse(row);
@@ -121,15 +134,16 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
     return { entries, omitted: listed.length - entries.length, revision: rows.at(-1)?.revision };
   };
 
-  const seed = (topic: string, exclude: ReadonlySet<string>, continuing: boolean, boardOmitted: number): TopicSeed => {
-    const ids = selectTurns.all(topic, Number(continuing)).map((row) => TurnId.parse(row).id).reverse();
-    const count = z.object({ count: z.number() }).parse(countTurns.get(topic, Number(continuing))).count;
+  const seed = (topic: string, exclude: ReadonlySet<string>, continuing: boolean, boardOmitted: number, seen?: SeenContext): TopicSeed => {
+    const after = seen?.turn ?? null;
+    const ids = selectTurns.all(topic, Number(continuing), after).map((row) => TurnId.parse(row).id).reverse();
+    const count = z.object({ count: z.number() }).parse(countTurns.get(topic, Number(continuing), after)).count;
     const olderTurns = count - ids.length;
     const groups = new Map(ids.map((id) => [id, [] as HistoryItem[]]));
     let last: HistoryItem[] = groups.values().next().value ?? [];
     const loose = last;
     let inWindow = olderTurns === 0;
-    for (const row of selectSeedEntries.iterate(topic, JSON.stringify(ids))) {
+    for (const row of selectSeedEntries.iterate(topic, Number(seen === undefined), seen?.entries ?? 0, JSON.stringify(ids))) {
       const entry = HistoryRow.parse(row);
       if (exclude.has(entry.id)) {
         continue;
@@ -144,10 +158,10 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
       }
     }
     return {
-      summary: olderTurns === 0 ? "" : summary(topic, ids.length - Number(continuing)),
+      summary: olderTurns === 0 ? "" : summary(topic, ids.length - Number(continuing), seen === undefined ? undefined : olderTurns),
       olderTurns,
       turns: ids.length === 0 ? (loose.length === 0 ? [] : [loose]) : [...groups.values()],
-      tickets: tickets(topic),
+      tickets: tickets(topic, seen?.tickets),
       boardOmitted,
     };
   };
@@ -173,6 +187,7 @@ export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf:
       saveStatus.run(details.status, topic);
     },
     seed,
+    openTicketLines: (): TicketLines => Object.fromEntries(ticketLines(null).map(({ id, line }) => [id, line])),
     saveSummary: (topic: string) => {
       for (const row of selectUnsummarized.all(topic)) {
         const { id, state } = TurnSummary.parse(row);

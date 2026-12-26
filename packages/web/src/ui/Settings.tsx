@@ -72,7 +72,7 @@ export function SaveBar({ label, note, resetLabel, saveLabel, busy, disabled = f
   readonly reset: () => void;
   readonly save: () => void;
 }) {
-  return <section className="settings-modal-save-bar" aria-label={label}>
+  return <section className="settings-modal-save-bar" aria-label={label} data-unsaved="">
     <p className="ui-text" data-variant="caption" data-tone="muted">{note}</p>
     <div className="settings-modal-save-actions">
       <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm" disabled={busy} onClick={reset}>{resetLabel}</button>
