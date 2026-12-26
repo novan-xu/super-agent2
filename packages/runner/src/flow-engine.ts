@@ -12,6 +12,7 @@ import {
   flowOrder,
   flowOutputs,
   flowOutputPreviewLimit,
+  flowPortNeededBy,
   flowPreviewImageBytes,
   flowPreviewImageLimit,
   flowStepOutputLanguage,
@@ -20,6 +21,7 @@ import {
   type FlowNodeState,
   type FlowTriggerPortValue,
   parseTriggerValue,
+  readTriggerValue,
   roundCap,
   untrustedServiceData,
   workPath,
@@ -204,6 +206,10 @@ function serviceRequestLines(plan: FlowRunPlan, place: FlowPlace): string[] {
   });
 }
 
+function holdsFiles(port: FlowOutputPort): boolean {
+  return port.kind === "file" || port.kind === "folder" || port.kind === "images";
+}
+
 function inputSourcePath(plan: FlowRunPlan, place: FlowPlace, node: FlowNode, port: FlowOutputPort): string {
   if (node.kind === "input" && node.source.type === "project-path") return placedPath(place, node.source.path);
   if (node.kind === "input" && node.source.type === "project-source") return place.sources?.[node.source.name] ?? join(nodeFolder(place, node.id), "missing-source");
@@ -223,6 +229,11 @@ export function resolveArtifact(plan: FlowRunPlan, place: FlowPlace, node: strin
   }
   const output = flowOutputs(found).find((item) => item.name === port);
   if (output === undefined) return undefined;
+  if (found.kind === "trigger" && holdsFiles(output)) {
+    const value = triggerPort(plan, found, port);
+    if (value === undefined) return undefined;
+    if (!("path" in value)) return found.trigger.type === "flow" ? undefined : locate(place, node, output);
+  }
   if (found.kind === "input" || found.kind === "trigger") return inputSourcePath(plan, place, found, output);
   return locate(place, node, output);
 }
@@ -279,12 +290,23 @@ function environmentKey(prefix: string, name: string): string {
 
 function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): string | undefined {
   if (node.kind !== "input" && node.kind !== "trigger") return undefined;
+  const given = node.kind === "trigger" ? plan.inputs[node.id] : undefined;
+  const read = given === undefined ? undefined : readTriggerValue(given);
+  if (read?.ok === false) return `The values that trigger ${node.id} gave are not valid, so the run cannot use them: ${read.problem}`;
   for (const port of flowOutputs(node)) {
     const path = inputSourcePath(plan, place, node, port);
     const value = triggerPort(plan, node, port.name);
     if (value !== undefined && "path" in value) {
       const problem = portProblem(path, port, `${node.id}.${port.name}`);
       if (problem !== undefined) return `The path ${value.path} that trigger ${node.id} gave is not usable: ${problem}`;
+      continue;
+    }
+    if (node.kind === "trigger" && node.trigger.type === "flow" && holdsFiles(port) && value !== undefined) {
+      return `Trigger ${node.id} must give a project path for its ${port.kind} output ${port.name}.`;
+    }
+    if (node.kind === "trigger" && holdsFiles(port) && value === undefined) {
+      const needed = flowPortNeededBy(plan.definition.graph, { node: node.id, port: port.name });
+      if (needed !== undefined) return `Trigger ${node.id} gave no ${port.kind} for its output ${port.name}, which ${needed} needs.`;
       continue;
     }
     if (node.kind === "input" && node.source.type === "project-path") {

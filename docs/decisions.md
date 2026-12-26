@@ -5981,6 +5981,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
+
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
 ## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
 
 - **Chosen** — A dated code is a ticket reference anywhere.
@@ -6133,3 +6146,56 @@ Assuming a valid account from the installed executable could route a job to a si
   Skipping the failed item prevents it from blocking unrelated flows at every poll.
 - **Other options** — Replaying every later step would preserve the old execution order at the cost of repeating unrelated work.
   Retrying a broken trigger indefinitely would keep a bad item at the front of its queue.
+
+## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
+
+This extends the decisions of 2026-11-29 on folder-event and flow-completion triggers.
+
+- **Chosen** — The hub passes a source flow's outputs as paths relative to the project root, resolved from the source flow's workstream.
+  The runner fails a run whose trigger values are invalid or lack a file that a step requires, including a run started by hand.
+- **Why** — The following flow may live in another workstream, and only the hub knows both flows.
+  A step that starts on a file with only the trigger's title produces work that looks real.
+- **Other options** — Let the runner resolve the path, which would need the source flow's workstream in every plan.
+  Keep the placeholder for runs started by hand, which hides the missing file.
+
+- **Chosen** — Confirmation refuses a flow that follows a flow the brain runs, follows a flow of another project, or needs a file the source flow does not write to a project path.
+  A followed flow cannot be handed to the brain until the following flows change their triggers.
+- **Why** — Such triggers were shown as enabled and could never do their work.
+- **Other options** — Support following a scheduled flow, which is a feature of its own.
+  Allow the change of executor and pause the following flows.
+
+- **Chosen** — A completion trigger counts source runs by when they ended, and is armed again on resume and when its source flow or outcome changes.
+- **Why** — A resume starts nothing for what ended during the pause, as already decided for folder triggers, while a source run still active at the resume is followed when it ends.
+- **Other options** — Count by when the source run started, which would lose a long run that spans the resume.
+
+- **Chosen** — A paused flow stays paused through every revision, including one with only a manual trigger.
+- **Why** — A confirmation approves the content of a flow, and only a resume should start it.
+- **Other options** — Carry the pause only when the executor changes.
+
+- **Chosen** — A schedule's instruction allows the same 20,000 characters as the prompt, and a migration restores the full prompt of schedules stored with a cut one.
+- **Why** — The page shows the whole prompt, so the whole prompt has to run.
+- **Other options** — Refuse prompts over 12,000 characters at confirmation.
+
+- **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
+- **Why** — Running at once would surprise the owner at a time they did not choose.
+- **Other options** — Refuse the resume until a new time is confirmed.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
+
+## 2026-12-26 — Brain program updates run beside turns (#790)
+
+- **Chosen** — The version check and the install run in the background, and renaming a link activates each install without any pause in scheduling.
+  This replaces the queueing of new turns in the 2026-11-18 entry on brain program updates.
+  Running programs keep their install folder.
+  The brain removes folders that no link uses only when it starts, and applies the image version floor then, before it starts any program.
+- **Why** — The owner requires that checking and downloading never stop topics from starting turns, and the pause also delayed restart continuations after each deployment.
+  Every turn opens its own program process and an install never changes another install's files, so the switch needs no quiet moment.
+  A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
+- **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
+  Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
