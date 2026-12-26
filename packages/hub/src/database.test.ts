@@ -19,6 +19,30 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it("preserves an existing verification wait and its pipeline notices on upgrade", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 122) });
+    try {
+      prior.connection.exec(`
+        INSERT INTO tickets (id, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+          VALUES (1, 'fix', 'Title', 'Title', 'Summary', 'Summary', 'verifying', 0, 0, 'aa', '2026-12-26');
+        INSERT INTO ticket_verifications (ticket_id, state, waiting, wait_since, notice_key, notice_count)
+          VALUES (1, 'waiting', 'workflows', 100, '1:abc:2', 3);
+      `);
+    } finally {
+      prior.close();
+    }
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = 1").get()).toMatchObject({
+        waiting: "workflows", wait_since: 100, notice_key: "1:abc:2", notice_count: 3,
+        stall_entry: null, stall_since: null, stall_count: 0, return_streaks: "{}",
+      });
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each([true, false])("seeds the existing pc checkout once, preserving saved folders (%s)", (saved) => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });
