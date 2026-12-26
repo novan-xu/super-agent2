@@ -236,13 +236,17 @@ describe("an event file with an incomplete last line", () => {
     expect(seqs).toEqual(seqs.map((_, index) => index + 1));
   });
 
-  it("numbers after what the hub already has when the file lost a line", async () => {
+  it("keeps the hub's sequence number when sync precedes resuming a work after restart", async () => {
     const works = start();
     works.receive({ type: "work.start", task: task(70) });
-    const handle = await programs.prompted(1);
+    await programs.prompted(1);
+    await works.close();
     const last = events(70).at(-1)?.seq ?? 0;
-    works.receive({ type: "work.sync", ticket: 70, attempt: 1, after: last + 3 });
-    handle.emit({ type: "text", block: "b", delta: "on" });
-    expect(events(70).at(-1)?.seq).toBeGreaterThan(last + 3);
+    sent.items.splice(0);
+    const again = start();
+    again.receive({ type: "work.sync", ticket: 70, attempt: 1, after: last + 3 });
+    again.receive({ type: "work.start", task: task(70) });
+    await again.idle();
+    expect(events(70)[0]?.seq).toBe(last + 4);
   });
 });

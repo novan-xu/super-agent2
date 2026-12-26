@@ -1804,6 +1804,7 @@ ${output}` },
     };
     damaged.delete(task.ticket);
     const work = blank(record, paths);
+    if (sameAttempt) work.seq = Math.max(work.seq, existing.seq);
     work.live = true;
     if ("code" in given) {
       work.task = given.code;
