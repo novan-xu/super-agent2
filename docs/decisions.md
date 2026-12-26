@@ -4565,7 +4565,7 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
 
 - **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
-  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
+  Mark relayed messages as delegated, including to-do handoffs.
 - **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
 - **Other options:** Treat every message sent by a tool as a fresh owner message.
 
@@ -5981,6 +5981,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
+
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
 ## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
 
 - **Chosen** — A dated code is a ticket reference anywhere.
@@ -6015,6 +6028,31 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
 - **Why** — Probing every program that often would start many processes for no change.
 - **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Waiting, leftover folders and outages do not fail a ticket (#786)
+
+- **Chosen** — When a turn ends without a valid hand-back while a command still runs in the background, the runner waits for it before it prompts, and that turn does not count towards the cap of "End hand-back retries after three idle turns".
+  The runner learns of the command from what Claude Code, Codex and dsh report: background tasks, unfinished command items and jobs.
+  One wait lasts at most two hours, after which the runner prompts, says that the command is still running and does not wait for that command again.
+  A turn that Claude Code or dsh starts itself about a finished command is part of the wait.
+- **Why** — Three prompts in a row ended workers that were only waiting.
+  The programs keep child processes while idle, such as stdio MCP servers, a search server and prewarmed shells, so a child process does not show that a command runs.
+- **Other options** — Watching the program's process tree, as the issue suggested, would wait for the full limit after most turns.
+  A command detached by the shell itself and anything Antigravity runs are not reported, and only the worker guidance covers them.
+  No limit would leave a worker with a forgotten server running for good.
+
+- **Chosen** — A folder that is in the way inside the runner's `_agent` area is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and the ticket starts.
+  A folder that another running ticket works in, one with a `.git` of its own and one outside the area are refused, with what to do.
+  Nothing deletes the renamed folders.
+- **Why** — A leftover kept one ticket from running until somebody deleted it, and renaming loses nothing.
+- **Other options** — Deleting the leftover could destroy the only copy of unfinished work.
+
+- **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
+  The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
+  A missing article fails on the first 404.
+  Other non-outage failures keep the existing short retries.
+- **Why** — The article is already written, and another worker would only write it again.
+- **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
 
 ## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
 
@@ -6164,6 +6202,20 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
   A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
 - **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
   Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
+
+## 2026-12-25 — Design text matches the code, and unused tables go (#805)
+
+- **Chosen** — Code constraint 5 now names every way work starts, including the owner actions other than 开始 that open and start a ticket.
+  Code constraint 6 now names the Lark bot's inbox mount, machine conversations, and both kinds of command a runner takes from the hub: the declared repository check and the script and check steps of a confirmed flow.
+  The notices section says notices are not forwarded to Lark and lists what does reach it.
+  No behaviour changes with these three.
+- **Why** — Reviewers and models judge by this text, and the narrower sentences were wrong about running behaviour.
+- **Other options** — Naming only the check command, daily tasks and schedules, as the issue suggested, would leave flow runs and flow scripts contradicting the constraints.
+
+- **Chosen** — Keep `ticktick_receipts` and `schedule_proposal_flows` for compatibility.
+- **Why** — Old receipts still tell the owner to undo the task in TickTick.
+  Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
+- **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
 
 ## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
 

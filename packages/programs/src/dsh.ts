@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { conversationHeader, isNativeImage, providerImageBytes, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
+import { backgroundJobs } from "./background.js";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { createRpc, type Rpc } from "./rpc.js";
@@ -260,6 +261,7 @@ function openControl(path: string): ControlChannel {
 }
 
 const SessionStatus = z.looseObject({ sessionId: z.string(), status: z.string() });
+const DshJob = z.looseObject({ jobId: z.string() });
 
 function openDsh(settings: ProgramSettings, options: OpenOptions, listener: ProgramListener): ProgramHandle {
   const patch = join(tmpdir(), `super-agent2-dsh-${randomUUID()}.yml`);
@@ -275,6 +277,7 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
   let interruptRequested = false;
   let busy = false;
   let delivered: Promise<boolean> | undefined;
+  const jobs = backgroundJobs();
 
   const fail = (reason: string, lostSession = false) => {
     if (closed) {
@@ -285,7 +288,26 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
   };
 
   const onEvent = (type: string, data: unknown) => {
-    if (!running) {
+    if (type === "job/registered" || type === "job/settled") {
+      const job = DshJob.safeParse(data);
+      if (!job.success) {
+        return;
+      }
+      if (type === "job/registered") {
+        jobs.add(job.data.jobId);
+        return;
+      }
+      if (!running && jobs.ids().includes(job.data.jobId)) {
+        jobs.expectOwnTurn();
+      }
+      jobs.remove(job.data.jobId);
+      return;
+    }
+    if (!running && !jobs.ownTurn) {
+      return;
+    }
+    if (type === "turn/end" && !running) {
+      jobs.endOwnTurn();
       return;
     }
     switch (type) {
@@ -328,6 +350,7 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
       case "turn/end": {
         const event = dshTurnEnd(data, settings.clock.now());
         if (event !== undefined) {
+          jobs.endOwnTurn();
           running = false;
           stored = true;
           listener(event);
@@ -339,6 +362,11 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
 
   const onStatus = (status: string) => {
     if (!running) {
+      if (status === "running" && !closed && !stopping) {
+        jobs.beginOwnTurn();
+      } else if (status === "idle" && jobs.ownTurn) {
+        jobs.endOwnTurn();
+      }
       return;
     }
     if (status === "running") {
@@ -423,6 +451,7 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
     const entry: Running = { child, rpc: client, ready };
     void child.exited.then((exit) => {
       const reason = exitReason("dsh", exit, child.stderr());
+      jobs.clear();
       client.failAll(reason);
       if (current === entry) {
         current = undefined;
@@ -521,8 +550,10 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
         () => undefined,
       );
     },
+    background: () => jobs.current(),
     close: async () => {
       closed = true;
+      jobs.clear();
       const entry = current;
       current = undefined;
       if (entry !== undefined) {

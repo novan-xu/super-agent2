@@ -56,3 +56,22 @@ it("stops writing when a streamed article crosses the transfer file limit", asyn
     fetch.mockRestore();
   }
 });
+
+it.each([502, 503, 504, "refused"] as const)("waits out %s and then writes the article", async (outage) => {
+  let failures = 3;
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    if (failures-- <= 0) return new Response("<p>saved</p>", { headers: { "content-type": "text/html" } });
+    if (outage === "refused") throw new TypeError("fetch failed");
+    return new Response(null, { status: outage });
+  });
+  const waits: number[] = [];
+  try {
+    const file = await fetchArticle({ name: "Agent_wring", url: "https://example.com/mcp", token: "token" }, product, new AbortController().signal, () => undefined, async (milliseconds) => {
+      waits.push(milliseconds);
+    });
+    expect(file).toMatchObject({ name: fallback, size: 12 });
+    expect(waits).toEqual([5_000, 10_000, 20_000]);
+  } finally {
+    fetch.mockRestore();
+  }
+});

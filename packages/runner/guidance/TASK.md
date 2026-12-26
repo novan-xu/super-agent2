@@ -44,6 +44,8 @@ Your task may start with a note from the hub that says you hold a repair ticket:
 - Do what the task says.
   Its way of doing things is usually a suggestion; where the task marks something as the owner's explicit requirement, keep to it.
 - You own the result end to end: install what you need, run what the task needs, check that it did what it should, and fix what is in your way.
+- Run a long command such as a build or a test run in the foreground, or wait for it to finish before you end your turn.
+  Ending the turn hands the work back, so do not leave a command running in the background that you still need.
 - Prefer the smallest change to this machine that does the task, and leave things as you found them where the task does not say otherwise.
 - If a message arrives while you work, it comes from the owner, from the brain (the agent that gave you this task) or from the hub.
   Take it into account at once.
