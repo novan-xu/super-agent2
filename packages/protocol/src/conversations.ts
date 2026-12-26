@@ -112,6 +112,7 @@ export const Turn = z.object({
   reason: z.string().nullable(),
   startedAt: z.number().int(),
   endedAt: z.number().int().nullable(),
+  waitingUntil: z.number().int().optional(),
 });
 export type Turn = z.infer<typeof Turn>;
 
@@ -339,6 +340,9 @@ export const TopicHistoryUpdate = z.object({ type: z.literal("topic.history"), t
 export type TopicHistoryUpdate = z.infer<typeof TopicHistoryUpdate>;
 
 export const TopicRename = z.strictObject({ title: z.string().trim().min(1).max(120) });
+export const RetryWaiting = z.strictObject({ brainChoice: BrainChoice });
+export type RetryWaiting = z.infer<typeof RetryWaiting>;
+
 export const TopicMerge = z.strictObject({ destination: ConversationId });
 export const TopicMove = TopicMerge.extend({ message: MessageId, destination: ConversationId.nullable() });
 export type TopicMove = z.infer<typeof TopicMove>;
