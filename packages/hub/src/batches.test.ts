@@ -36,7 +36,7 @@ async function boot() {
     forgeFetch: async (input, init) => {
       const path = decodeURIComponent(new URL(input instanceof Request ? input.url : String(input)).pathname);
       requests.push(path);
-      if (path.includes("/compare/") && !path.includes("merge-of-")) {
+      if (path.includes("/compare/") && !path.includes("...merge-of-")) {
         const [base, head] = path.split("/compare/")[1]!.split("...");
         return Response.json({ status: base === sha(1) && head === sha(2) || base === sha(7) ? "diverged" : "ahead" });
       }

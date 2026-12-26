@@ -461,6 +461,7 @@ describe("ordering deployment tasks", () => {
     history.push("merge-of-feature", second, third);
     await finish(started, await deploy(started, third));
     expect(current(running, after.id).state).toBe("waiting");
+    forge.file(repository, "feature", deploymentFile, JSON.stringify(recipe));
     await merge(running, runners, before, 51, "feature");
     await running.taskTickets.idle();
     await running.chains.idle();
@@ -507,14 +508,22 @@ describe("ordering deployment tasks", () => {
     expect(current(running, older.id)).toMatchObject({ state: "working", deployedAt: null, commit: second });
   });
 
-  it("waits and notifies the brain when GitHub cannot establish descent", async () => {
+  it.each([
+    ["unknown", "无法确认", "GitHub could not confirm the deployment order"],
+    ["diverged", "历史分叉", "commits have diverged"],
+  ])("waits and notifies the brain on an %s GitHub comparison", async (relation, reason, message) => {
+    if (relation === "diverged") {
+      const original = forge.fetch;
+      vi.spyOn(forge, "fetch").mockImplementation((input, init) => String(input).includes("/compare/")
+        ? Promise.resolve(Response.json({ status: relation })) : original(input, init));
+    }
     const started = await start();
     const { running, conversation } = started;
     forge.repository(repository).mainline.push(first);
     await finish(started, await deploy(started, first));
     const blocked = await deploy(started, second);
-    expect(blocked).toMatchObject({ state: "waiting", work: null, startBlock: { zh: expect.stringContaining("无法确认") } });
-    expect(JSON.stringify(running.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ?").all(conversation))).toContain("GitHub could not confirm the deployment order");
+    expect(blocked).toMatchObject({ state: "waiting", work: null, startBlock: { zh: expect.stringContaining(reason) } });
+    expect(JSON.stringify(running.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ?").all(conversation))).toContain(message);
   });
 });
 
