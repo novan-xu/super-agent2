@@ -5932,3 +5932,17 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
+
+- **Chosen** — On Windows a cache is busy only when its own program runs, judged by the executable name, or by the script, module or main class for node, Python, Java and other interpreters.
+  A folder also stays while a program runs from it.
+  Codex sessions are checked one file at a time by opening each old one for exclusive access, even while Codex runs.
+  Compressed sessions (`.jsonl.zst`) count as session logs on both desktop systems.
+  macOS keeps matching tool names against the whole process list.
+- **Why** — Matching words against every command line left npm, pnpm, pip, Electron, Chrome, Codex and Edge busy on every run.
+  npm, pnpm and pip mostly run inside node or Python, so executable names alone would delete a cache during an install.
+  The Codex desktop application keeps `codex.exe` running, and current Codex compresses old sessions, so a folder-wide check or the `.jsonl` suffix alone would free nothing.
+- **Other options** — Executable names alone, as the issue suggested, miss package managers that run inside interpreters.
+  Asking the Windows Restart Manager would name the process that holds a file, at the cost of native calls for every file.
+  Applying the narrower rule to macOS waits for evidence of the same problem there.

@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, rm, statfs } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { CleanupReason, CleanupReport, CleanupTarget } from "@super-agent2/protocol";
+import { runningFrom, runningProgram } from "./cleanup-processes.js";
 import { cleanupTargets, temporaryEntry, type Desktop, type Target } from "./cleanup-targets.js";
 import type { Activity, CleanupSystem } from "./cleanup-system.js";
 
@@ -9,7 +10,7 @@ const profile = /^(?:Default|Profile \d+|Guest Profile|System Profile)$/;
 const browser = /^(?:chromium(?:_headless_shell)?|firefox|webkit|ffmpeg|winldd)-\d+$/;
 
 class Skip {
-  constructor(readonly reason: CleanupReason) {}
+  constructor(readonly reason: CleanupReason, readonly cause?: string) {}
 }
 
 async function checked(path: string) {
@@ -35,7 +36,7 @@ interface Candidate {
 async function* sessions(root: string, depth = 0): AsyncGenerator<Candidate> {
   for (const entry of await readdir(root, { withFileTypes: true })) {
     const path = join(root, entry.name);
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) yield { path, file: true };
+    if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) yield { path, file: true };
     if (entry.isDirectory() && depth < 3 && /^\d{2,4}$/.test(entry.name)) yield* sessions(path, depth + 1);
   }
 }
@@ -106,22 +107,36 @@ async function available(path: string) {
   return bavail * bsize;
 }
 
-async function cleanTarget(target: Target, platform: Desktop, system: CleanupSystem, inspect: () => Promise<Activity | undefined>, trigger: CleanupReport["trigger"], at: number, retired?: ReadonlySet<number>) {
+async function cleanTarget(target: Target, platform: Desktop, system: CleanupSystem, inspect: () => Promise<Activity | undefined>, trigger: CleanupReport["trigger"], at: number, retired?: ReadonlySet<number>, log?: (line: string) => void) {
   const result: CleanupTarget = { name: target.name, freed: 0, skipped: [] };
-  const skip = (reason: CleanupReason) => {
+  const causes = new Set<string>();
+  const skip = (reason: CleanupReason, cause?: string) => {
+    if (cause) causes.add(cause);
     if (!result.skipped.includes(reason)) result.skipped.push(reason);
   };
   const record = (error: unknown) => {
-    if (error instanceof Skip) return skip(error.reason);
+    if (error instanceof Skip) return skip(error.reason, error.cause);
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return;
     skip("failed");
     if (typeof code === "string" && /^[A-Z_]+$/.test(code)) result.error = code.slice(0, 32);
   };
+  const report = () => {
+    if (causes.size) log?.(`Cleanup skipped ${target.name}: ${[...causes].slice(0, 3).join("; ")}${causes.size > 3 ? `; and ${causes.size - 3} more` : ""}`);
+    return result;
+  };
+  const allowed = (current: Activity, path: string) => {
+    const program = target.eachFile ? undefined : runningProgram(target, current.processes);
+    if (program) throw new Skip("busy", `${program} is running`);
+    if (current.open(path)) throw new Skip("open", `${path} is open`);
+    const inside = runningFrom(path, current.processes);
+    if (inside) throw new Skip("busy", `${inside} is using ${path}`);
+  };
   const activity = await inspect();
+  const program = activity && !target.eachFile ? runningProgram(target, activity.processes) : undefined;
   if (!activity || (target.select === "clones" && !target.roots.length)) skip("probe");
-  else if (target.tools?.test(activity.processes)) skip("busy");
-  if (!activity || result.skipped.length) return result;
+  else if (program) skip("busy", `${program} is running`);
+  if (!activity || result.skipped.length) return report();
   const cutoff = at - (target.days ?? 0) * day;
   let cleaned = false;
   for (const root of target.roots) {
@@ -130,16 +145,15 @@ async function cleanTarget(target: Target, platform: Desktop, system: CleanupSys
         try {
           const stat = await checked(path);
           if (file ? !stat.isFile() : !stat.isDirectory()) throw new Skip("protected");
-          if (activity.open(path)) throw new Skip("open");
           const used = target.select === "playwright" ? Math.max(stat.atimeMs, stat.mtimeMs) : stat.mtimeMs;
           if (target.days && used >= cutoff) throw new Skip("recent");
+          allowed(activity, path);
           if (clone) await verifyWorktree(path, clone);
           if (!file) await inspectTree(path, target, stat.dev, cutoff, !!clone);
           const parent = dirname(path);
           const latest = await inspect();
           if (!latest) throw new Skip("probe");
-          if (target.tools?.test(latest.processes)) throw new Skip("busy");
-          if (latest.open(path)) throw new Skip("open");
+          allowed(latest, path);
           if ((await lstat(parent)).dev !== stat.dev) throw new Skip("protected");
           const before = await available(parent);
           const current = await checked(path);
@@ -158,11 +172,11 @@ async function cleanTarget(target: Target, platform: Desktop, system: CleanupSys
     }
   }
   if (!cleaned && !result.skipped.length) skip("missing");
-  return result;
+  return report();
 }
 
 export async function cleanCaches(platform: Desktop, system: CleanupSystem, trigger: CleanupReport["trigger"], at: number,
-  projects?: string, retired?: () => ReadonlySet<number> | undefined): Promise<CleanupTarget[]> {
+  projects?: string, retired?: () => ReadonlySet<number> | undefined, log?: (line: string) => void): Promise<CleanupTarget[]> {
   const darwinUser = platform === "darwin" ? await system.darwinUser().catch(() => undefined) : undefined;
   const targets = cleanupTargets(platform, system.home, system.temp, darwinUser, projects);
   const results: CleanupTarget[] = [];
@@ -176,7 +190,7 @@ export async function cleanCaches(platform: Desktop, system: CleanupSystem, trig
     return activity;
   };
   for (const target of targets) {
-    results.push(await cleanTarget(target, platform, system, inspect, trigger, at, retired?.()));
+    results.push(await cleanTarget(target, platform, system, inspect, trigger, at, retired?.(), log));
   }
   return results;
 }
