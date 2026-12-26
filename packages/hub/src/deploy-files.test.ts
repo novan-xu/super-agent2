@@ -243,12 +243,16 @@ case " $* " in
   *' inspect -f '*) echo started ;;
   *' logs --since '*) echo 'Linked to the hub' ;;
   *' run --rm '*)
+    backup=
     while [ "$1" != --entrypoint ]; do
-      if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
+      if [ "$1" = --volume ] && [[ "$2" == *:/backup ]]; then backup=\${2%:/backup}; fi
       shift
     done
-    folder=\${backup#"$SUPERAGENT2_ROOT"/}
-    code=$(printf '%s' "$5" | sed "s|/data|./data|g; s|/backup|./$folder|g")
+    code=$5
+    if [ -n "$backup" ]; then
+      folder=\${backup#"$SUPERAGENT2_ROOT"/}
+      code=$(printf '%s' "$code" | sed "s|/data|./data|g; s|/backup|./$folder|g")
+    fi
     MSYS2_ARG_CONV_EXCL='*' "$2" "$4" "$code" "\${@:6}" ;;
 esac
 `, { mode: 0o755 });
