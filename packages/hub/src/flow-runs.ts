@@ -1,4 +1,7 @@
 import {
+  failureKey,
+  firstFailureLine,
+  FlowNodeEvent,
   flowUsesPen,
   flowUsesPhone,
   type FlowApprovalDecision,
@@ -68,6 +71,7 @@ export interface FlowRuns {
   decide(ticket: number, approval: string, decision: FlowApprovalDecision, turn?: TicketTurn): FlowRun;
   active(flow: string): boolean;
   outcome(ticket: number): FlowRunOutcome | undefined;
+  failureNotice(ticket: number): string | null;
   endedDetail(ticket: Ticket): string | null;
 }
 
@@ -97,6 +101,15 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
   const selectEvents = connection.prepare(`SELECT attempt, event ${flowWorkEvents} AND json_extract(event, '$.kind') <> 'delivered' ORDER BY attempt, seq`);
   const selectDelivered = connection.prepare(`SELECT event ${flowWorkEvents} AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1`);
+  const lastFailure = connection.prepare(`SELECT event ${flowWorkEvents} AND attempt = ?
+    AND json_extract(event, '$.kind') = 'flow.node' AND json_extract(event, '$.state') = 'failed' ORDER BY seq DESC LIMIT 1`);
+  const previousRun = connection.prepare("SELECT failure_key, failure_count FROM flow_runs WHERE flow = ? AND ticket < ? ORDER BY ticket DESC LIMIT 1");
+  const recordFailure = connection.prepare("UPDATE flow_runs SET failure_key = ?, failure_count = ? WHERE ticket = ?");
+  const failureNotice = (ticket: number) => {
+    const count = selectRun.get(ticket)?.["failure_count"];
+    if (typeof count !== "number" || count < 1) return null;
+    return text("flows.run.failureCount", { count }) + (count >= 3 ? text("flows.run.repairSuggestion") : "");
+  };
   const selectDecision = connection.prepare("SELECT id, approved, comment FROM flow_approvals WHERE id = ?");
   const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
 
@@ -251,6 +264,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       };
     },
     flowOf: (ticket) => rowOf(ticket)?.flow,
+    failureNotice,
     endedDetail: (ticket) => {
       const row = rowOf(ticket.id);
       const definition = row === undefined ? undefined : flows.revision(row.flow, row.revision)?.definition;
@@ -265,7 +279,17 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const done = definition.graph.nodes.filter((node) => stepKinds.includes(node.kind) && states[node.id] === "done")
         .map((node) => notes[node.id] === undefined ? node.id : `${node.id}: ${notes[node.id]!.slice(0, endedStepCharacters)}`);
       const reason = ticket.work?.state === "failed" ? ticket.work.reason : null;
+      const failed = ticket.work?.state === "failed" ? lastFailure.get(ticket.id, ticket.work.attempt) : undefined;
+      if (failed !== undefined) {
+        const event = FlowNodeEvent.parse(JSON.parse(z.string().parse(failed["event"])));
+        const key = failureKey(event.node, firstFailureLine([event.note ?? "", reason ?? ""]));
+        const previous = previousRun.get(row.flow, ticket.id);
+        const count = previous?.["failure_key"] === key ? Number(previous["failure_count"]) + 1 : 1;
+        recordFailure.run(key, count, ticket.id);
+      }
+      const notice = failureNotice(ticket.id);
       const lines = [
+        ...(notice === null ? [] : [notice]),
         ...(reason === null ? [] : [text("flows.run.endedReason", { reason: reason.slice(0, endedReasonCharacters) })]),
         ...(done.length === 0 ? [] : [text("flows.run.endedSteps"), ...done]),
       ];

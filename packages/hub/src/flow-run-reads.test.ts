@@ -95,7 +95,7 @@ describe("flow run reads", () => {
   });
 
   it("finds the flow events of runs recorded before their index existed", () => {
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 123) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 124) });
     prior.connection.exec(`PRAGMA foreign_keys = OFF;
       INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES
         (1, 1, 1, 0, '{"kind":"text","delta":"a"}'),
