@@ -5947,6 +5947,21 @@ Assuming a valid account from the installed executable could route a job to a si
   Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
   Deleting shells or adding a column for them needs a data change that a query condition avoids.
 
+## 2026-12-25 — Service requests to worker-run flows (#794)
+
+- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
+- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
+- **Other options** — Require the owner to add a port and connect it in each flow.
+
+- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
+  Changing or pausing the flow drops them, as it does for schedules.
+- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
+- **Other options** — One run per request, or a larger input that only updated runners accept.
+
+- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
+- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
+- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
 ## 2026-12-25 — Old work logs move into compressed archives beside the database (#793)
 
 - **Chosen** — The hub moves the work log of a ticket that ended at least 14 days ago, and long command output after 30 days, into gzip-compressed JSON lines under `archive` in its data folder.

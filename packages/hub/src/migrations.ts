@@ -2117,8 +2117,9 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  { version: 120, sql: "CREATE TABLE work_request_refusals (source TEXT PRIMARY KEY, noticed_at INTEGER NOT NULL, repeats INTEGER NOT NULL) STRICT;" },
   {
-    version: 120,
+    version: 121,
     sql: `
       ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
       CREATE TABLE log_archives (
