@@ -2133,6 +2133,7 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
     `,
   },
+  { version: 123, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
