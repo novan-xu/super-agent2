@@ -46,6 +46,36 @@ function step(ticket: number, node: string, port: string, content: string): void
 }
 
 describe("a flow run on the runner", () => {
+  it.each(["ended", "expired"])("keeps two prior returns when a background wait has %s", async (result) => {
+    let expire = (): void => undefined;
+    const works = start({ backgroundTimer: (given) => {
+      expire = given;
+      return () => undefined;
+    } });
+    works.receive({ type: "work.task", task: writingTask(74, { light: true, materials: [], flow }) });
+    const handle = await programs.prompted(1);
+    await finishTurn(works, handle);
+    await finishTurn(works, handle);
+    await finishTurn(works, handle);
+    expect(handle.prompts).toHaveLength(4);
+    const command = Promise.withResolvers<void>();
+    const clear = () => { handle.background = () => null; };
+    handle.background = () => ({ ended: command.promise, abandon: clear });
+    await finishTurn(works, handle);
+    expect(handle.prompts).toHaveLength(4);
+    expect(events(74).at(-1)?.event).toMatchObject({ kind: "phase", detail: expect.stringContaining("Waiting for a command") });
+    if (result === "expired") expire();
+    else {
+      clear();
+      command.resolve();
+    }
+    await programs.prompted(5, handle);
+    expect(handle.prompts[4]).toContain("Step draft has not been handed back");
+    expect(handle.prompts[4]?.includes("has not ended after 2 hours")).toBe(result === "expired");
+    await finishTurn(works, handle);
+    expect(events(74).at(-1)?.event).toMatchObject({ kind: "failed", flowLimitReached: true, reason: expect.stringContaining("limit of 3 returns") });
+  });
+
   it("ends on the third failed check with the last output, even across a runner restart", async () => {
     let checks = 0;
     const failing: CommandRunner = async (command, cwd, env) => command === "verify"

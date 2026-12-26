@@ -518,6 +518,7 @@ export function initialFlowState(plan: FlowRunPlan, place: FlowPlace): FlowRunSt
 
 interface FlowControl {
   readonly signal: AbortSignal;
+  readonly waitedForBackground?: boolean;
   readonly checkpoint: (state: FlowRunState, changes: readonly FlowNodeChange[]) => void;
 }
 
@@ -583,14 +584,14 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
           changes.push({ node: id, state: "running" });
           return { state: { ...state, current: id, fix: null }, step: { kind: "agent", node: id, prompt: agentPrompt(plan, place, node, fix), separate: node.separateSession === true }, changes };
         }
-        const retry = (reason: string): FlowAdvance => {
-          state = countReturn(state, id, reason);
+        const retry = (reason: string, count = true): FlowAdvance => {
+          if (count) state = countReturn(state, id, reason);
           if (state.failed !== null) return fail(id, state.failed);
           rmSync(handbackPath(place, id), { force: true });
           return { state, step: { kind: "agent", node: id, separate: node.separateSession === true, prompt: `[flow] ${reason}` }, changes };
         };
         if (!existsSync(handbackPath(place, id))) {
-          return retry(`Step ${id} has not been handed back: there is no file at ${handbackPath(place, id)}. Produce its outputs, then write {"outcome":"done","report":"..."} there and end your turn.`);
+          return retry(`Step ${id} has not been handed back: there is no file at ${handbackPath(place, id)}. Produce its outputs, then write {"outcome":"done","report":"..."} there and end your turn.`, !control?.waitedForBackground);
         }
         const read = readJsonFile(handbackPath(place, id));
         const handback = read.ok ? NodeHandback.safeParse(read.value) : undefined;
