@@ -15,7 +15,7 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | --- | --- |
 | Deploy script and Compose file | `/share/Container/superagent2/deploy.sh` and `compose.yaml`, installed from `deploy/` of each release; the ones before it in `deploy.previous/` |
 | Source of the running version | `/share/Container/superagent2/src` (its commit in `src/.revision`); the one before it in `src.previous` |
-| Releases | `/share/Container/superagent2/releases/<id>/`: `state` (what the release did, line by line), `log`, `build.log`, `hub.sqlite` (the database backed up just before the switch) and, after a rollback that restored it, `replaced/` (the database files the failed version left). The newest five are kept. `<id>` is `manual-<time>-<commit>`; `d<deployment>-<commit>` are releases an earlier hub started |
+| Releases | `/share/Container/superagent2/releases/<id>/`: `state` (what the release did, line by line), `log`, `build.log`, `hub.sqlite` (the database backed up just before the switch) and, after a rollback that restored it, `replaced/` (the database files the failed version left). The newest five and the backup for the installed version are kept. `<id>` is `manual-<time>-<commit>-<pid>`; `d<deployment>-<commit>` are releases an earlier hub started |
 | Uploaded archives | `/share/Container/superagent2/incoming/<commit>.tar`, used instead of GitHub when present |
 | Secrets | `/share/Container/superagent2/secrets`: `hub.env`, `brain.env`, `tunnel.env`, `work-sources/` |
 | Project folders | `/share/Container/superagent2/projects`, mounted at the same path in the hub; the only place the lock lets a delete run unasked |
@@ -73,6 +73,10 @@ By hand, on the NAS, with the full commit id:
 bash /share/Container/superagent2/deploy.sh release <commit>
 ```
 
+Release and rollback share an exclusive lock in the instance folder.
+The script compares the running and requested commits through GitHub because the installed source is an archive without Git history.
+It allows the same commit or a descendant and refuses an older, divergent or unverifiable target before building.
+Use `release <commit> --force` only for an intentional override, including an uploaded commit that GitHub cannot compare.
 It runs in the foreground, prints each step and ends with its result.
 It needs neither the hub nor the brain:
 
@@ -83,13 +87,28 @@ It needs neither the hub nor the brain:
 5. starts the target release’s other default Compose services, then the hub and waits until `/health` answers with the new commit; starts the brain and waits until it is linked;
 6. on failure goes back: stops both, restores the database from the backup when the new hub left it at a higher migration than the previous hub knows (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
 
-To go back to the version before the running one:
+| Release exit | State | Action |
+| --- | --- | --- |
+| 0 | `succeeded` | Check health |
+| 10 | `unchanged` | Nothing switched, investigate the failure |
+| 11 | `rolled-back` | The previous version recovered, check health |
+| 12 | `unrecovered` | Inspect the record and check health before attempting rollback |
+
+Other errors such as a busy lock or a lost connection do not authorize a rollback.
+Only for an unrecovered switch, run the following command on the NAS.
 
 ```sh
 bash /share/Container/superagent2/deploy.sh rollback
 ```
 
-It finds the release that switched the running version in, restores the database backed up then if the running hub added migrations since, and starts the previous images and source.
+Rollback does nothing after a success, an unchanged release or an automatic recovery, or if the current hub and brain are healthy again.
+It requires the latest release to identify the current and previous revisions and confirm that it switched them.
+With no new migrations it keeps the live database.
+If the migration level advanced or cannot be read, the script prints the backup time and the interval of writes that would be lost.
+Restoring drops every write since that backup from the live database, including work received after the switch.
+Only with explicit approval for that loss, run `deploy.sh rollback --discard-newer-data`.
+The replaced files stay under `replaced/` in the release folder until pruned.
+A missing required backup stops recovery even with the flag.
 To only start or stop what is there:
 `deploy.sh up`, `deploy.sh stop`, and `deploy.sh health` to check.
 
@@ -105,7 +124,7 @@ From a clone, with `C` the commit:
 ```sh
 git archive --format=tar -o "superagent2-$C.tar" "$C"
 ssh novan-nas-maintenance "cat > /share/Container/superagent2/incoming/$C.tar" < "superagent2-$C.tar"
-ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C"
+ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C --force"
 ```
 
 ## The routing model
