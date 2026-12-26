@@ -247,7 +247,7 @@ describe("applyMigrations", () => {
   it("points a stopped batch at the open repair of its closing ticket", () => {
     using connection = new DatabaseSync(":memory:");
     const clock = new TestClock();
-    applyMigrations(connection, migrations.filter(({ version }) => version < 121), clock);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 122), clock);
     const ticket = connection.prepare(`INSERT INTO tickets (id, form, repository, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
       VALUES (?, 'code', 'org/one', 'feature', 'Close', '收尾', 'Close', '收尾', ?, 1, 1, ?, '2026-12-25')`);
     const states = ["stopped", "stopped", "pending", "stopped", "stopped", "merged"];
