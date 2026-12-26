@@ -2,7 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { chineseOf, type BoardUpdate, type Ticket, type StartCard as StartData } from "@super-agent2/protocol";
 import { ticketFilePath } from "../hub/api.js";
 import type { CanvasChain } from "../live/canvas.js";
-import { kindKey, phaseLooks, queueReason, ticketPhase, whereOf } from "../live/phase.js";
+import { kindKey, phaseLooks, ticketPhase, whereOf } from "../live/phase.js";
 import { followLink } from "../parts/Shell.js";
 import { engineName, TicketCodeLabel } from "./TicketParts.js";
 
@@ -10,7 +10,8 @@ export function Files({ ticket, work }: { ticket: Ticket; work: BoardUpdate["wor
   return work?.files.map((name) => <a key={name} className="board-file" href={ticketFilePath(ticket.id, name)} download={name}>{name}</a>);
 }
 
-export function BoardWork({ work, chains, starts, selected, select, openStart, ticketHref, openLinked }: {
+export function BoardWork({ queueNotes, work, chains, starts, selected, select, openStart, ticketHref, openLinked }: {
+  readonly queueNotes: ReadonlyMap<number, string>;
   readonly work: BoardUpdate["work"] | undefined;
   readonly chains: readonly CanvasChain[]; readonly starts: ReadonlyMap<number, StartData>;
   readonly selected: number | undefined; readonly select: (ticket: Ticket) => void;
@@ -23,7 +24,7 @@ export function BoardWork({ work, chains, starts, selected, select, openStart, t
       const info = work?.find((item) => item.id === node.ticket.id);
       const ticket = node.ticket, start = starts.get(ticket.id), phase = ticketPhase(ticket);
       const where = whereOf(ticket);
-      const usbWait = ticket.phone ? queueReason(ticket.work) : null;
+      const queueNote = queueNotes.get(ticket.id);
       const state = ticket.stuck?.from ?? ticket.state;
       const phaseIndex = state === "pending" || state === "waiting" ? 0
         : state === "merged" || state === "delivered" || ticket.verification?.waiting === "finishing" || ticket.verification?.waiting === "mergeable" ? 3
@@ -48,7 +49,7 @@ export function BoardWork({ work, chains, starts, selected, select, openStart, t
             onClick={(event) => { if (openLinked !== undefined) followLink(event, () => openLinked(id)); }}>{text(label, { ticket: codeOf(id) === "?" ? `#${id}` : codeOf(id) })}</a>)}
         {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
         {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
-        {usbWait ? <p className="wb-after">{usbWait}</p> : null}
+        {queueNote ? <p className="wb-after">{queueNote}</p> : null}
         {ticket.startBlock ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
         {node.missing.length === 0 ? null : <p className="wb-after">{text("workbench.follows", { tickets: node.missing.map(codeOf).join("、") })}</p>}
       </div>;

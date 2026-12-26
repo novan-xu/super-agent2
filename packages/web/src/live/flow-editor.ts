@@ -81,7 +81,8 @@ export function editorOf(definition: FlowDefinition): FlowEditor {
 export function nodeHeight(node: FlowNode): number {
   if (node.kind === "relay") return relaySize;
   const lines = nodeText(node).split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 36)), 0);
-  return headerHeight + Math.max((Math.max(flowInputs(node).length, flowOutputs(node).length) + 1) * portHeight, lines * 18 + 12) + 30;
+  const hint = node.kind === "trigger" && node.trigger.type === "folder" ? 40 : 0;
+  return headerHeight + Math.max((Math.max(flowInputs(node).length, flowOutputs(node).length) + 1) * portHeight, lines * 18 + 12 + hint) + 30;
 }
 
 export function layoutOf(graph: FlowGraph, measured?: ReadonlyMap<string, number>): ReadonlyMap<string, FlowPosition> {

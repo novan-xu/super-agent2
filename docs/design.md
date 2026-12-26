@@ -689,11 +689,18 @@ A folder trigger names a path inside a local project, a pattern for its direct c
 The path is relative to the flow's workstream folder, or to the project root when it starts with `/` or the flow has no workstream.
 A folder trigger may instead name a registered folder source, such as `shop-dwgs`, and then its path is relative to that source's folder, so new drawings arriving where the team keeps them start a check flow.
 The hub resolves the watched folder from the declaration the runners report and sends it relative to the project root, leaving `..` for a source outside the folder, and the arrived item reaches the run as that relative path.
-The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, again whenever a trigger or the project registry changes.
+The hub keeps the last declaration reported for each local project in `local_project_declarations` and resolves with it while no runner reports one, because a restarted runner reports before it has read its projects.
+A trigger whose folder cannot be resolved even so is listed as `unresolved` beside the watches, which means not known yet: the runner does not poll it, but keeps what it has seen until the watch is resolved again or really removed.
+The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, when the runner first reports and again whenever a change to a trigger, the project registry or a reported declaration changes that list.
 The runner polls each watched folder every 30 seconds while it is connected, since network shares do not deliver change notifications reliably, and keeps the items it has seen per watch in `flow-watches.json` in its home folder.
 The first observation of a watch takes every item there as seen, so material that was there before the trigger does not start runs.
+Material added while the runner restarts or the link is down differs from what the runner has seen, so it starts its run once the watch is back.
 An item counts as arrived when its size and newest modification time, summed and taken over its contents for a folder, are unchanged between two observations, so a folder that is still being copied does not start a run.
 The runner reports the arrival with `flow.arrival`, and the hub records each item once in `flow_trigger_items`, so a second report or a second runner starts nothing.
+The hub answers a settled report with `flow.arrival.ack`; only then does the runner count the item as seen, and until then it sends the report again at each poll and when a watch list brings the watch back.
+Items already seen or reported are not measured again, so a poll does not walk their contents.
+An item is identified by its name, so replacing a file or folder under the same name does not start another run; give new material a new name.
+Running again on every modification would start runs while a large file is still being copied or edited.
 Each arrived item starts one run, one after another while a run of the flow is active, with the item's project path as the value of the trigger's output ports.
 An arrival while the trigger is paused, or for a watch that changed since, is recorded as skipped, and a watch that stops being sent is forgotten, so resuming starts from the folder as it is.
 
@@ -787,10 +794,15 @@ In this repository the check command refuses `--full` under that marker with a n
 The hub checks the pushed ref and serializes non-forced fast-forwards per batch.
 Divergence sends the same worker back to merge the latest integration head, resolve conflicts and run the lane check again without using a guided round.
 The database preserves branch creation, submissions and outstanding ref updates so a restart can reconcile a lost GitHub response before retrying.
+If integration fails for a lane, the hub tries the other submitted lanes in order before retrying that lane on a later pass.
+After five consecutive failed passes for the batch itself or for a particular lane, the hub reports the latest error to the brain and keeps retrying.
+A deployment that cannot start already has its own immediate notice.
 There is no per-lane pull request or Woodpecker verification.
 A merged lane records integration into the batch only.
 GitHub issues stay open for the final batch pull request.
 
+Once a batch has merged changes and only stuck lanes and their blocked dependents remain, the hub names them to the brain and suggests `move_lane_to_next_batch`.
+If the remaining lanes are queued, unreachable or waiting on other dependencies, it allows the worker silence interval without progress before sending that notice.
 An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
 Work already authorized keeps that authorization.
 The next batch opens when the current batch leaves the open state.
@@ -1002,11 +1014,15 @@ It logs locked folders and tries to remove them again on a later connection.
 
 ## Worker silence
 
-The hub tells the brain privately in the ticket's topic when a running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
+The hub tells the brain privately in the ticket's topic when a preparing or running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
 The notice includes the last work event and the end of the worker's text, and repeats at each doubling of the threshold until another work event arrives.
 The hub measures from the later of the last event's receipt and the machine's latest connection, so time spent disconnected or restarting the hub does not produce an immediate notice.
 The same check covers code and task tickets, and skips workers waiting for an answer to a question.
 The notice leaves the ticket and the worker running, and the brain can use `read_ticket` to see when the hub last received an event.
+
+When a queued attempt waits for an offline machine, its ticket card and `read_ticket` show when the machine was last seen or that it has never connected.
+The hub allows the same silence interval from the latest of queueing, last contact and hub startup before telling the brain which machine the attempt needs.
+Later attempts keep their machine while it is away.
 
 ## Follow-ups after merge
 
@@ -1053,8 +1069,11 @@ It uses a temporary profile and an allowlist of runtime variables for the comman
 Fetching a missing commit can use the runner's own Git sign-in, and the hub sends no GitHub credential with a check request.
 The hub prefers the ticket's worker machine, then tries available runners with the repository.
 The hub keeps one assignment per repository across reconnects and restarts, and releases it on completion or when the runner reports that it cannot run the check.
-A runner's absence or loss of available slots leaves the check waiting.
+A temporary disconnection preserves a current check.
+Revoking a machine releases its unfinished checks and wakes tickets waiting for those repositories.
+The hub also releases a superseded check while its runner is offline and requests cancellation when it reconnects.
 The hub tells the brain after the first-time allowance even if no runner has taken the check, then again each time the wait doubles.
+For an assigned check, the reminder names the machine, when it went offline if known and which tickets are waiting behind the check.
 A nonzero command exit or invalid declaration enters the guided failure loop as a repository check failure.
 The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
 The ticket page shows the rule that applied.
@@ -1815,6 +1834,8 @@ Flow failure notices and enabled pushes show the consecutive count starting at o
 From the third matching failure they suggest pausing automatic triggers or asking the brain for a repair.
 Only the owner decides whether to take either action.
 
+- The hub records offline queue, stalled batch and repeated batch error notices so polling and restarts do not repeat them.
+  A new attempt or disconnection, a different set of blocked lanes or a failure after recovery can trigger a fresh notice.
 - Regular ticket events, including merges, failures, stops, deliveries and deployments, go straight to the ticket's topic and appear in that topic's stream.
   These include a verification wait that goes on, at each doubling, a blocked or declined pipeline, and repeated returns to a worker (see [Verification rules](#verification-rules)).
   An older ticket without a topic first inherits one from its repair lineage or a predecessor it waits for.
