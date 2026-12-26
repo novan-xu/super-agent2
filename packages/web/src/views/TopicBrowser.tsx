@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import type { Conversation, TopicScope } from "@super-agent2/protocol";
 import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityOf, isWaiting, type RepositorySummary } from "../live/repository-summary.js";
+import { codeScope } from "../live/topic-scope.js";
 import type { Project } from "../live/workspace-links.js";
 import { Icon } from "../parts/icons.js";
 import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
@@ -61,34 +62,55 @@ export interface TopicListProps {
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
+interface TopicSummaryProps {
+  readonly topic: Conversation;
+  readonly scope: TopicScope;
+  readonly awaiting: ReadonlySet<string>;
+  readonly now: number;
+  readonly repositoryLabel?: ((repository: string) => string) | undefined;
+  readonly note?: string | undefined;
+}
+
+function repositoryOf(topic: Conversation, scope: TopicScope): string | null {
+  return scope.kind === "code" ? topic.repository ?? (topic.needsRepository === true ? text("conversation.repository.pending") : null) : null;
+}
+
+function TopicSummary({ topic, scope, awaiting, now, repositoryLabel, note }: TopicSummaryProps) {
+  const waiting = isWaiting(topic, awaiting);
+  const working = topic.state === "working";
+  const repository = repositoryOf(topic, scope);
+  const count = topic.preview?.unread ?? 0;
+  const status = statusText(waiting, working, count);
+  return <>
+    <span className="agent-row-avatar topic-avatar">
+      <span className="topic-avatar-mark" aria-hidden="true"><Icon name={scope.kind === "daily" ? "calendar" : "chat"} /></span>
+      <RowStatus waiting={waiting} working={working} unread={count} />
+    </span>
+    <span className="agent-row-copy">
+      <span className="agent-row-heading">
+        <span className="agent-row-title">
+          <span className="agent-row-name"><strong dir="auto">{titleOf(topic)}</strong></span>
+          {repository === null ? null : <span className="z-badge z-badge-variant-default agent-role-badge topic-row-repository"><span dir="auto">{repositoryLabel?.(repository) ?? shortRepositoryName(repository)}</span></span>}
+          {note === undefined ? null : <span className="z-badge z-badge-variant-secondary agent-role-badge topic-row-note">{note}</span>}
+        </span>
+        <RowEnd waiting={waiting} at={activityOf(topic)} now={now} />
+      </span>
+      <span className="agent-row-preview" dir="auto">{topic.preview?.text ?? ""}</span>
+    </span>
+    {status === null ? null : <span className="sr-only">{status}</span>}
+  </>;
+}
+
 export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, repositoryLabel }: TopicListProps) {
   return <ul className="topic-rows">
     {list.map((topic) => {
-      const waiting = isWaiting(topic, awaiting);
-      const working = topic.state === "working";
-      const repository = scope.kind === "code" ? topic.repository ?? (topic.needsRepository === true ? text("conversation.repository.pending") : null) : null;
-      const count = topic.preview?.unread ?? 0;
+      const repository = repositoryOf(topic, scope);
       const selected = topic.id === current;
-      const status = statusText(waiting, working, count);
       return <li className="sidebar-agent-item topic-row" key={topic.id}>
         <a className={cx("agent-row topic-row-link", selected && "agent-row-active")} href={hrefOf(topic.id)} aria-current={selected ? "page" : undefined}
           title={repository === null ? titleOf(topic) : `${titleOf(topic)} · ${repository}`}
           onClick={(event) => followLink(event, () => open(topic.id))}>
-          <span className="agent-row-avatar topic-avatar">
-            <span className="topic-avatar-mark" aria-hidden="true"><Icon name={scope.kind === "daily" ? "calendar" : "chat"} /></span>
-            <RowStatus waiting={waiting} working={working} unread={count} />
-          </span>
-          <span className="agent-row-copy">
-            <span className="agent-row-heading">
-              <span className="agent-row-title">
-                <span className="agent-row-name"><strong dir="auto">{titleOf(topic)}</strong></span>
-                {repository === null ? null : <span className="z-badge z-badge-variant-default agent-role-badge topic-row-repository"><span dir="auto">{repositoryLabel?.(repository) ?? shortRepositoryName(repository)}</span></span>}
-              </span>
-              <RowEnd waiting={waiting} at={activityOf(topic)} now={now} />
-            </span>
-            <span className="agent-row-preview" dir="auto">{topic.preview?.text ?? ""}</span>
-          </span>
-          {status === null ? null : <span className="sr-only">{status}</span>}
+          <TopicSummary topic={topic} scope={scope} awaiting={awaiting} now={now} repositoryLabel={repositoryLabel} />
         </a>
         <TopicActionButton topic={topic} edit={edit} />
       </li>;
@@ -310,6 +332,40 @@ export function RepositoryBrowser({ sidebar, machines, machineSelected, id, show
 
 type PickerShow = "any" | "waiting" | "archived";
 
+function matchesSearch(topic: Conversation, query: string): boolean {
+  return query === "" || [titleOf(topic), topic.repository, topic.preview?.text].some((value) => value?.toLocaleLowerCase().includes(query));
+}
+
+function PickerDialog({ dialog, label, heading, search, setSearch, action, children }: {
+  readonly dialog: RefObject<HTMLDialogElement | null>;
+  readonly label: string;
+  readonly heading: string;
+  readonly search: string;
+  readonly setSearch: (search: string) => void;
+  readonly action?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return <dialog className="ui-dialog-content topic-picker" ref={dialog} aria-label={label}
+    onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+    <div className="topic-picker-body sidebar">
+      <div className="dlg-head topic-picker-head">
+        <h2 className="ui-text-truncate">{heading}</h2>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div className="sidebar-search-wrap topic-search">
+        <label className="search-field sidebar-search-trigger">
+          <Icon name="search" />
+          <input type="search" aria-label={text("conversation.searchTopics")} placeholder={text("conversation.searchTopics")} value={search} onChange={(event) => setSearch(event.target.value)} />
+        </label>
+        {action}
+      </div>
+      {children}
+    </div>
+  </dialog>;
+}
+
 export interface TopicPickerProps extends Omit<TopicListProps, "list"> {
   readonly dialog: RefObject<HTMLDialogElement | null>;
   readonly topics: readonly Conversation[];
@@ -329,44 +385,66 @@ export function TopicPicker({ dialog, topics, heading, create, ...rows }: TopicP
   const matching = topics.filter((topic) => {
     if ((show === "archived") !== (topic.topicState === "archived")) return false;
     if (show === "waiting" && !isWaiting(topic, rows.awaiting)) return false;
-    return query === "" || [titleOf(topic), topic.repository, topic.preview?.text].some((value) => value?.toLocaleLowerCase().includes(query));
+    return matchesSearch(topic, query);
   });
-  return <dialog className="ui-dialog-content topic-picker" ref={dialog} aria-label={text("conversation.picker")}
-    onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
-    <div className="topic-picker-body sidebar">
-      <div className="dlg-head topic-picker-head">
-        <h2 className="ui-text-truncate">{heading}</h2>
-        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}>
-          <Icon name="x" />
-        </button>
+  return <PickerDialog dialog={dialog} label={text("conversation.picker")} heading={heading} search={search} setSearch={setSearch}
+    action={create === undefined ? null : <button className="sidebar-icon-button sidebar-new-button topic-new" type="button" aria-label={text("conversation.newTopic")} title={text("conversation.newTopic")}
+      onClick={create}><Icon name="plus" /></button>}>
+    <SlidingTabs.Root className="sidebar-tabs-root" value={show} onChange={(value) => setShow(value === "waiting" || value === "archived" ? value : "any")}>
+      <div className="sidebar-tabs topic-list-tabs">
+        <SlidingTabs.Scroller revealKey={show}>
+          <SlidingTabs.List className="sidebar-tabs-list" aria-label={text("conversation.picker")}>
+            {([["any", "conversation.topicAll"], ["waiting", "conversation.waitingOwner"], ["archived", "conversation.archived"]] as const).map(([value, name]) =>
+              <SlidingTabs.Trigger key={value} value={value} className="sidebar-tab">
+                <span className="sidebar-tab-name">{text(name)}</span>
+                {value === "any" || counts[value] === 0 ? null : <span className="z-badge z-badge-variant-secondary sidebar-tab-count num" aria-hidden="true">{counts[value]}</span>}
+              </SlidingTabs.Trigger>)}
+          </SlidingTabs.List>
+        </SlidingTabs.Scroller>
       </div>
-      <div className="sidebar-search-wrap topic-search">
-        <label className="search-field sidebar-search-trigger">
-          <Icon name="search" />
-          <input type="search" aria-label={text("conversation.searchTopics")} placeholder={text("conversation.searchTopics")} value={search} onChange={(event) => setSearch(event.target.value)} />
-        </label>
-        {create === undefined ? null : <button className="sidebar-icon-button sidebar-new-button topic-new" type="button" aria-label={text("conversation.newTopic")} title={text("conversation.newTopic")}
-          onClick={create}><Icon name="plus" /></button>}
-      </div>
-      <SlidingTabs.Root className="sidebar-tabs-root" value={show} onChange={(value) => setShow(value === "waiting" || value === "archived" ? value : "any")}>
-        <div className="sidebar-tabs topic-list-tabs">
-          <SlidingTabs.Scroller revealKey={show}>
-            <SlidingTabs.List className="sidebar-tabs-list" aria-label={text("conversation.picker")}>
-              {([["any", "conversation.topicAll"], ["waiting", "conversation.waitingOwner"], ["archived", "conversation.archived"]] as const).map(([value, name]) =>
-                <SlidingTabs.Trigger key={value} value={value} className="sidebar-tab">
-                  <span className="sidebar-tab-name">{text(name)}</span>
-                  {value === "any" || counts[value] === 0 ? null : <span className="z-badge z-badge-variant-secondary sidebar-tab-count num" aria-hidden="true">{counts[value]}</span>}
-                </SlidingTabs.Trigger>)}
-            </SlidingTabs.List>
-          </SlidingTabs.Scroller>
+      <SlidingTabs.Content value={show} className="sidebar-tab-panel">
+        <div className="topic-browser-scroll topic-picker-list">
+          {matching.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
+          <TopicList {...rows} list={matching} />
         </div>
-        <SlidingTabs.Content value={show} className="sidebar-tab-panel">
-          <div className="topic-browser-scroll topic-picker-list">
-            {matching.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
-            <TopicList {...rows} list={matching} />
-          </div>
-        </SlidingTabs.Content>
-      </SlidingTabs.Root>
+      </SlidingTabs.Content>
+    </SlidingTabs.Root>
+  </PickerDialog>;
+}
+
+export type TopicChoiceRows = Pick<TopicListProps, "now" | "awaiting" | "repositoryLabel">;
+
+export interface TopicChooserProps extends TopicChoiceRows {
+  readonly dialog: RefObject<HTMLDialogElement | null>;
+  readonly topics: readonly Conversation[];
+  readonly chosen: string;
+  readonly choose: (conversation: string) => void;
+  readonly create?: (() => void) | undefined;
+}
+
+export function TopicChooser({ dialog, topics, chosen, choose, create, ...rows }: TopicChooserProps) {
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase();
+  const archived = (topic: Conversation) => topic.topicState === "archived";
+  const matching = topics.filter((topic) => matchesSearch(topic, query))
+    .sort((a, b) => Number(archived(a)) - Number(archived(b)) || activityOf(b) - activityOf(a));
+  return <PickerDialog dialog={dialog} label={text("conversation.chooseDestination")} heading={text("conversation.chooseDestination")} search={search} setSearch={setSearch}>
+    <div className="topic-browser-scroll topic-picker-list">
+      <ul className="topic-rows">
+        {create === undefined ? null : <li className="sidebar-agent-item topic-choice">
+          <button className="agent-row" type="button" onClick={create}>
+            <span className="agent-row-avatar topic-avatar"><span className="topic-avatar-mark" aria-hidden="true"><Icon name="plus" /></span></span>
+            <span className="agent-row-copy"><span className="agent-row-name"><strong>{text("conversation.newTopic")}</strong></span></span>
+          </button>
+        </li>}
+        {matching.map((topic) => <li className="sidebar-agent-item topic-choice" key={topic.id}>
+          <button className={cx("agent-row", topic.id === chosen && "agent-row-active")} type="button" aria-current={topic.id === chosen || undefined}
+            data-topic={topic.id} onClick={() => choose(topic.id)}>
+            <TopicSummary {...rows} topic={topic} scope={codeScope} note={archived(topic) ? text("conversation.archived") : undefined} />
+          </button>
+        </li>)}
+      </ul>
+      {matching.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
     </div>
-  </dialog>;
+  </PickerDialog>;
 }

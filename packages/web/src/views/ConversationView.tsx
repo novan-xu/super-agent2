@@ -42,7 +42,8 @@ import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
 import { shortRepositoryName } from "./RepositoryFilter.js";
-import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
+import { TopicActionDialog } from "./TopicActionDialog.js";
+import { newTopicOption, NewTopicDialog, TopicActionButton, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
 const nearBottom = 48;
 const previewDelay = 250;
@@ -591,7 +592,8 @@ export function ConversationView(props: ConversationViewProps) {
       <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
         create={browser === undefined || !online ? undefined : () => { picker.current?.close(); setCreating(true); }} />
       {creating && browser !== undefined ? <NewTopicDialog create={browser.create} done={() => setCreating(false)} /> : null}
-      {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}
+      {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)}
+        now={now} awaiting={awaiting} repositoryLabel={browser?.repositoryLabel} />}
     </div>
   );
 }

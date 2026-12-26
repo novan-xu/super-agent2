@@ -772,6 +772,7 @@ export const messages = {
   "conversation.topicName": "话题名称",
   "conversation.destination": "目标话题",
   "conversation.chooseDestination": "选择话题",
+  "conversation.destinationIs": "目标话题：{topic}，点按更换",
   "conversation.answering": "正在回答",
   "conversation.list": "话题列表",
   "conversation.picker": "话题",
