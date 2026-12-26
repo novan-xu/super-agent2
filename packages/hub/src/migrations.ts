@@ -2164,6 +2164,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 126,
     sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  {
+    version: 127,
+    sql: `
       ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
       ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
       ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
