@@ -155,7 +155,7 @@ it("checks the active owner turn and the explicit flag for each write", async ()
   const background = startToolTurn(brain, owner.conversation);
   expect(await names(background)).toContain("todo_lookup");
   for (const [name, args] of changes) {
-    expect(await names(background)).not.toContain(name);
+    expect(await names(background)).toContain(name);
     for (const scope of [owner, background, undefined]) {
       expect(await requestBrainTool(hub, name, { ...args, owner_requested: true }, scope))
         .toMatchObject({ isError: true, text: expect.stringContaining("owner's request") });

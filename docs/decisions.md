@@ -5932,3 +5932,21 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Owner requests in hub-started turns and across brain restarts (#782)
+
+- **Chosen** — List the owner tools, mail drafts, transfer tools and to-do writes in every active topic turn and check authorization at each call.
+- **Why** — A program reads the tool list once per turn, so an owner message that joined a hub-started turn could not use tools that were missing when the turn began.
+- **Other options** — Holding the owner's message for the next turn would delay every message sent while the hub's work runs.
+  Announcing list changes depends on each program reading the list again within a turn.
+
+- **Chosen** — The resume of an interrupted turn follows `restartOf` one level to the owner messages that turn took itself, and uses their authorization, browser session and flow focus.
+- **Why** — The owner already asked for the work, and the resume exists to finish it.
+  Relayed messages and other hub notices still grant nothing.
+- **Other options** — Asking the owner to repeat the request after every restart, or copying the authorization into the notice, where it would outlive a message the owner moved elsewhere.
+
+- **Chosen** — Count the resume cap per input.
+  A second restart resumes only the inputs that joined the first resume, hub inputs included, and tells the brain to leave the earlier work and report it if it looks unfinished.
+- **Why** — The cap from #251 stops repeated resumes of the same work, but it also dropped messages that had never been resumed.
+  A ticket result lost this way would leave work unhandled just as a lost owner message does.
+- **Other options** — Redelivering the owner's message as new would hide from the brain that part of it may already have taken effect.
