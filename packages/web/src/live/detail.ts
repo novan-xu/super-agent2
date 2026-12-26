@@ -9,11 +9,13 @@ export interface DetailState {
   readonly rounds: readonly TicketRound[];
   readonly switches: readonly TicketSwitch[];
   readonly missing: boolean;
+  readonly read: boolean;
+  readonly failed: boolean;
   readonly log: WorkLog;
 }
 
 export function openDetail(id: number): DetailState {
-  return { id, ticket: null, moves: [], attempts: [], rounds: [], switches: [], missing: false, log: emptyLog(id) };
+  return { id, ticket: null, moves: [], attempts: [], rounds: [], switches: [], missing: false, read: false, failed: false, log: emptyLog(id) };
 }
 
 function newer(before: Ticket | null, ticket: Ticket): boolean {
@@ -25,11 +27,19 @@ export function receiveDetail(state: DetailState, detail: TicketDetail): DetailS
     return state;
   }
   const ticket = newer(state.ticket, detail.ticket) ? detail.ticket : state.ticket;
-  return { ...state, ticket, moves: detail.moves, attempts: detail.attempts, rounds: detail.rounds, switches: detail.switches, missing: false };
+  return { ...state, ticket, moves: detail.moves, attempts: detail.attempts, rounds: detail.rounds, switches: detail.switches, missing: false, read: true, failed: false };
 }
 
 export function receiveMissing(state: DetailState): DetailState {
-  return state.ticket === null ? { ...state, missing: true } : state;
+  return state.ticket === null ? { ...state, missing: true, failed: false } : state;
+}
+
+export function receiveFailed(state: DetailState): DetailState {
+  return state.read || state.missing ? state : { ...state, failed: true };
+}
+
+export function retryDetail(state: DetailState): DetailState {
+  return state.failed ? { ...state, failed: false } : state;
 }
 
 export function receiveTicketChange(state: DetailState, ticket: Ticket): DetailState {

@@ -4,7 +4,7 @@ import { type ConversationState, emptyConversation, receive, receiveDetail, rece
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
 import { mergeConversations, upsertConversation } from "./list.js";
 import { initialMemory, type MemoryState, receiveMemories } from "./memory.js";
-import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveMissing, receiveTicketChange } from "./detail.js";
+import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveFailed, receiveMissing, receiveTicketChange, retryDetail } from "./detail.js";
 import { initialTickets, receiveTicket, receiveTickets, type TicketsState } from "./tickets.js";
 import { initialTopicStream, receiveStream, type TopicStreamState } from "./topic-stream.js";
 import { initialWaiting, type WaitingAction, type WaitingState, waitingReducer } from "./waiting.js";
@@ -46,6 +46,8 @@ export type PageAction =
   | { readonly type: "ticket.open"; readonly ticket: number | null }
   | { readonly type: "ticket.detail"; readonly detail: TicketDetail }
   | { readonly type: "ticket.missing"; readonly ticket: number }
+  | { readonly type: "ticket.failed"; readonly ticket: number }
+  | { readonly type: "ticket.retry"; readonly ticket: number }
   | { readonly type: "ticket.work"; readonly events: readonly StoredWorkEvent[] }
   | { readonly type: "history.query"; readonly query: string }
   | { readonly type: "history.loading" }
@@ -120,6 +122,10 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       return withDetail(state, state.detail === null ? null : receiveTicketDetail(state.detail, action.detail));
     case "ticket.missing":
       return withDetail(state, state.detail?.id === action.ticket ? receiveMissing(state.detail) : state.detail);
+    case "ticket.failed":
+      return withDetail(state, state.detail?.id === action.ticket ? receiveFailed(state.detail) : state.detail);
+    case "ticket.retry":
+      return withDetail(state, state.detail?.id === action.ticket ? retryDetail(state.detail) : state.detail);
     case "ticket.work":
       return withDetail(state, state.detail === null ? null : receiveDetailWork(state.detail, action.events));
     case "history.query":

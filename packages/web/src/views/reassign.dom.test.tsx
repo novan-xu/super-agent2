@@ -28,6 +28,7 @@ const actions: TicketActions = {
   review: () => Promise.resolve(true),
   decideAdoption: () => Promise.resolve(true),
   reassignOptions: () => new Promise((resolve) => requests.push(resolve)),
+  retry: () => undefined,
 };
 
 async function show(value: Ticket): Promise<void> {

@@ -42,12 +42,11 @@ function HtmlPreview({ file }: { file: ViewFile }) {
 function Content({ file, kind }: { file: ViewFile; kind: FileKind }) {
   const [data, setData] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const [reason, setReason] = useState("");
   const [officeReady, setOfficeReady] = useState(false);
   useEffect(() => {
     if (kind !== "office") return;
     const abort = new AbortController();
-    void fetch(`${file.url}/preview`, { signal: abort.signal }).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(typeof body.message === "string" ? body.message : "Conversion failed."); } await response.body?.cancel(); setOfficeReady(true); }).catch(error => { if (!abort.signal.aborted) { setReason(error instanceof Error ? error.message : "Conversion failed."); setFailed(true); } });
+    void fetch(`${file.url}/preview`, { signal: abort.signal }).then(async response => { if (!response.ok) throw new Error("Conversion failed"); await response.body?.cancel(); setOfficeReady(true); }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     return () => abort.abort();
   }, [file.url, kind]);
   const [actual, setActual] = useState(false);
@@ -66,11 +65,11 @@ function Content({ file, kind }: { file: ViewFile; kind: FileKind }) {
     return () => { abort.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [file, kind]);
   const fail = useState(() => () => setFailed(true))[0];
-  if (failed || kind === "other") return <div className="fv-fallback"><strong>{file.name}</strong><span>{sizeOf(file.size)}</span>{failed ? <span>{reason || text("viewer.failed")}</span> : null}<a href={file.url} download={file.name}>{text("viewer.download")}</a></div>;
+  if (failed || kind === "other") return <div className="fv-fallback"><strong>{file.name}</strong><span>{sizeOf(file.size)}</span>{failed ? <span>{text(kind === "office" ? "viewer.conversionFailed" : "viewer.failed")}</span> : null}<a href={file.url} download={file.name}>{text("viewer.download")}</a></div>;
   if (kind === "image" || kind === "vector") return kind === "vector" && data === null ? null : <img className={actual ? "fv-image actual" : "fv-image"} src={kind === "vector" ? data ?? undefined : file.url} alt={file.name} onClick={() => setActual(!actual)} onError={fail} />;
   if (kind === "video") return <video controls playsInline src={file.url} onError={fail} />;
   if (kind === "audio") return <audio controls src={file.url} onError={fail} />;
-  if (kind === "office" && !officeReady) return null;
+  if (kind === "office" && !officeReady) return <p className="fv-waiting" role="status">{text("viewer.converting")}</p>;
   if (kind === "pdf" || kind === "office") return <PdfView url={kind === "office" ? `${file.url}/preview` : file.url} fail={fail} />;
   if (data === null) return null;
   if (kind === "markdown") return <article className="fv-document"><Markdown text={data} /></article>;

@@ -231,6 +231,7 @@ export const Ticket = z.object({
   closingBatch: z.object({ code: z.string(), lastLane: TicketId }).optional(),
   lane: z.object({
     batch: z.string(),
+    number: z.number().int().positive().optional(),
     late: z.boolean(),
     previousBase: z.string().optional(),
     merged: z.string().optional(),

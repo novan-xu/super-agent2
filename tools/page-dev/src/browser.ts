@@ -10,6 +10,7 @@ import { chromium, errors, type Browser, type Locator, type Page, type WebSocket
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
+import { checkReadStates } from "./read-states-check.js";
 import { checkComposerButtonsInside, checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
@@ -3289,6 +3290,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
         [(current: Browser) => checkLostReplies(current, url, fixture), "A worker message and a transfer entry resent after a lost reply each arrived once"],
+        [(current: Browser) => checkReadStates(current, url, fixture), "Failed reads, retries, the start card, model selects and long history names passed"],
       ] as const;
       for (const [check, passed] of checks) {
         try {
