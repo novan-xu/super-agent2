@@ -2519,6 +2519,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check") {
       await loadImages(page.locator(".att-image img"));
+      if (name === "remote-conversation") await page.locator(ready).first().waitFor({ timeout: previewTimeout });
       if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
     }
     const phoneNavigation: LayoutTargets = { "navigation menu button": ".phone-menu-button" };
