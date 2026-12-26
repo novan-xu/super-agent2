@@ -2164,6 +2164,13 @@ export const migrations: readonly Migration[] = [
   {
     version: 126,
     sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  {
+    version: 127,
+    sql: `
       ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
       ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
       UPDATE batches SET closing_ticket = (
