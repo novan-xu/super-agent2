@@ -11,6 +11,7 @@ const second = ticket(2, { repository: "org/one", waits: waits(1), waitsFor: [1]
 const third = ticket(3, { repository: null, kind: "writing", form: "task", issues: [] });
 const start = startCard(2, { ticket: second, before: [{ id: 1, zh: "工作 1", state: "working" }] });
 const props: CanvasWorkbenchProps = {
+  now: Date.UTC(2026, 11, 25),
   tickets: [first, second, third], waiting: { ...initialWaiting, known: true, cards: [start] },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
@@ -18,6 +19,13 @@ const props: CanvasWorkbenchProps = {
 };
 
 describe("workbench canvas", () => {
+  it("shows the offline machine on a queued canvas card", () => {
+    const queued = { ...first, work: workStatus({ state: "queued", machine: "mini", reason: "Waiting for mini, offline since 2026-12-25T00:00:00.000Z." }) };
+    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[queued]} />);
+    expect(html).toContain("\u7b49 mini \u4e0a\u7ebf");
+    expect(html).not.toContain("offline since");
+  });
+
   it("shows why a queued code ticket is waiting for the phone", () => {
     const queued = { ...first, phone: true as const, work: workStatus({ state: "queued", machine: "mini", reason: "The phone is not attached to mini" }) };
     const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[queued]} />);

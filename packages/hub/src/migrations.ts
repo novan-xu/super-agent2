@@ -2181,6 +2181,17 @@ export const migrations: readonly Migration[] = [
   {
     version: 129,
     sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
+  { version: 130, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  {
+    version: 131,
+    sql: `
       ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
       CREATE TABLE log_archives (
         source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),
