@@ -88,11 +88,12 @@ describe("a worker on the runner", () => {
     await sent.until(() => kinds(7).filter((kind) => kind === "message").length === 2);
     expect(events(7).filter((message) => message.event.kind === "message").map((message) => message.event)).toEqual([
       { kind: "message", id: "m-1", from: "owner", text: "Also update the README", delivery: "steered" },
-      { kind: "message", id: "m-2", from: "brain", text: "Keep it short", delivery: "queued" },
+      { kind: "message", id: "m-2", from: "brain", text: "Keep it short", delivery: "queued", waiting: true },
     ]);
     handle.emit({ type: "turn.finished", outcome: "completed" });
     await programs.prompted(2, handle);
     expect(handle.prompts[1]).toBe("[Message from the brain] Keep it short");
+    expect(events(7).at(-1)?.event).toEqual({ kind: "message", id: "m-2", from: "brain", text: "Keep it short", delivery: "steered" });
     handBack(7, 42, [11, 12]);
     handle.emit({ type: "turn.finished", outcome: "completed" });
     expect((await ended(7)).kind).toBe("finished");

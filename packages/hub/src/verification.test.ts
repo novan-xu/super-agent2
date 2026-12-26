@@ -40,6 +40,7 @@ let sentBack: { readonly ticket: number; readonly note: string }[];
 let ticks: (() => void)[];
 let withWoodpecker: boolean;
 let allowanceMinutes: number | undefined;
+let signedOut: boolean;
 let movedRepositories: { readonly from: string; readonly to: string }[];
 
 const noDefaults: ChainDefaults = {
@@ -82,7 +83,9 @@ function open(): void {
     tickets,
     credentials,
     runners,
-    fetch: forge.fetch,
+    fetch: (input, init) => signedOut && String(input instanceof Request ? input.url : input).startsWith(fakeGitHubBase)
+      ? Promise.resolve(Response.json({ message: "Bad credentials" }, { status: 401 }))
+      : forge.fetch(input, init),
     gitHubBase: fakeGitHubBase,
     ...(allowanceMinutes === undefined ? {} : { firstAllowanceMinutes: allowanceMinutes }),
     ticker: (tick) => {
@@ -125,6 +128,7 @@ beforeEach(() => {
   wire = [];
   withWoodpecker = true;
   allowanceMinutes = undefined;
+  signedOut = false;
   movedRepositories = [];
   open();
 });
@@ -381,6 +385,7 @@ describe("a code pull request", () => {
     await poll();
     expect(current(ticket.id).state).toBe("verifying");
     expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting });
+    if (status !== "declined") expect(loopFailureOf(current(ticket.id))).toBeNull();
     expect(mergeCalls()).toEqual([]);
   });
 
@@ -690,9 +695,15 @@ describe("repository checks", () => {
     clock.advance(121 * 60_000);
     await poll();
     await poll();
+    expect(told.filter(({ ticket }) => ticket === first.id)).toHaveLength(1);
+    expect(told.filter(({ ticket }) => ticket === next.id)).toMatchObject([{ prompt: expect.stringContaining(ticketReference(first)) }]);
     const notices = told.filter(({ prompt }) => prompt.includes("wait behind"));
     expect(notices).toMatchObject([{ ticket: first.id, prompt: expect.stringContaining(ticketReference(next)) }]);
     expect(notices[0]?.prompt).toContain("offline since");
+    clock.advance(119 * 60_000);
+    await poll();
+    expect(told.filter(({ ticket }) => ticket === first.id)).toHaveLength(2);
+    expect(told.filter(({ ticket }) => ticket === next.id)).toHaveLength(2);
     runners.revoke("pc");
     await settle();
     const job = sent("backup");
@@ -879,7 +890,7 @@ describe("a conflict at merge time", () => {
     expect(sentBack[0]?.note).not.toContain("this is time");
     expect(current(ticket.id).verification).toMatchObject({ state: "conflict", conflictReturns: 4 });
     expect(current(ticket.id).round).toBe(0);
-    expect(told).toEqual([]);
+    expect(told.map((entry) => entry.notice)).toEqual([3, 4].map((times) => `工单 ${ticket.code.toUpperCase()} 已连续 ${times} 次退回给工作者（与目标分支冲突），大脑会去看原因`));
     pull.head = "y2";
     pull.mergeable = true;
     handBack(ticket.id);
@@ -1102,6 +1113,11 @@ describe("judging a pipeline", () => {
 
   it.each(["declined", "blocked", "skipped"])("keeps %s workflows halted", (state) => {
     expect(judge("abc", ["check"], { ...base, status: state, workflows: [flow("check", state)] }, ["check"])).toMatchObject({ kind: "waiting", wait: "halted" });
+  });
+
+  it.each(["declined", "blocked"])("treats a %s pipeline as ended even while its workflows read as pending", (status) => {
+    expect(judge("abc", ["check"], { ...base, status, workflows: [flow("check", "pending")] }, ["check"])).toMatchObject({ kind: "waiting", wait: "halted" });
+    expect(judge("abc", ["check"], { ...base, status, workflows: [] }, [])).toMatchObject({ kind: "waiting", wait: "halted" });
   });
 });
 
@@ -1347,5 +1363,147 @@ describe("a pipeline that runs far beyond the usual", () => {
     await settle();
     await after(7);
     expect(verification.waitedFor(ticket.id)).toEqual({ waited: 7 * minute, usual: 10 * minute, samples: 3, threshold: 30 * minute });
+  });
+});
+
+describe("a wait that does not end", () => {
+  const code = (ticket: Ticket) => ticket.code.toUpperCase();
+  const day = 60 * 24;
+
+  function ended(status: "blocked" | "declined", pull: number, head: string): Ticket {
+    woodpeckerRepository();
+    const ticket = verifying([pull + 100], pull, head, ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    pipeline(4, head, pull, status, [
+      ["check-macos", status],
+      ["check-windows", status],
+    ]).created = ago(0);
+    return ticket;
+  }
+
+  async function threeDays(): Promise<void> {
+    for (let passed = 0; passed < 3; passed += 1) await after(day);
+  }
+
+  it.each([
+    ["blocked", "流水线在等审批，还没有执行，大脑会决定怎么处理"],
+    ["declined", "流水线被拒绝执行，大脑会决定怎么处理"],
+  ] as const)("tells at once about a %s pipeline, lets it be guided and reminds with doubling", async (status, words) => {
+    forge.failing = /\/pipelines\/4\/config$/;
+    const ticket = ended(status, 50, "w1");
+    await settle();
+    expect(told.map((entry) => entry.notice)).toEqual([`工单 ${code(ticket)} 的${words}`]);
+    expect(told[0]?.prompt).toContain("guide_ticket");
+    await poll();
+    expect(told).toHaveLength(1);
+    const now = current(ticket.id);
+    expect(now).toMatchObject({ state: "verifying", round: 0, verification: { state: "waiting", waiting: "halted" } });
+    expect(loopFailureOf(now)).toMatchObject({ kind: "workflow", detail: expect.stringContaining("Pipeline #4") });
+    await threeDays();
+    expect(told).toHaveLength(4);
+    expect(told.slice(1).map((entry) => /notice (\d+)/.exec(entry.prompt)?.[1])).toEqual(["4", "5", "6"]);
+    expect(current(ticket.id)).toMatchObject({ state: "verifying", round: 0 });
+  });
+
+  it("resumes normal verification after approval without charging a round", async () => {
+    const ticket = ended("blocked", 55, "w5");
+    await settle();
+    running(4, "w5", 55);
+    await poll();
+    expect(loopFailureOf(current(ticket.id))).toBeNull();
+    pipeline(4, "w5", 55, "success", [["check-macos", "success"], ["check-windows", "success"]]);
+    await poll();
+    expect(current(ticket.id)).toMatchObject({ state: "merged", round: 0 });
+  });
+
+  it("keeps the same clock across external errors and reports the latest cause", async () => {
+    signedOut = true;
+    woodpeckerRepository();
+    const ticket = verifying([66], 56, "w6", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    await settle();
+    signedOut = false;
+    forge.failing = /^\/api\//;
+    await after(119);
+    expect(told).toEqual([]);
+    await after(1);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.prompt).toContain("What holds it (woodpecker):");
+    signedOut = true;
+    await after(120);
+    expect(told).toHaveLength(2);
+    expect(told[1]?.prompt).toContain("401");
+    expect(current(ticket.id)).toMatchObject({ state: "verifying", round: 0 });
+  });
+
+  it.each([
+    ["woodpecker", "读不到 Woodpecker 的结果", () => { forge.failing = /^\/api\//; }],
+    ["github", "暂时读不到 GitHub", () => { signedOut = true; }],
+  ] as const)("tells the brain when the %s wait does not end, again at each doubling, and not again after a restart", async (kind, words, broken) => {
+    woodpeckerRepository();
+    broken();
+    const ticket = verifying([60], 51, "w2", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    await settle();
+    await after(119);
+    expect(told).toEqual([]);
+    await after(1);
+    expect(told.map((entry) => entry.notice)).toEqual([`工单 ${code(ticket)} 的验证已停了 2 小时（${words}），大脑会先去看一眼`]);
+    expect(told[0]?.prompt).toContain(`What holds it (${kind}):`);
+    expect(told[0]?.prompt).toContain("tells you again at 4 hours");
+    await shut();
+    restart();
+    await settle();
+    expect(told).toHaveLength(1);
+    await threeDays();
+    expect(told).toHaveLength(4);
+    expect(current(ticket.id)).toMatchObject({ state: "verifying", round: 0, verification: { waiting: kind } });
+    expect(mergeCalls()).toEqual([]);
+  });
+
+  it("counts the wait afresh once a pipeline is seen again", async () => {
+    history(52);
+    verifying([61], 52, "w3", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    running(4, "w3", 52);
+    await settle();
+    signedOut = true;
+    await after(20);
+    signedOut = false;
+    await after(5);
+    signedOut = true;
+    await after(4);
+    await after(29);
+    expect(told.filter((entry) => entry.prompt.includes("What holds it"))).toEqual([]);
+    await after(1);
+    expect(told.filter((entry) => entry.prompt.includes("What holds it (github)"))).toHaveLength(1);
+  });
+
+  it("tells about a repository check that no machine takes", async () => {
+    withWoodpecker = false;
+    const ticket = verifying([62], 53, "w4", ["src/app.ts"]);
+    forge.file(repository, "w4", checkFile, JSON.stringify({ command: "node check.mjs" }));
+    await settle();
+    await after(120);
+    expect(told.map((entry) => entry.notice)).toEqual([`工单 ${code(ticket)} 的验证已停了 2 小时（等待仓库检查），大脑会先去看一眼`]);
+  });
+
+  it("reports a screenshot return from the third in a row, and counts again once screenshots pass", async () => {
+    const head = "f".repeat(40);
+    const ticket = verifying([63], 54, head, ["web/page.tsx"]);
+    forge.file(repository, head, uiConfigFile, '{"paths":["web/**"]}');
+    await settle();
+    for (let time = 2; time <= 3; time += 1) {
+      expect(told).toEqual([]);
+      handBack(ticket.id);
+      await settle();
+    }
+    expect(sentBack).toHaveLength(3);
+    expect(told.map((entry) => entry.notice)).toEqual([`工单 ${code(ticket)} 已连续 3 次退回给工作者（界面截图不合要求），大脑会去看原因`]);
+    expect(told[0]?.prompt).toContain("Hand in after screenshots at phone (390 px) and desktop (1440 px) widths.");
+    expect(current(ticket.id).round).toBe(0);
+    woodpeckerRepository();
+    tickets.change((writes) => {
+      writes.setPullRequest(ticket.id, 54, { en: "Done", zh: "做完了" }, { screenshots: { head, newViews: ["page"], images: (["phone", "desktop"] as const).map((width) => ({ view: "page", width, phase: "after", name: `page-${width}.png`, size: 50, mediaType: "image/png" })) } });
+      writes.move(ticket.id, "verifying");
+    });
+    await settle();
+    expect(database.connection.prepare("SELECT return_streaks FROM ticket_verifications WHERE ticket_id = ?").get(ticket.id)).toEqual({ return_streaks: "{}" });
   });
 });

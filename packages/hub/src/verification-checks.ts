@@ -8,9 +8,8 @@ import type { Runners } from "./runners.js";
 const Assignment = z.object({
   id: z.string(), ticket_id: z.number(), entry: z.number(), repository: z.string(), head: z.string(), machine: z.string(), assigned_at: z.number(), result: z.string().nullable(),
 });
-type Assignment = z.infer<typeof Assignment>;
 type Request = Omit<RunCheck, "type" | "id"> & { readonly entry: number; readonly preferred: string | null };
-type Status = { readonly kind: "waiting"; readonly reason: string; readonly assignment?: Assignment }
+type Status = { readonly kind: "waiting"; readonly reason: string }
   | { readonly kind: "finished"; readonly machine: string; readonly result: Extract<CheckResult, { state: "finished" }> };
 
 export function createVerificationChecks(database: HubDatabase, clock: Clock, runners: Runners | undefined, changed: (ticket: number) => void) {
@@ -99,7 +98,7 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
           return { kind: "finished", machine: assignment.machine, result };
         }
         const online = runners?.sendCheck(assignment.machine, { type: "check.run", ...request, id: assignment.id });
-        return { kind: "waiting", reason: online ? `Waiting for the check on ${assignment.machine}` : `Waiting for ${assignment.machine} to reconnect with its check${offline(assignment.machine)}`, assignment };
+        return { kind: "waiting", reason: online ? `Waiting for the check on ${assignment.machine}` : `Waiting for ${assignment.machine} to reconnect with its check${offline(assignment.machine)}` };
       }
       const held = active.get(request.repository);
       if (held !== undefined) {
@@ -118,11 +117,11 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
         return { kind: "waiting", reason: `Waiting for an available runner with ${request.repository}${notes}` };
       }
       const id = randomUUID();
-      const assignment = { id, ticket_id: request.ticket, entry, repository: request.repository, head: request.head, machine: selected.name, assigned_at: clock.now(), result: null };
-      store.run(id, request.ticket, entry, request.repository, request.head, selected.name, assignment.assigned_at);
+      store.run(id, request.ticket, entry, request.repository, request.head, selected.name, clock.now());
       runners?.sendCheck(selected.name, { type: "check.run", ...request, id });
-      return { kind: "waiting", reason: `Waiting for the check on ${selected.name}`, assignment };
+      return { kind: "waiting", reason: `Waiting for the check on ${selected.name}` };
     },
+    holder: (repository: string) => Assignment.optional().parse(active.get(repository)),
     offline,
     behind: (repository: string, holder: number): number[] => queued.all(repository).map((row) => Number(row["id"])).filter((id) => id !== holder),
     cancelRetired: () => {

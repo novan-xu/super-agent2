@@ -11,12 +11,13 @@ import {
   type GeneratedText,
   mergedIssueNumbers,
   openIssueNumbers,
+  pipelineNeedsDecision,
   readCheck,
   Revision,
   uiConfigFile,
   type Ticket,
   VerificationRule,
-  type VerificationWait,
+  VerificationWait,
   type VerifiedPipeline,
   type VerifiedWorkflow,
 } from "@super-agent2/protocol";
@@ -38,7 +39,7 @@ import { decisionReport, tail } from "./reports.js";
 import type { TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { invalidUiConfig, screenshotProblem, touchesUi, uiPaths } from "./ui-verification.js";
-import { closedIssuesOf, closesOf, logsOf, type StepLog, VerificationRow } from "./verification-record.js";
+import { closedIssuesOf, closesOf, logsOf, returnStreaksOf, type StepLog, VerificationRow } from "./verification-record.js";
 import { createVerificationChecks } from "./verification-checks.js";
 import type { Runners } from "./runners.js";
 import { createWoodpeckerApi, type Pipeline, pipelinePageSize, type PipelineSummary, type PipelineWorkflow, type WoodpeckerApi } from "./woodpecker.js";
@@ -202,6 +203,10 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
     });
     return { kind: "red", workflows, failed: listed, reason: `Pipeline #${pipeline.number} on ${short(head)} failed: ${said.join("; ")}${pipeline.errors === null ? "" : `. Errors: ${pipeline.errors}`}` };
   }
+  if (pipelineNeedsDecision(pipeline.status)) {
+    const ended = pipeline.status === "blocked" ? "is blocked until somebody approves it in Woodpecker" : "was declined in Woodpecker and will not run";
+    return { kind: "waiting", wait: "halted", workflows, reason: `Pipeline #${pipeline.number} on ${short(head)} ${ended}` };
+  }
   const missing = expected.filter((name) => !config.includes(name));
   if (missing.length > 0) {
     return { kind: "waiting", wait: "halted", workflows, reason: `Pipeline #${pipeline.number} was built without ${missing.join(", ")}, which the head defines` };
@@ -275,12 +280,20 @@ const columns = [
   "wait_since",
   "notice_key",
   "notice_count",
+  "stall_entry",
+  "stall_since",
+  "stall_count",
+  "return_streaks",
 ] as const;
 
 const IdRow = z.object({ ticket_id: z.number().int() });
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
 const pipelinePages = 5;
+const returnsBeforeNotice = 3;
+const unstalled = { stall_entry: null, stall_since: null, stall_count: 0 } as const;
+
+type ReturnKind = "batch" | "conflict" | "screenshots" | "wave" | "instructions";
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -387,6 +400,97 @@ export function createVerification(options: VerificationOptions): VerificationSe
     }
     save(ticket.id, { told: key });
     options.report(report);
+  };
+
+  const returned = (ticket: Ticket, kind: ReturnKind, why: string) => {
+    const row = rowOf(ticket.id);
+    if (closed || row === undefined) return;
+    const streaks = returnStreaksOf(row);
+    const times = (streaks[kind] ?? 0) + 1;
+    save(ticket.id, { return_streaks: JSON.stringify({ ...streaks, [kind]: times }) });
+    if (times < returnsBeforeNotice) return;
+    tell(ticket.id, text("notice.returnedAgain", { ticket: ticket.code, times, why: text(`verification.returned.${kind}`) }), [
+      `[hub] ${described(ticket)} has gone back to its worker ${times} times in a row for the same kind of reason, and none of these returns counts as a guided round.`,
+      `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}. The latest reason: ${why}`,
+      "Nothing failed, and the worker has it again. Find out why it keeps coming back: use read_ticket, and message_worker if the worker needs something spelled out. If something outside the worker causes it, such as other merges arriving faster than it can update, tell the owner what would break the cycle.",
+      "Tell the owner briefly in Chinese.",
+    ].join("\n"));
+  };
+
+  const passed = (id: number, kind: ReturnKind) => {
+    const row = rowOf(id);
+    if (row === undefined) return;
+    const { [kind]: streak, ...others } = returnStreaksOf(row);
+    if (streak !== undefined) save(id, { return_streaks: JSON.stringify(others) });
+  };
+
+  const checkContext = (repository: string, id: number): string[] => {
+    const holder = checks.holder(repository);
+    if (!holder) return [];
+    const { machine } = holder;
+    const details = holder.ticket_id === id
+      ? checks.behind(repository, id).flatMap((other) => tickets.reference(other) ?? [])
+      : [];
+    return [
+      holder.ticket_id === id
+        ? `This repository runs one check at a time${details.length === 0 ? "." : `, so these tickets wait behind this one: ${details.join(", ")}.`}`
+        : `The current check belongs to ticket ${tickets.reference(holder.ticket_id) ?? holder.ticket_id}.`,
+      ...(checks.offline(machine) === "" ? [] : [`If ${machine} will not come back, ask the owner to revoke it in machine settings to free the check.`]),
+    ];
+  };
+
+  const stalled = (id: number) => {
+    const ticket = tickets.get(id);
+    const row = rowOf(id);
+    if (closed || ticket?.state !== "verifying" || row === undefined) return;
+    if (row.state === "failed") {
+      save(id, { ...unstalled, return_streaks: "{}" });
+      return;
+    }
+    if (row.waiting === "pipeline" || row.waiting === "workflows") {
+      save(id, unstalled);
+      return;
+    }
+    const kind = row.state === "conflict" ? "conflict" : VerificationWait.nullable().catch(null).parse(row.waiting);
+    if (kind === null) return;
+    const now = clock.now();
+    const entry = entryOf(id);
+    if (row.stall_since === null || row.stall_entry !== entry) {
+      save(id, { stall_entry: entry, stall_since: now, stall_count: 0 });
+      return;
+    }
+    const waited = now - row.stall_since;
+    const threshold = kind === "check" || ticket.repository === null ? firstAllowance : thresholdOf(times.usual(ticket.repository), firstAllowance);
+    const due = noticesDue(waited, threshold);
+    if (due <= row.stall_count) return;
+    save(id, { stall_count: due });
+    const what = kind === "conflict" ? text("verification.returned.conflict") : text(`verification.wait.${kind}`, { commit: row.head === null ? "" : short(row.head) });
+    tell(id, text("notice.verificationStalled", { ticket: ticket.code, waited: durationChinese(waited), what }), [
+      `[hub] ${described(ticket)} has waited ${durationWords(waited)} in verifying, and its verification cannot go on by itself yet. This is notice ${due} for this wait.`,
+      `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}${row.head === null ? "" : `, head ${row.head}`}, branch ${ticket.branch ?? "(none)"}.`,
+      `What holds it (${kind}): ${row.reason ?? "no reason was recorded"}`,
+      ...(kind === "check" && ticket.repository !== null ? checkContext(ticket.repository, id) : []),
+      "Nothing is decided from the time: the ticket stays verifying, nothing failed and no guided round is counted. The hub keeps checking and goes on by its rules as soon as the cause is gone.",
+      `Find the cause and use the smallest fix. A sign-in, setting or outage that you cannot repair is for the owner.${kind === "halted" && pipelineNeedsDecision(ticket.verification?.pipeline?.status) ? " Ask the owner about approval or call guide_ticket if the worker needs to make a change." : ""} Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.`,
+      "Tell the owner briefly in Chinese what it waits for.",
+      `If it still waits, the hub tells you again at ${durationWords(threshold * 2 ** due)} of waiting.`,
+    ].join("\n"));
+  };
+
+  const pipelineEnded = (ticket: Ticket, entry: number, head: string, pipeline: VerifiedPipeline, status: "blocked" | "declined", reason: string) => {
+    tellOnce(
+      ticket,
+      `${status}:${entry}:${head}:${pipeline.number}`,
+      text(status === "blocked" ? "notice.pipelineBlocked" : "notice.pipelineDeclined", { ticket: ticket.code }),
+      [
+        `[hub] ${reason}, so ${described(ticket)} cannot be verified by it.`,
+        `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}, head ${head}, branch ${ticket.branch ?? "(none)"}; pipeline ${pipeline.url}.`,
+        status === "blocked"
+          ? "Tell the owner in Chinese that it needs their approval in Woodpecker; once approved, verification goes on by itself. If the pipeline should not run as it is, call guide_ticket to send the worker back with a concrete change."
+          : "Tell the owner in Chinese. Call guide_ticket to send the worker back with a concrete change, or restart the pipeline in Woodpecker if the owner wants it run after all.",
+        "The ticket stays verifying and nothing failed by itself. Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.",
+      ].join("\n"),
+    );
   };
 
   const bothSides = async (gitHub: GitHubApi, ticket: Ticket, head: string, base: string): Promise<string> => {
@@ -564,8 +668,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
         return { kind: "waiting", wait: "pipeline", reason: `Woodpecker has no pipeline for the head ${short(head)} yet; the head defines ${names.join(", ")}`, pipeline: null, workflows: [] };
       }
       const pipeline = await woodpecker.pipeline(known.id, summary.number);
-      const config = await woodpecker.config(known.id, summary.number);
-      const shown: VerifiedPipeline = { number: pipeline.number, url: woodpecker.pipelineUrl(known.id, pipeline.number) };
+      const config = pipelineNeedsDecision(pipeline.status) ? [] : await woodpecker.config(known.id, summary.number);
+      const shown: VerifiedPipeline = { number: pipeline.number, url: woodpecker.pipelineUrl(known.id, pipeline.number), status: pipeline.status };
       const evidence = judge(head, names, pipeline, config);
       if (evidence.kind === "green") {
         if (pipeline.created !== null && pipeline.finished !== null) {
@@ -876,6 +980,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
     };
     if (outcome.ok) {
       save(ticket.id, { conflict_returns: returns, reason: `The pull request conflicts with ${base} at ${short(head)}; it went back to the worker, time ${returns}` });
+      returned(ticket, "conflict", `The pull request conflicts with ${base} at ${short(head)}; ${files}`);
       return;
     }
     save(ticket.id, { reason: `The pull request conflicts with ${base} at ${short(head)}, and it could not go back to the worker: ${outcome.reason}` });
@@ -885,6 +990,28 @@ export function createVerification(options: VerificationOptions): VerificationSe
       text("notice.verificationFailed", { ticket: ticket.code }),
       `[hub] The pull request #${ticket.pullRequest ?? 0} of ${described(ticket)} conflicts with ${base} at ${head}, and it could not go back to its worker: ${outcome.reason}. Tell the owner in Chinese what happened.`,
     );
+  };
+
+  const returnBatch = (ticket: Ticket, note: string) => {
+    if (closed || tickets.get(ticket.id)?.state !== "verifying") return;
+    const result = options.sendBack?.(ticket.id, `${note} Update and hand back the same batch pull request #${ticket.pullRequest ?? 0}.`, {
+      en: note, zh: "请在同一合并请求中更新批次。",
+    });
+    if (!result?.ok) wait(ticket.id, "github", `${note} It could not go back to the worker: ${result?.reason ?? "the hub has no worker service"}.`);
+    else returned(ticket, "batch", note);
+  };
+
+  const batchBaseProblem = async (ticket: Ticket, gitHub: GitHubApi, repository: string, pull: PullRequestState): Promise<string | undefined> => {
+    const repo = await gitHub.repository(repository);
+    if (!repo) throw new Error("Missing batch repository");
+    if (pull.headRef !== ticket.branch || !inRepository(pull.headRepository, repository, pull) || pull.base !== repo.default_branch) {
+      return `The batch must merge ${ticket.branch} into ${repo.default_branch} in ${repository}.`;
+    }
+    const base = await gitHub.commit(repository, repo.default_branch);
+    if (!base) throw new Error("Missing default branch");
+    const relation = await gitHub.compare(repository, base, pull.head);
+    if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
+    return relation === "behind" || relation === "diverged" ? `Merge the latest ${pull.base} at ${base}, resolve conflicts and run the full check again.` : undefined;
   };
 
   const mergingBatches = new Set<string>();
@@ -937,22 +1064,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const method = methodOf(await gitHub.mergeMethods(repository));
     const references = await gitHub.closingIssues(repository, number);
     if (ticket.closingBatch) {
-      const repo = await gitHub.repository(repository);
-      if (!repo) throw new Error("Missing batch repository");
-      const base = await gitHub.commit(repository, repo.default_branch);
-      if (!base) throw new Error("Missing default branch");
-      const returnBatch = (note: string) => {
-        const result = options.sendBack?.(ticket.id, `${note} Update and hand back the same batch pull request #${number}.`, {
-          en: note, zh: "请在同一合并请求中更新批次。",
-        });
-        if (!result?.ok) wait(ticket.id, "github", note);
-      };
-      if (fresh.headRef !== ticket.branch || !inRepository(fresh.headRepository, repository, fresh) || fresh.base !== repo.default_branch) {
-        return returnBatch(`The batch must merge ${ticket.branch} into ${repo.default_branch} in ${repository}.`);
-      }
       const missing = outstanding(ticket).filter((issue) => !references.includes(issue));
       for (const issue of missing) {
-        if ((await gitHub.issue(repository, issue))?.state !== "closed") return returnBatch(`Include Closes #${issue} and every other open batch issue.`);
+        if ((await gitHub.issue(repository, issue))?.state !== "closed") return returnBatch(ticket, `Include Closes #${issue} and every other open batch issue.`);
       }
       const integrated = tickets.get(ticket.closingBatch.lastLane)?.lane?.merged;
       if (!integrated) throw new Error("Missing integrated batch commit");
@@ -960,14 +1074,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
         const result = await gitHub.compare(repository, integrated, head);
         if (result === "unknown") throw new Error("Cannot compare the last integrated commit with the batch head");
         if (result !== "ahead" && result !== "identical") {
-          return returnBatch(`Restore the integrated changes at ${integrated} and run the full check again.`);
+          return returnBatch(ticket, `Restore the integrated changes at ${integrated} and run the full check again.`);
         }
       }
-      const relation = await gitHub.compare(repository, base, head);
-      if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
-      if (relation === "behind" || relation === "diverged") {
-        return returnBatch(`Merge the latest ${fresh.base} at ${base}, resolve conflicts and run the full check again.`);
-      }
+      const problem = await batchBaseProblem(ticket, gitHub, repository, fresh);
+      if (problem !== undefined) return returnBatch(ticket, problem);
       if (closed || tickets.get(ticket.id)?.state !== "verifying") return;
     }
     const candidates = outstanding(ticket).filter((issue) => references.includes(issue));
@@ -1013,6 +1124,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `${prefix} ${problem} Hand in the same pull request again with the corrected screenshots or UI declaration.`,
       { en: `${prefix} ${problem}`, zh: text("verification.screenshotsReturned") });
     wait(ticket.id, "screenshots", outcome?.ok === true ? `${prefix} ${problem}` : `${problem} The hand-in could not be returned: ${outcome?.reason ?? "the hub has no worker service"}.`);
+    if (outcome?.ok === true) returned(ticket, "screenshots", problem);
   };
 
   const repositoryCheck = async (ticket: Ticket, repository: string, pull: PullRequestState, entry: number, gitHub: GitHubApi, promised: boolean): Promise<VerificationRule | undefined> => {
@@ -1055,19 +1167,6 @@ export function createVerification(options: VerificationOptions): VerificationSe
       return undefined;
     }
     wait(id, "check", outcome.reason, { rule: "check" });
-    if (outcome.assignment !== undefined) {
-      const elapsed = clock.now() - outcome.assignment.assigned_at;
-      if (elapsed >= firstAllowance) {
-        const { machine } = outcome.assignment;
-        const away = checks.offline(machine);
-        const behind = checks.behind(repository, id).map((other) => tickets.reference(other)).filter((reference) => reference !== undefined);
-        tellOnce(ticket, `check-long:${outcome.assignment.id}`, text("notice.checkLong", { ticket: ticket.code, machine }), [
-          `[hub] The repository check for ${described(ticket)} on ${machine}${away} is still waiting after ${durationWords(elapsed)}. The result is pending and the hub will keep waiting.`,
-          `${repository} runs one check at a time${behind.length === 0 ? "" : `, so these tickets wait behind this one: ${behind.join(", ")}`}.`,
-          ...(away === "" ? [] : [`If ${machine} will not come back, ask the owner to revoke it in 设置 › 机器; that frees the check for another machine.`]),
-        ].join("\n"));
-      }
-    }
     return undefined;
   };
 
@@ -1115,8 +1214,10 @@ export function createVerification(options: VerificationOptions): VerificationSe
       const note = `This repository's open wave is pull request #${open.pullRequest} on branch ${open.branch}. Put your work on ${open.branch}, add a "Closes #<number>" line to #${open.pullRequest} for each issue it resolves, close #${pull.number}, and hand in #${open.pullRequest}.`;
       const outcome = options.sendBack?.(id, note, { en: `The pull request is not the wave's pull request #${open.pullRequest}; it went back to the worker`, zh: text("verification.waveReturned", { pull: open.pullRequest }) });
       save(id, { entry, head: pull.head, rule: "github-checks", state: "waiting", waiting: "wave", reason: outcome?.ok === true ? note : `${note} It could not go back to the worker: ${outcome?.reason ?? "the hub has no worker service"}.`, ...unwatched });
+      if (outcome?.ok === true) returned(ticket, "wave", note);
       return;
     }
+    passed(id, "wave");
     const wave = waves.join(repository, pull.headRef, pull.number, id);
     const known = rowOf(id);
     if (known === undefined || known.head !== pull.head || known.entry !== entry) {
@@ -1131,9 +1232,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
       const note = `Pull request #${pull.number} changes the project's instruction files: ${touched.join(", ")}. Restore each to its version on ${pull.base} (for example git checkout origin/${pull.base} -- <path>, and bring back a deleted or renamed file under its old name), push, and hand in the same pull request. These files may change only when one of the issues the pull request closes has the line "${instructionAllowance}".`;
       const outcome = options.sendBack?.(id, note, { en: `The pull request changes ${touched.join(", ")}; it went back to the worker`, zh: text("verification.instructionsReturned") });
       wait(id, "instructions", outcome?.ok === true ? note : `${note} It could not go back to the worker: ${outcome?.reason ?? "the hub has no worker service"}.`, { rule: "github-checks" });
+      if (outcome?.ok === true) returned(ticket, "instructions", note);
       return;
     }
     if (closed || tickets.get(id)?.state !== "verifying") return;
+    passed(id, "instructions");
     const row = rowOf(id);
     if (row === undefined) return;
     if (row.skip_at !== null) {
@@ -1262,6 +1365,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (!skipping && row.state === "conflict") {
       return;
     }
+    if (ticket.closingBatch && row.state !== "failed") {
+      const problem = await batchBaseProblem(ticket, gitHub, repository, pull);
+      if (closed || tickets.get(id)?.state !== "verifying") return;
+      if (problem !== undefined) return returnBatch(ticket, problem);
+    }
     let changed: Promise<ChangedFile[]> | undefined;
     const changedFiles = () => changed ??= gitHub.files(repository, number);
     let level = row.level;
@@ -1288,6 +1396,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
         return;
       }
     }
+    passed(id, "screenshots");
     const promised = promisedCheck.get(id, ticket.branch) !== undefined;
     let rule: VerificationRule;
     let mergeReason: string | null = null;
@@ -1319,6 +1428,10 @@ export function createVerification(options: VerificationOptions): VerificationSe
           });
           if (watched) {
             overrun(ticket, repository, pull.head, entry, outcome, since);
+          }
+          const status = outcome.pipeline?.status;
+          if (outcome.wait === "halted" && outcome.pipeline !== null && pipelineNeedsDecision(status)) {
+            pipelineEnded(ticket, entry, pull.head, outcome.pipeline, status, outcome.reason);
           }
           return;
         }
@@ -1389,6 +1502,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
       } catch {
         return;
       }
+    }
+    try {
+      stalled(id);
+    } catch {
+      return;
     }
   };
 

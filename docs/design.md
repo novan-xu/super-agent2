@@ -564,7 +564,7 @@ The database, page routes, runner messages and folder paths use the stable inter
 7. **Merge.**
    Automatic when the rules pass.
    A conflict at merge time goes back to the worker, every time it is found.
-   It is never a failure and never counts as a guided round; the ticket says how many times it went back.
+   It is never a failure and never counts as a guided round; the ticket says how many times it went back, and the brain is told from the third time in a row.
    The hub closes the issues the pull request closes, as GitHub lists them.
 8. **Continue.**
    When issues of the chain are still open, the hub resumes the same worker, in the same session and the same folder, on a new branch from the updated default branch, and tells it what merged and what remains.
@@ -1030,6 +1030,7 @@ Only one follow-up to the same original work can be open at a time because follo
 For a batch the hub verifies one pull request from the integration branch to the default branch.
 The closing worker supplies screenshots for the combined diff at that head using the usual UI rules.
 Before merging, the hub checks the branch pair, coverage of all open batch issues and inclusion of the current default branch.
+The hub also compares the default branch with the head as soon as the closing work is handed in, and again while it waits for CI, so a stale base goes back without waiting for the pipeline.
 A conflict or stale base goes back to the closing worker without consuming a guided round.
 The hub serializes final merge attempts for batches in the same repository so the next merge sees any new base.
 
@@ -1062,7 +1063,8 @@ The hub keeps one assignment per repository across reconnects and restarts, and 
 A temporary disconnection preserves a current check.
 Revoking a machine releases its unfinished checks and wakes tickets waiting for those repositories.
 The hub also releases a superseded check while its runner is offline and requests cancellation when it reconnects.
-The hub sends a notice after the first-time allowance if an assigned check is still pending, including the offline time when known and the tickets waiting behind it.
+The hub tells the brain after the first-time allowance even if no runner has taken the check, then again each time the wait doubles.
+For an assigned check, the reminder names the machine, when it went offline if known and which tickets are waiting behind the check.
 A nonzero command exit or invalid declaration enters the guided failure loop as a repository check failure.
 The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
 The ticket page shows the rule that applied.
@@ -1078,12 +1080,26 @@ The hub returns an incomplete UI hand-in to the same worker and pull request wit
 Once the screenshots are present, the usual CI rule applies.
 The topic's merge report and the ticket page show the screenshots by pull request, view and width, with each before image beside its after image.
 
-Nothing in verification is decided from time, and a pipeline that never reports leaves the ticket verifying.
+Waiting time alone never fails a ticket, even if the pipeline never reports.
 The hub does not leave it unnoticed: it records how long each repository's pipelines took when they ended green (Woodpecker's own creation and finish times, so waiting for an agent counts) and takes the median of the 15 most recent as the usual.
 When a ticket's pipeline for its head, or the wait for one to appear, reaches three times the usual, the hub tells the brain with what Woodpecker says at that moment, and again at each doubling of the wait.
 A repository with fewer than three green runs uses a first-time allowance instead, `HUB_FIRST_PIPELINE_ALLOWANCE_MINUTES`, 120 by default.
 The brain looks without interrupting and steps in only when the look finds a real problem.
 The notice changes no state: nothing fails, no round is counted, nothing is cancelled.
+
+The hub uses the same doubling schedule for other waits in verification.
+These include a halted pipeline, an unreachable service, a repository check, a refused merge, unfinished work after a merge, a closed pull request, a conflict, a return that could not reach the worker and contributor checks with an unknown conclusion.
+The repository check uses the first-time allowance, since pipeline times say nothing about it.
+The wait is counted from the first check that found it for that hand-in, even if the cause or head changes.
+When the hub resumes watching for a pipeline or following its progress, the pipeline's own notices take over.
+
+When Woodpecker reports `blocked` or `declined`, the hub immediately tells the brain and leaves the ticket verifying.
+The brain can use `guide_ticket` to request a change within the usual round limit.
+If the owner approves or restarts the pipeline, verification continues automatically.
+
+The hub counts returns for a stale or incomplete batch pull request, a conflict, screenshots, the wrong wave pull request and changed instruction files separately from guided rounds.
+Starting with the third return of one kind, the hub tells the brain the latest reason each time.
+A screenshot, wave or instruction-file count starts again when a hand-in passes that check, and every count starts again when the rules turn red or the chain moves to its next pull request.
 
 ## Contributor repositories
 
@@ -1332,6 +1348,7 @@ A message may be attachments alone.
   It hands a file on to a worker by its attachment id, as material of a task ticket or with a message.
 - A file sent to a worker travels to its machine over the runner's link, in parts the runner asks for, and lands in the ticket's folder outside the worktree, so it is never committed by accident.
   A message for a worker whose machine is away is kept by the hub and given again whenever the machine comes back, until the worker has it.
+  A message the runner holds for the worker's next turn is marked on the ticket page as not yet with the worker.
 - A download is always a download: served as an attachment, with `nosniff` and a sandbox, and an image is shown as an image only for the types every browser and program read as images.
 - Nothing is pruned.
 
@@ -1801,6 +1818,7 @@ Only the owner decides whether to take either action.
 - The hub records offline queue, stalled batch and repeated batch error notices so polling and restarts do not repeat them.
   A new attempt or disconnection, a different set of blocked lanes or a failure after recovery can trigger a fresh notice.
 - Regular ticket events, including merges, failures, stops, deliveries and deployments, go straight to the ticket's topic and appear in that topic's stream.
+  These include a verification wait that goes on, at each doubling, a blocked or declined pipeline, and repeated returns to a worker (see [Verification rules](#verification-rules)).
   An older ticket without a topic first inherits one from its repair lineage or a predecessor it waits for.
   If neither provides a topic, the first event creates one named after the ticket.
 - Hub notices without a ticket, such as new-model notices, go to a shared System topic created on first use in 日常.
