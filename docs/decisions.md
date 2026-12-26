@@ -6077,6 +6077,41 @@ Assuming a valid account from the installed executable could route a job to a si
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
 
+## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
+
+- **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
+  A worker message takes the send id as its message id.
+  A transfer entry stores it in `transfer_entries.send_id`.
+  The hub answers a known id with the same content with the first result and refuses it with different content, before it checks whether the ticket still has a worker or the files are still free.
+  The content of a worker message is its ticket, sender, text and files, and that of a transfer entry is its text and files.
+  Both requests wait at most 20 seconds for an answer.
+- **Why** — A retry after a lost reply must not instruct a worker twice or make a second entry, and it must succeed even if the ticket or the files have moved on since the first send.
+- **Other options** — A separate table of send ids would outlive a deleted transfer entry, but would then answer a later send with an entry the owner can no longer see.
+  Keeping attachments across a reload would let a send with files be retried after one, and belongs to the composer's draft handling.
+
+## 2026-12-26 — Rolling back a failed program update, and retrying a failed runner update (#784)
+
+- **Chosen** — Before an npm update the runner renames the installed package aside, and npm installs into the empty place.
+  A failure renames it back.
+  When Windows refuses the rename, the package is left as it is and that pass reports a failure.
+- **Why** — A rename either moves the whole folder or nothing, and it works while an executable inside is running.
+  Deleting and copying back removed part of the package and then failed.
+- **Other options** — Copy a backup and repair the package file by file, or kill the processes that hold it, which could end the owner's own sessions.
+
+- **Chosen** — A newly installed npm package must answer `--version`, or the previous one is restored.
+  Vendor launchers were already checked this way.
+- **Why** — An npm run can succeed and leave a program that does not start, for instance when its platform package is missing.
+- **Other options** — Trust npm's exit code, as before.
+
+- **Chosen** — The runner waits up to 30 seconds for its own probes and allowance readings of a program to exit, and skips that update when one is still running.
+  Worker and brain sessions are not tracked.
+- **Why** — Updates already start only while no worker runs, and the rename tolerates a running executable.
+- **Other options** — Track every process the adapters start.
+
+- **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
+- **Why** — An hour is the interval the updater already used to accept another attempt.
+- **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
 ## 2026-12-26 — Worker messages and file requests survive a turn's end and a dropped link (#781)
 
 This extends "A file for a worker lands outside its worktree, and a message waits for an absent machine" of 2026-11-17.
