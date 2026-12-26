@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createWriteStream, existsSync } from "node:fs";
-import { access, cp, lstat, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { access, cp, lstat, mkdtemp, readdir, readFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
 import { gt, valid } from "semver";
+import { discard, move, present, RestoreFailed } from "./program-restore.js";
 import { macRelease, macVendorProblem, macVendors, type MacRelease } from "./mac-releases.js";
 import { browserHelpers, claudeRoute, storeProducts, storeRoute, unnamedRelease, type WindowsRouteTools } from "./windows-app-routes.js";
 
@@ -309,12 +310,25 @@ async function swapFolder(location: string, backup: string, replace: () => Promi
     await verify();
   } catch (error) {
     try {
-      await rm(location, { recursive: true, force: true });
-      await rename(backup, location);
+      if (await present(location)) await move(location, join(dirname(backup), "failed"));
+      await move(backup, location);
     } catch (recovery) {
-      throw new Error(`${String(error)}; restoring the previous version failed, a copy is kept at ${backup}: ${String(recovery)}`);
+      throw new RestoreFailed(error, recovery, backup);
     }
     throw error;
+  }
+}
+
+async function withWorkFolder(location: string, work: (folder: string) => Promise<void>): Promise<void> {
+  const folder = await mkdtemp(join(dirname(location), ".sa2-update-"));
+  let kept = false;
+  try {
+    await work(folder);
+  } catch (error) {
+    kept = error instanceof RestoreFailed;
+    throw error;
+  } finally {
+    if (!kept) await discard(folder);
   }
 }
 
@@ -393,10 +407,8 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   const installMac = async (app: DesktopApp, release: MacRelease) => {
     await stillClosed(app);
     const vendor = app.source.kind === "mac" ? macVendors[app.program] : undefined;
-    const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-    const backup = join(folder, "previous.app");
-    let recovering = false;
-    try {
+    await withWorkFolder(app.location, async (folder) => {
+      const backup = join(folder, "previous.app");
       const file = join(folder, "download.zip");
       await download(system, release.url, file, release.sha512, vendor ? "error" : "follow");
       const unpacked = join(folder, "new");
@@ -421,19 +433,15 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         await rename(fresh, app.location);
         if (await plist(app.location, "CFBundleShortVersionString") !== release.version) throw new Error("The new app cannot be read");
       } catch (error) {
-        recovering = true;
         try {
           if (system.exists(app.location)) await rename(app.location, join(folder, "failed.app"));
           await rename(backup, app.location);
-          recovering = false;
         } catch (recovery) {
-          throw new Error(`Restoring the previous version failed, a copy is kept at ${backup}: ${String(recovery)}`);
+          throw new RestoreFailed(error, recovery, backup);
         }
         throw error;
       }
-    } finally {
-      if (!recovering) await rm(folder, { recursive: true, force: true });
-    }
+    });
   };
   const route = (app: DesktopApp): DesktopAppRoute | undefined => {
     const source = app.source;
@@ -474,8 +482,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
           await stillClosed(app);
           const before = await team(app.location);
           if (before === undefined) throw new Error(`${app.name} is not signed by a known team, so it is not replaced`);
-          const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-          try {
+          await withWorkFolder(app.location, async (folder) => {
             const backup = join(folder, basename(app.location));
             await system.run("/usr/bin/ditto", [app.location, backup], { timeout: installTimeout });
             try {
@@ -484,13 +491,15 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
               const after = await team(app.location);
               if (after !== before) throw new Error(`The new version is signed by ${after ?? "nobody"} instead of ${before}`);
             } catch (error) {
-              if (system.exists(app.location)) await rename(app.location, join(folder, "failed"));
-              await rename(backup, app.location);
+              try {
+                if (system.exists(app.location)) await rename(app.location, join(folder, "failed"));
+                await rename(backup, app.location);
+              } catch (recovery) {
+                throw new RestoreFailed(error, recovery, backup);
+              }
               throw error;
             }
-          } finally {
-            await rm(folder, { recursive: true, force: true });
-          }
+          });
         },
       };
     }
@@ -502,8 +511,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
           await stillClosed(app);
           const before = await signer(app.executable);
           if (before === "") throw new Error(`${app.name} is not signed by its publisher, so it is not replaced`);
-          const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-          try {
+          await withWorkFolder(app.location, async (folder) => {
             await swapFolder(app.location, join(folder, "previous"), async () => {
               await system.run("winget", ["upgrade", ...args, "--silent", "--scope", "user", "--accept-package-agreements"], { timeout: installTimeout })
                 .catch((error: unknown) => { throw elevationProblem(error); });
@@ -511,9 +519,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
               const after = await signer(app.executable);
               if (after !== before) throw new Error(`The new version is signed by ${after || "nobody"} instead of ${before}`);
             });
-          } finally {
-            await rm(folder, { recursive: true, force: true });
-          }
+          });
         },
       };
     }
@@ -532,8 +538,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         const chosen = release;
         if (mac) return installMac(app, { ...chosen, url: `${source.url}${chosen.file}` });
         await stillClosed(app);
-        const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-        try {
+        await withWorkFolder(app.location, async (folder) => {
           const file = join(folder, chosen.file);
           await download(system, `${source.url}${chosen.file}`, file, chosen.sha512);
           const before = await signer(app.executable);
@@ -543,9 +548,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
           }, async () => {
             if (!system.exists(app.executable)) throw new Error("The installer did not leave a working app");
           });
-        } finally {
-          await rm(folder, { recursive: true, force: true });
-        }
+        });
       },
     };
   };

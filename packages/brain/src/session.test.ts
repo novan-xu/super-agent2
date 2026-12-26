@@ -1461,7 +1461,7 @@ describe("topic corrections across the brain link", () => {
     expect(redirected.conversation.id).toBe(destination.id);
     expect(redirected.turns.map((turn) => turn.conversation)).toEqual([destination.id, destination.id, destination.id]);
     expect(hub.conversations.list().map(({ id }) => id)).toEqual([destination.id]);
-    expect(hub.conversations.topics.search("Monday", source.id, Number.MAX_SAFE_INTEGER, 5).messages)
+    expect((await hub.conversations.topics.search("Monday", source.id, Number.MAX_SAFE_INTEGER, 5)).messages)
       .toEqual(expect.arrayContaining([expect.objectContaining({ topic: destination.id })]));
 
     combined.handle.emit({ type: "session", session: "combined" });
