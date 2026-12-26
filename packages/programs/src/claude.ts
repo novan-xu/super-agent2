@@ -391,6 +391,8 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
     env: { ...claudeEnvironment(settings.environment, options.tools?.token ?? null), ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [extraMcpVariable(index), server.token])) },
     onMessage: onOutput,
     tree: settings.processTree === true,
+    termination: settings.termination,
+    log: settings.log,
   });
 
   void child.exited.then((exit) => {

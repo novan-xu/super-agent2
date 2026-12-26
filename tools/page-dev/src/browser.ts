@@ -1180,7 +1180,10 @@ const views = {
     ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     prepare: openAggregateOnPhone,
-    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image"),
+    after: async (page, width, { deliveredPreview }) => {
+      await settleDiagrams(page);
+      await showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image");
+    },
   },
   "ticket-preview": {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
@@ -1458,11 +1461,17 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
   });
 }
 
-async function checkDiagrams(page: Page) {
+async function settleDiagrams(page: Page) {
   const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
   const images = message.locator(".diagram-preview img");
   await images.nth(1).waitFor();
   await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
+  await loadImages(images);
+  return { message, images };
+}
+
+async function checkDiagrams(page: Page) {
+  const { message, images } = await settleDiagrams(page);
   await images.evaluateAll(async elements => {
     for (const image of elements as HTMLImageElement[]) {
       await image.decode();

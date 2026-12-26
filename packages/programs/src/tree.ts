@@ -67,3 +67,34 @@ export async function killProcessTree(pid: number, platform: NodeJS.Platform = p
     signal(child, false);
   }
 }
+
+export interface Termination {
+  readonly kill?: (pid: number) => Promise<void>;
+  readonly wait?: (milliseconds: number) => Promise<void>;
+  readonly log?: (line: string) => void;
+}
+
+export const killGraceMilliseconds = 10_000;
+
+function graceOver(exited: Promise<unknown>, wait: Termination["wait"]): Promise<boolean> {
+  return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    const settle = (ended: boolean) => {
+      clearTimeout(timer);
+      resolve(ended);
+    };
+    void exited.then(() => settle(true), () => settle(true));
+    if (wait === undefined) timer = setTimeout(() => settle(false), killGraceMilliseconds);
+    else void wait(killGraceMilliseconds).then(() => settle(false));
+  });
+}
+
+export async function endProcess(pid: number, exited: Promise<unknown>, termination: Termination = {}): Promise<boolean> {
+  const kill = termination.kill ?? ((target: number) => killProcessTree(target));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await kill(pid).catch(() => undefined);
+    if (await graceOver(exited, termination.wait)) return true;
+  }
+  termination.log?.(`Process ${pid} is still running after two kill attempts; it was left behind`);
+  return false;
+}

@@ -14,7 +14,7 @@ import { invocationOf, npmShimTarget } from "./process.js";
 import type { OpenOptions, ProgramHandle } from "./program.js";
 import { extraMcpVariable, type ProgramSettings } from "./settings.js";
 import { EventLog, fakeAntigravitySource, fakeClaudeSource, fakeCodexSource, fakeDshSource, readLog, writeFake } from "./testing/programs.js";
-import { descendantsOf } from "./tree.js";
+import { descendantsOf, endProcess } from "./tree.js";
 import type { WriteBoundary } from "./write-guard.js";
 
 let directory: string;
@@ -53,6 +53,46 @@ function track<T extends ProgramHandle>(handle: T): T {
   handles.push(handle);
   return handle;
 }
+
+describe("a program that does not die", () => {
+  it.each([
+    { name: "codex", adapter: codexAdapter },
+    { name: "claude", adapter: claudeAdapter },
+    { name: "antigravity", adapter: antigravityAdapter },
+  ])("does not keep $name waiting once two kills have failed", async ({ adapter }) => {
+    const stubborn = writeFake(directory, "stubborn.mjs", "process.stdin.resume();\nsetInterval(() => undefined, 1000);\n");
+    const lines: string[] = [];
+    const killed: number[] = [];
+    const handle = adapter({ ...settings(stubborn, "model", "low"), log: (line) => lines.push(line), termination: { kill: async (pid) => { killed.push(pid); }, wait: async () => undefined } })
+      .open(workerOptions(), () => undefined);
+    const pid = handle.processId!()!;
+    try {
+      await handle.close();
+      expect(killed).toEqual([pid, pid]);
+      expect(lines).toContain(`Process ${pid} is still running after two kill attempts; it was left behind`);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  });
+
+  it("ends without a report when the second kill works", async () => {
+    let exit: () => void = () => undefined;
+    const exited = new Promise<void>((resolve) => {
+      exit = resolve;
+    });
+    let attempts = 0;
+    const lines: string[] = [];
+    const ended = await endProcess(1, exited, {
+      kill: async () => {
+        attempts += 1;
+        if (attempts === 2) exit();
+      },
+      wait: () => (attempts === 1 ? Promise.resolve() : new Promise(() => undefined)),
+      log: (line) => lines.push(line),
+    });
+    expect({ ended, attempts, lines }).toEqual({ ended: true, attempts: 2, lines: [] });
+  });
+});
 
 describe("programs opened for a worker, without the hub's tools", () => {
   it("starts Codex with no hub server, the worker's own configuration, and reports the model that runs", async () => {

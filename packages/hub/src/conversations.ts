@@ -154,6 +154,7 @@ export interface ConversationService {
   writeConfirmation(conversation: string, turn: string, message: string): string;
   tidyTopics(prompt: string): void;
   systemNotice(notice: string): void;
+  topicsMerged(source: string, destination: string): void;
   writePromptNotice(id: string, topic: string, notice: string, prompt?: string, source?: string): void;
   writeMoveNotice(source: string, target: MoveNoticeTarget): string;
   publishPromptNotice(id: string): void;
@@ -431,7 +432,8 @@ function toEntry(row: EntryRow): ConversationEntry {
         ...(body.destinationRepository === undefined ? {} : { destinationRepository: body.destinationRepository }),
         ...(body.ticket === undefined ? {} : { ticket: body.ticket }), ...(body.destination === undefined ? {} : { destination: body.destination }),
         ...(body.start === true ? { start: true } : {}), ...(body.worker === true ? { worker: true } : {}),
-        ...(body.screenshots === undefined ? {} : { screenshots: body.screenshots }) });
+        ...(body.screenshots === undefined ? {} : { screenshots: body.screenshots }),
+        ...(body["merged"] === undefined ? {} : { merged: body["merged"] }) });
     case "delivery":
       return ConversationEntry.parse({
         ...base,
@@ -491,6 +493,7 @@ function historyItem(raw: unknown, reference: (id: number) => string | undefined
     case "question":
       return { kind: "notice", text: JSON.stringify({ questions: entry.questions, answer: entry.answer }) };
     case "notice":
+      if (entry.merged !== undefined) return { kind: "notice", text: `${entry.text} [hub: ${entry.merged.source.topic} → ${entry.merged.destination.topic}]` };
       return { kind: "notice", text: entry.source === undefined ? entry.text : `[${entry.source}] ${entry.text}` };
     case "delivery":
       return { kind: "notice", text: deliveryHistory(entry, reference(entry.ticket)) };
@@ -1998,6 +2001,15 @@ export function createConversationService(options: ConversationServiceOptions): 
     },
     systemNotice: (notice) => {
       addEntry({ conversation: noticeTarget(null), kind: "notice", turn: null, body: { text: notice } });
+    },
+    topicsMerged: (source, destination) => {
+      const link = (id: string) => {
+        const topic = rawGet(id);
+        return { topic: id, title: topic?.title || text("conversation.untitled"), ...(topic?.repository ? { repository: topic.repository } : {}) };
+      };
+      const merged = { source: link(source), destination: link(destination) };
+      const notice = text("notice.topicsMerged", { source: merged.source.title, destination: merged.destination.title });
+      addEntry({ conversation: noticeTarget(null), kind: "notice", turn: null, body: { text: notice, merged } });
     },
     writePromptNotice: (id, conversation, notice, prompt, source) => {
       writeEntry({ id, conversation, kind: "notice", turn: null, body: { text: notice, source }, ...(prompt === undefined ? {} : { prompt }) });
