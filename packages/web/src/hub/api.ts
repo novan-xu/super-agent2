@@ -2,6 +2,7 @@ import {
   AttachmentUpload,
   attachmentsPath,
   ticketFileResource,
+  approvalImageResource,
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
@@ -10,6 +11,7 @@ import {
   ConversationResponse,
   type DecisionReview,
   EntryResponse,
+  type FlowApprovalDecision,
   ReassignOptions,
   type MachineAllowance,
   type MachineLoadSettings,
@@ -154,6 +156,8 @@ export function historyPath(page: HistoryRequest): string {
 export const switchMachineEngine = (id: string, engine: import("@super-agent2/protocol").MachineEngine | null) =>
   call(`${conversationPath(id)}/engine`, ConversationResponse, { engine });
 
+export const flowApprovalPath = (ticket: number, approval: string) => `/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`;
+
 export const hubApi = {
   moveLane: (ticket: number, batch: string) => call(`/api/tickets/${ticket}/next-batch`, z.object({ batch: z.string() }), { batch }),
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
@@ -219,6 +223,7 @@ export const hubApi = {
   addRepositoryProject: (request: RepositoryProject) => call("/api/repositories", RepositoryProjectAdded, request),
   createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreateReply, request),
   decideAdoption: (ticket: number, plan: string, decision: AdoptionDecision) => call(`/api/tickets/${ticket}/adoption/${plan}`, AdoptionDecided, decision),
+  decideFlowApproval: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(flowApprovalPath(ticket, approval), z.looseObject({}), decision),
   setFlowPinned: (project: FlowPinChange["project"], pinned: boolean) => call("/api/flows/pin", SettingsSnapshot, { project, pinned }),
   setFlowOrder: (projects: FlowOrderChange["projects"]) => call("/api/flows/order", SettingsSnapshot, { projects }),
   setAlias: (repository: string, alias: string | null) => call("/api/repositories/alias", SettingsSnapshot, { repository, alias }),
@@ -263,6 +268,10 @@ async function uploadPart(id: string, offset: number, part: Blob): Promise<Answe
   }
   const refusal = Refusal.safeParse(value);
   return { ok: false, error: refusal.success ? refusal.data.error : "network" };
+}
+
+export function approvalImagePath(ticket: number, approval: string, index: number): string {
+  return appPath(approvalImageResource(ticket, approval, index));
 }
 
 export function ticketFilePath(ticket: number, name: string): string {

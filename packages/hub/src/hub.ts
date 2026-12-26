@@ -43,7 +43,7 @@ import type { PushWait } from "./push.js";
 import { flowRunPayload, lightPayload, questionPayload, schedulePayload, ticketPayload, topicAddress } from "./push-payloads.js";
 import { gitHubRelease } from "./release.js";
 import { createHubServer, type HubServer, ownerStopReason } from "./server.js";
-import { createWaiting, type Waiting } from "./waiting.js";
+import { approvalCards, createWaiting, type Waiting } from "./waiting.js";
 import { createMachineStore, type MachineStore } from "./machines.js";
 import { createRunners, type Runners } from "./runners.js";
 import { type Environment, fixedTargets, localTarget, type Target } from "./targets.js";
@@ -94,6 +94,7 @@ import { createHealthNotices } from "./health-notices.js";
 import { createStorageUpkeep, reclaimSpace } from "./storage-upkeep.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import { createWorkRequestServer } from "./work-requests.js";
+import { createApprovals } from "./approvals.js";
 import { createLocalProjectAdoptions, type LocalProjectAdoptions } from "./local-project-adoptions.js";
 
 export interface HubOptions {
@@ -939,8 +940,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       defaults.changed();
       current.changed();
     });
+    const approvals = createApprovals(database);
     waiting = createWaiting({
-      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(),
+      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(), approvals: approvalCards(tickets, approvals),
       project: (command) => conversations.commandProject(command),
       projects: (changed) => conversations.subscribe((event) => {
         if (event.type === "conversation" || (event.type === "entry" && event.entry.kind === "hold")) changed();
@@ -978,6 +980,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admit: ownerOnly(ownerEmail),
       conversations,
       waiting,
+      approvals,
       schedules,
       todos,
       tools: createToolServer({
