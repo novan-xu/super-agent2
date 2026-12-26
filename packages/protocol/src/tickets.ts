@@ -357,8 +357,12 @@ export const TicketDetail = z.object({
   attempts: z.array(WorkStatus),
   rounds: z.array(TicketRound),
   switches: z.array(TicketSwitch).default([]),
+  revision: z.string().min(1).optional(),
 });
 export type TicketDetail = z.infer<typeof TicketDetail>;
+
+export const Unchanged = z.object({ unchanged: z.literal(true), revision: z.string().min(1) });
+export type Unchanged = z.infer<typeof Unchanged>;
 
 export const TicketsUpdate = z.object({
   type: z.literal("tickets"),

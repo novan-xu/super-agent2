@@ -5,7 +5,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages } from "@super-agent2/catalog";
-import { brainLinkPath, brainToolsPath, ConversationList, ConversationResponse, ConversationState, EntryResponse, type HubToBrain, largestMessageBytes, MachineReport, protocolVersion, ServerMessage, StreamEntry, StreamPage, StreamPreview, TurnState } from "@super-agent2/protocol";
+import { brainLinkPath, brainToolsPath, type ConversationDetail, ConversationList, ConversationResponse, ConversationState, EntryResponse, type HubToBrain, largestMessageBytes, MachineReport, protocolVersion, ServerMessage, StreamEntry, StreamPage, StreamPreview, type TopicResume, topicWindowSize, TurnState } from "@super-agent2/protocol";
 import { hour, minute } from "@super-agent2/routing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -60,6 +60,13 @@ function base(running: Hub): string {
 async function streamRequest(running: Hub, query = "", body?: unknown): Promise<Response> {
   return fetch(`${base(running)}/api/stream${query}`, {
     headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" },
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+  });
+}
+
+async function topicRequest(running: Hub, id: string, action = "", body?: object) {
+  return fetch(`${base(running)}/api/conversations/${id}${action}`, {
+    headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base(running) },
     ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
   });
 }
@@ -478,7 +485,7 @@ describe("conversations for the page", () => {
     const brain = await brainSocket(running);
     brain.socket.send(JSON.stringify({ type: "hello", protocol: 1, running: [] }));
     socket.send(JSON.stringify({ type: "watch", conversation: watched.id }));
-    await until(() => received.some((message) => message.type === "brain"), socket);
+    await until(() => received.some((message) => message.type === "topic.detail"), socket);
     running.conversations.send(watched.id, "你好");
     running.conversations.send(other.id, "别处");
     await new Promise<void>((resolve) => {
@@ -553,7 +560,7 @@ describe("conversations for the page", () => {
     const brain = await brainSocket(running);
     brain.socket.send(JSON.stringify({ type: "hello", protocol: 1, running: [] }));
     socket.send(JSON.stringify({ type: "watch", conversation: conversation.id }));
-    await until(() => received.some((message) => message.type === "brain"), socket);
+    await until(() => received.some((message) => message.type === "topic.detail"), socket);
     const id = running.conversations.deliver({
       ticket: ticket.id,
       title: { en: "Translate a notice", zh: "翻译一则通知" },
@@ -1668,13 +1675,6 @@ describe("topic corrections and archive policy", () => {
     await until(() => received.some((message) => JSON.stringify(message).includes(first) && JSON.stringify(message).includes("archived")), socket);
   });
 
-  async function topicRequest(running: Hub, id: string, action = "", body?: object) {
-    return fetch(`${base(running)}/api/conversations/${id}${action}`, {
-      headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base(running) },
-      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-    });
-  }
-
   it.each(["owner", "brain"] as const)("undoes a merge made by the %s and restores history and open ticket ownership", async (actor) => {
     const running = await start();
     const service = running.conversations;
@@ -1725,7 +1725,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(source)).toMatchObject({ id: source, topicState: "archived" });
     expect(running.database.connection.prepare("SELECT archived_at FROM conversations WHERE id = ?").get(source)).toEqual({ archived_at: archivedAt });
     expect(service.entries(source)).toMatchObject([{ id: sourceEntry.id, seq: sourceEntry.seq }]);
-    expect(service.detail(source)?.turns).toMatchObject([{ id: sourceTurn.turn, conversation: source }]);
+    expect(service.turns(source)).toMatchObject([{ id: sourceTurn.turn, conversation: source }]);
     expect(service.entries(destination)).toMatchObject([{ text: "Report after the merge" }, { id: later.id }]);
     expect(service.get(destination)?.mergedSources?.some(({ id }) => id === source)).not.toBe(true);
     expect(running.tickets.get(ticket.id)?.conversation).toBe(source);
@@ -2076,7 +2076,7 @@ describe("topic corrections and archive policy", () => {
     const source = sourceTicket.conversation!;
     const destination = openTicket(running, undefined, "owner/new").conversation!;
     const { socket, received } = await pageSocket(running);
-    socket.send(JSON.stringify({ type: "watch", conversation: source, after: 0, snapshot: true }));
+    socket.send(JSON.stringify({ type: "watch", conversation: source }));
     await until(() => received.some((message) => message.type === "topic.detail"), socket);
     expect((await topicRequest(running, source, "/merge", { destination })).status).toBe(200);
     await until(() => received.some((message) => message.type === "topic.detail" && message.conversation.id === destination), socket);
@@ -2089,6 +2089,284 @@ describe("topic corrections and archive policy", () => {
     expect(await oldLink.json()).toMatchObject({ conversation: { id: destination, repository: "owner/new" } });
     const notice = service.entries(destination)[0]!;
     expect(service.send(source, "Reply using the old address", [], notice.id)).toMatchObject({ conversation: destination, quotedMessage: notice.id });
+  });
+});
+
+describe("topic windows", () => {
+  const bodyMarker = "BODY-OF-A-TOOL-CALL";
+  const largeOutput = `${bodyMarker} `.repeat(2_000);
+  type Link = ReturnType<typeof connect>["link"];
+
+  function work(link: Link, conversation: string, turn: string, fields: { inputs?: string[]; text?: string; tools?: number; finish?: boolean }) {
+    link.receive({ type: "turn.started", conversation, turn, provider: "claude", model: "m", inputs: fields.inputs ?? [] });
+    for (let index = 0; index < (fields.tools ?? 0); index += 1) {
+      const call = `${turn}-${index}`;
+      link.receive({ type: "tool.started", conversation, turn, call, name: "run_command", input: JSON.stringify({ command: `build ${call}`, script: largeOutput }) });
+      link.receive({ type: "tool.finished", conversation, turn, call, output: largeOutput, ok: true });
+    }
+    if (fields.text !== undefined) link.receive({ type: "text", conversation, turn, block: "reply", delta: fields.text });
+    if (fields.finish !== false) link.receive({ type: "turn.finished", conversation, turn, outcome: "completed", reason: null });
+  }
+
+  function fill(running: Hub, link: Link, conversation: string, rounds: number, tools = 0, first = 0) {
+    return Array.from({ length: rounds }, (_, index) => {
+      const round = first + index;
+      const { id } = running.conversations.send(conversation, `Request ${round}`)!;
+      work(link, conversation, `${conversation}-${round}`, { inputs: [id], text: `Reply ${round}`, tools });
+      return id;
+    });
+  }
+
+  it("sends one bounded window without tool bodies however long the topic is", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link } = connect(running);
+    const sizes: number[] = [];
+    for (const rounds of [60, 260]) {
+      const topic = service.create().id;
+      fill(running, link, topic, rounds, 2);
+      expect(service.entries(topic)).toHaveLength(rounds * 4);
+      const { socket, received } = await pageSocket(running);
+      socket.send(JSON.stringify({ type: "watch", conversation: topic }));
+      await until(() => received.some((message) => message.type === "topic.detail"), socket);
+      const detail = received.find((message) => message.type === "topic.detail")!;
+      expect(received.filter((message) => message.type === "entry")).toEqual([]);
+      expect(detail.entries).toHaveLength(topicWindowSize);
+      expect(detail.entries.at(-1)).toMatchObject({ kind: "text", text: `Reply ${rounds - 1}` });
+      expect(detail.turns).toHaveLength(topicWindowSize / 2);
+      const response = await fetch(`${base(running)}/api/conversations/${topic}`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
+      const body = await response.text();
+      expect(body).not.toContain(bodyMarker);
+      expect(JSON.stringify(received)).not.toContain(bodyMarker);
+      sizes.push(body.length);
+    }
+    expect(service.stream().entries.some(({ entry }) => entry.kind === "tool")).toBe(true);
+    expect(JSON.stringify(service.stream())).not.toContain(bodyMarker);
+    expect(sizes[1]! - sizes[0]!).toBeLessThan(topicWindowSize * 20);
+  });
+
+  it("pages back to the first entry without gaps or repeats, over the socket and over HTTP", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const topic = service.create().id;
+    fill(running, connect(running).link, topic, 90);
+    const { socket, received } = await pageSocket(running);
+    socket.send(JSON.stringify({ type: "watch", conversation: topic }));
+    await until(() => received.some((message) => message.type === "topic.detail"), socket);
+    const detail = received.find((message) => message.type === "topic.detail")!;
+    const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) };
+    let { entries, before } = detail;
+    let pages = 0;
+    while (before !== null) {
+      const through: number = before;
+      socket.send(JSON.stringify({ type: "read.topic", conversation: topic, before: through }));
+      await until(() => received.some((message) => message.type === "topic.page" && message.through === through), socket);
+      const page = received.find((message) => message.type === "topic.page" && message.through === through);
+      if (page?.type !== "topic.page") throw new Error("Missing page");
+      expect(page.entries.length).toBeLessThanOrEqual(topicWindowSize * 2);
+      const { type: _, conversation: __, through: ___, ...window } = page;
+      expect(await (await fetch(`${base(running)}/api/conversations/${topic}?before=${through}`, { headers })).json()).toEqual(window);
+      entries = [...page.entries, ...entries];
+      before = page.before;
+      pages += 1;
+    }
+    expect(pages).toBe(3);
+    expect(entries).toEqual(service.entries(topic));
+    for (const before of ["0", "x", "-1"]) {
+      expect((await fetch(`${base(running)}/api/conversations/${topic}?before=${before}`, { headers })).status).toBe(400);
+    }
+  });
+
+  it("starts a window with the turn it would cut, unless that turn is too long", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link } = connect(running);
+    const replies = (topic: string, turn: string, count: number) => {
+      link.receive({ type: "turn.started", conversation: topic, turn, provider: "claude", model: "m", inputs: [] });
+      for (let block = 0; block < count; block += 1) link.receive({ type: "text", conversation: topic, turn, block: `${block}`, delta: `${turn} ${block}` });
+      link.receive({ type: "turn.finished", conversation: topic, turn, outcome: "completed", reason: null });
+    };
+    const short = service.create().id;
+    fill(running, link, short, 1);
+    replies(short, "short", topicWindowSize + 10);
+    expect(service.detail(short)?.entries[0]).toMatchObject({ text: "short 0" });
+    const long = service.create().id;
+    replies(long, "long", topicWindowSize * 3);
+    const window = service.detail(long)!;
+    expect(window.entries).toHaveLength(topicWindowSize * 2);
+    expect(service.topicPage(long, window.before!)).toMatchObject({ before: null, entries: { length: topicWindowSize } });
+  });
+
+  it("reaches back to a linked entry, and keeps what a page has loaded when the topic's history changes", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link, messages } = connect(running);
+    const topic = service.create().id;
+    const requests = fill(running, link, topic, 80);
+    const linked = service.detail(topic, requests[10])!;
+    expect(linked.entries).toEqual(service.entries(topic).slice(20));
+    expect(service.detail(topic, "missing")?.entries).toHaveLength(topicWindowSize);
+    const { socket, received } = await pageSocket(running);
+    const details = () => received.filter((message) => message.type === "topic.detail");
+    socket.send(JSON.stringify({ type: "watch", conversation: topic }));
+    await until(() => details().length === 1, socket);
+    socket.send(JSON.stringify({ type: "read.topic", conversation: topic, before: details()[0]!.before, from: requests[10] }));
+    await until(() => received.some((message) => message.type === "topic.page"), socket);
+    const other = service.create().id;
+    service.send(other, "Joined later");
+    expect((await topicRequest(running, other, "/merge", { destination: topic })).status).toBe(200);
+    const merge = messages.findLast((message) => message.type === "topic.gates")!.pending[0]!.merge;
+    for (const conversation of [other, topic]) link.receive({ type: "topic.paused", conversation, merge });
+    await until(() => details().length === 2, socket);
+    expect(details()[1]!.entries[0]).toMatchObject({ id: requests[10] });
+  });
+
+  it("carries what still waits for the owner and the words of a quoted message from before the window", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link } = connect(running);
+    const topic = service.create().id;
+    const turn = startToolTurn(link, topic);
+    const card = (prompt: string) => service.askOwner(topic, turn.turn, [{ id: "q", prompt, required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }])!;
+    const withdrawn = card("Withdrawn");
+    expect(await requestBrainTool(running, "withdraw_question", { card: withdrawn, reason: "Settled" }, turn)).toMatchObject({ isError: false });
+    link.receive({ type: "turn.finished", ...turn, outcome: "completed", reason: null });
+    const [first] = fill(running, link, topic, 40);
+    const waiting = startToolTurn(link, topic);
+    const open = service.askOwner(topic, waiting.turn, [{ id: "q", prompt: "Which plan?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }])!;
+    link.receive({ type: "turn.finished", ...waiting, outcome: "completed", reason: null });
+    expect(service.detail(topic)).toMatchObject({ pending: [], entries: expect.arrayContaining([expect.objectContaining({ id: open })]) });
+    for (let index = 0; index < topicWindowSize; index += 1) work(link, topic, `later-${index}`, { text: `Later ${index}` });
+    const detail = service.detail(topic)!;
+    expect(detail.pending).toMatchObject([{ id: open, answer: null }]);
+    expect(detail.entries.map(({ id }) => id)).not.toContain(open);
+    service.send(topic, "About the first one", [], first);
+    expect(service.detail(topic)?.entries.at(-1)).toMatchObject({ quotedMessage: first, quotedText: "Request 0" });
+    expect(service.stream().entries.at(-1)?.entry).toMatchObject({ quotedText: "Request 0" });
+  });
+
+  describe("resumed from a page's cache", () => {
+    const resumeAt = (detail: ConversationDetail, open: string[] = []): TopicResume => ({
+      revision: detail.revision!, after: detail.entries.at(-1)?.seq ?? 0, before: detail.before, start: detail.entries[0]!.id, open,
+    });
+
+    it("sends nothing it already has, then only what came after it and what was still open", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link } = connect(running);
+      const topic = service.create().id;
+      fill(running, link, topic, 60, 1);
+      const settled = service.detail(topic)!;
+      expect(service.resume(topic, resumeAt(settled))).toMatchObject({ conversation: { id: topic }, entries: [], pending: [] });
+
+      const { id: request } = service.send(topic, "Still going")!;
+      work(link, topic, "live", { inputs: [request], text: "One", finish: false });
+      const live = service.detail(topic)!;
+      const text = live.entries.at(-1)!;
+      link.receive({ type: "text", conversation: topic, turn: "live", block: "reply", delta: " two" });
+      link.receive({ type: "turn.finished", conversation: topic, turn: "live", outcome: "completed", reason: null });
+      fill(running, link, topic, 1, 0, 60);
+      const { socket, received } = await pageSocket(running);
+      socket.send(JSON.stringify({ type: "watch", conversation: topic, snapshot: true, resume: resumeAt(live, [text.id, "live"]) }));
+      await until(() => received.some((message) => message.type === "topic.resumed"), socket);
+      const resumed = received.find((message) => message.type === "topic.resumed")!;
+      expect(resumed.entries).toMatchObject([{ id: text.id, text: "One two" }, { text: "Request 60" }, { text: "Reply 60" }]);
+      expect(resumed.turns.find(({ id }) => id === "live")).toMatchObject({ state: "completed" });
+      expect(received.some((message) => message.type === "topic.detail")).toBe(false);
+      service.send(topic, "Watched");
+      await until(() => received.some((message) => message.type === "entry" && message.entry.kind === "owner" && message.entry.text === "Watched"), socket);
+    });
+
+    it("sends the latest window instead when more came than a window holds, or when the topic's own history changed", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link, messages } = connect(running);
+      const [topic, other, unrelated] = [service.create().id, service.create().id, service.create().id];
+      for (const id of [topic, other, unrelated]) fill(running, link, id, 2);
+      const before = resumeAt(service.detail(topic)!);
+      const untouched = resumeAt(service.detail(unrelated)!);
+      expect((await topicRequest(running, other, "/merge", { destination: topic })).status).toBe(200);
+      const merge = messages.findLast((message) => message.type === "topic.gates")!.pending[0]!.merge;
+      for (const conversation of [other, topic]) link.receive({ type: "topic.paused", conversation, merge });
+      expect(service.resume(topic, before)).toBeUndefined();
+      expect(service.resume(other, { ...before, start: undefined })).toBeUndefined();
+      expect(service.resume(unrelated, untouched)).toMatchObject({ entries: [] });
+      const { socket, received } = await pageSocket(running);
+      socket.send(JSON.stringify({ type: "watch", conversation: topic, snapshot: true, resume: before }));
+      await until(() => received.some((message) => message.type === "topic.detail"), socket);
+      expect(received.find((message) => message.type === "topic.detail")!.entries).toHaveLength(8);
+      const merged = resumeAt(service.detail(topic)!);
+      fill(running, link, unrelated, topicWindowSize, 0, 2);
+      expect(service.resume(unrelated, untouched)).toBeUndefined();
+      expect(service.resume(topic, merged)).toMatchObject({ entries: [] });
+    });
+
+    it("restarts a stored stream from its latest page when too much came since", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const { link } = connect(running);
+      const topic = service.create().id;
+      fill(running, link, topic, 1);
+      const revision = service.historyRevision();
+      const after = service.stream(undefined, undefined, { kind: "daily" }).entries.at(-1)!.position;
+      const { socket, received } = await pageSocket(running);
+      const watch = (subscription: number) => socket.send(JSON.stringify({ type: "watch.stream", after, scope: { kind: "daily" }, subscription, revision, bounded: true }));
+      const page = async (subscription: number) => {
+        watch(subscription);
+        const found = () => received.find((message) => message.type === "stream.page" && message.subscription === subscription);
+        await until(() => found() !== undefined, socket);
+        return found();
+      };
+      fill(running, link, topic, 2, 0, 1);
+      expect(await page(1)).toMatchObject({ resumed: true, entries: { length: 4 } });
+      fill(running, link, topic, 40, 0, 3);
+      expect(await page(2)).toMatchObject({ reset: true, entries: { length: 50 } });
+    });
+
+    it("answers an unchanged topic list with its revision alone", async () => {
+      const running = await start();
+      const service = running.conversations;
+      const kept = service.create("Kept").id;
+      const read = async (query = "") => ConversationList.parse(await (await fetch(`${base(running)}/api/conversations?all=1${query}`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } })).json());
+      const first = await read();
+      expect(first.conversations).toHaveLength(1);
+      expect(await read(`&since=${first.revision}`)).toMatchObject({ since: first.revision, revision: first.revision, conversations: [], removed: [] });
+      service.rename(kept, "Renamed");
+      const added = service.create("Added").id;
+      const next = await read(`&since=${first.revision}`);
+      expect(new Set(next.conversations.map(({ id }) => id))).toEqual(new Set([kept, added]));
+    });
+  });
+
+  it("opens a tool call in full and streams its output only to the pages that opened it", async () => {
+    const running = await start();
+    const { link } = connect(running);
+    const topic = running.conversations.create().id;
+    const scope = { conversation: topic, turn: "live" };
+    link.receive({ type: "turn.started", ...scope, provider: "claude", model: "m", inputs: [] });
+    const input = JSON.stringify({ command: "pnpm test", cwd: "packages/hub" });
+    link.receive({ type: "tool.started", ...scope, call: "c", name: "run_command", input });
+    link.receive({ type: "tool.output", ...scope, call: "c", delta: "one\n" });
+    const summary = running.conversations.detail(topic)!.entries.at(-1)!;
+    expect(summary).toMatchObject({ kind: "tool", input: "pnpm test", output: "", summary: true });
+    const reader = await pageSocket(running);
+    const other = await pageSocket(running);
+    for (const { socket, received } of [reader, other]) {
+      socket.send(JSON.stringify({ type: "watch", conversation: topic }));
+      await until(() => received.some((message) => message.type === "topic.detail"), socket);
+    }
+    const opened = () => reader.received.filter((message) => message.type === "tool").map(({ entry }) => entry);
+    reader.socket.send(JSON.stringify({ type: "watch.tool", conversation: topic, entry: summary.id }));
+    await until(() => opened().length === 1, reader.socket);
+    expect(opened()[0]).toMatchObject({ input, output: "one\n", state: "running" });
+    link.receive({ type: "tool.output", ...scope, call: "c", delta: "two\n" });
+    await until(() => reader.received.some((message) => message.type === "delta" && message.field === "output" && message.text === "two\n"), reader.socket);
+    link.receive({ type: "tool.finished", ...scope, call: "c", output: "one\ntwo\nthree\n", ok: true });
+    await until(() => opened().length === 2, reader.socket);
+    expect(opened()[1]).toMatchObject({ output: "one\ntwo\nthree\n", state: "done" });
+    await until(() => other.received.some((message) => message.type === "entry" && message.entry.kind === "tool" && message.entry.state === "done"), other.socket);
+    expect(other.received.filter((message) => message.type === "tool" || message.type === "delta")).toEqual([]);
+    expect(JSON.stringify(other.received)).not.toContain("three");
   });
 });
 
@@ -2225,7 +2503,7 @@ describe("question cards", () => {
     expect(service.get(stale)).toMatchObject({ pendingQuestions: [{ id: card }], preview: { awaitingAnswer: true } });
 
     const { socket, received } = await pageSocket(running);
-    socket.send(JSON.stringify({ type: "watch", conversation: stale, snapshot: true }));
+    socket.send(JSON.stringify({ type: "watch", conversation: stale }));
     await until(() => received.some((message) => message.type === "topic.detail" && message.conversation.id === stale), socket);
     const reason = "这项工作已经完成";
     const answer = { kind: "withdrawn", reason, at: clock.now() };

@@ -167,6 +167,7 @@ describe("a worker process that does not die", () => {
       expect(removed).toEqual([]);
     } finally {
       process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
     }
   });
 });

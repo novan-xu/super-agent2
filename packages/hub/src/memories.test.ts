@@ -547,13 +547,8 @@ describe("memory through the hub", () => {
       brain.send(JSON.stringify({ type: "session", conversation: conversation.id, provider, session: `${provider}-session` }));
       brain.send(JSON.stringify({ type: "turn.finished", conversation: conversation.id, turn: id, outcome: "completed", reason: null }));
       await new Promise<void>((resolve) => {
-        const check = () => running.conversations.detail(conversation.id)?.turns.find((candidate) => candidate.id === id)?.state === "completed";
-        if (check()) {
-          resolve();
-          return;
-        }
-        const stop = running.conversations.subscribe(() => {
-          if (check()) {
+        const stop = running.conversations.subscribe((event) => {
+          if (event.type === "turn" && event.turn.id === id && event.turn.state === "completed") {
             stop();
             resolve();
           }

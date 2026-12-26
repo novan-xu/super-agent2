@@ -1,5 +1,5 @@
 import type { ConversationEntry, ToolEntry, Turn } from "@super-agent2/protocol";
-import { type ConversationState, isWorking } from "./conversation.js";
+import { type ConversationState, isWorking, shownEntries } from "./conversation.js";
 
 export interface Day {
   readonly year: number;
@@ -45,7 +45,7 @@ function endedTurns(turns: readonly Turn[]): readonly Turn[] {
 }
 
 export function streamItems(state: ConversationState, now: number, submittedQuestions?: ReadonlySet<string>): readonly StreamItem[] {
-  return itemsOf(state, now, isWorking(state), false, submittedQuestions);
+  return itemsOf({ entries: shownEntries(state), turns: state.turns }, now, isWorking(state), false, submittedQuestions);
 }
 
 export function combinedStreamItems(entries: readonly ConversationEntry[], turns: readonly Turn[], now: number, submittedQuestions?: ReadonlySet<string>): readonly StreamItem[] {

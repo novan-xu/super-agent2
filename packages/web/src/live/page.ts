@@ -1,10 +1,11 @@
-import type { BoardUpdate, FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationDetail, ConversationEntry, ConversationList, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged } from "@super-agent2/protocol";
+import type { AllowanceReport, BoardUpdate, BrainStatus, Conversation, ConversationEntry, ConversationList, FlowsUpdate, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, Ticket, TicketDetail, TicketHistory, TodoChanged, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import type { SocketStatus } from "../hub/socket.js";
-import { type ConversationState, emptyConversation, receive, receiveDetail, receiveOwn } from "./conversation.js";
+import { type ConversationState, emptyConversation, openWindow, receive, receiveOwn, receiveResumed, suspend } from "./conversation.js";
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
 import { mergeConversations, upsertConversation } from "./list.js";
 import { initialMemory, type MemoryState, receiveMemories } from "./memory.js";
-import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveMissing, receiveTicketChange } from "./detail.js";
+import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveLatestWork, receiveMissing, receiveTicketChange, receiveWorkPage } from "./detail.js";
+import { receiveTool } from "./opened-tool.js";
 import { initialTickets, receiveTicket, receiveTickets, type TicketsState } from "./tickets.js";
 import { initialTopicStream, receiveStream, type TopicStreamState } from "./topic-stream.js";
 import { initialWaiting, type WaitingAction, type WaitingState, waitingReducer } from "./waiting.js";
@@ -15,6 +16,7 @@ export interface PageState {
   readonly list: readonly Conversation[];
   readonly repositories: readonly string[];
   readonly current: ConversationState | null;
+  readonly tool: ToolEntry | null;
   readonly topicRedirect: { readonly from: string; readonly to: Conversation } | null;
   readonly streaming: boolean;
   readonly streamKey: string;
@@ -37,16 +39,21 @@ export type PageAction =
   | { readonly type: "status"; readonly status: SocketStatus }
   | { readonly type: "server"; readonly message: ServerMessage }
   | { readonly type: "list"; readonly list: ConversationList; readonly known?: readonly Conversation[]; readonly preserveBrain?: boolean }
-  | { readonly type: "detail"; readonly detail: ConversationDetail; readonly requested?: string }
-  | { readonly type: "open"; readonly conversation: string | null }
+  | { readonly type: "hydrate"; readonly list: readonly Conversation[]; readonly known: ConversationList | undefined; readonly messages: readonly ServerMessage[] }
+  | { readonly type: "open"; readonly conversation: string | null; readonly cached?: ConversationState | undefined }
+  | { readonly type: "topic.more" }
+  | { readonly type: "tool.open"; readonly tool: ToolEntry | null }
   | { readonly type: "own"; readonly entry: ConversationEntry }
-  | { readonly type: "stream.open"; readonly watching: boolean; readonly key: string; readonly restart?: boolean }
+  | { readonly type: "stream.open"; readonly watching: boolean; readonly key: string; readonly restart?: boolean; readonly cached?: TopicStreamState | undefined }
   | { readonly type: "stream.more" }
   | { readonly type: "waiting"; readonly action: WaitingAction }
-  | { readonly type: "ticket.open"; readonly ticket: number | null }
+  | { readonly type: "ticket.open"; readonly ticket: number | null; readonly cached?: DetailState | undefined }
+  | { readonly type: "ticket.latest"; readonly page: WorkEventList; readonly after: number }
   | { readonly type: "ticket.detail"; readonly detail: TicketDetail }
   | { readonly type: "ticket.missing"; readonly ticket: number }
   | { readonly type: "ticket.work"; readonly events: readonly StoredWorkEvent[] }
+  | { readonly type: "ticket.page"; readonly page: WorkEventList }
+  | { readonly type: "ticket.paging"; readonly paging: "loading" | "failed" }
   | { readonly type: "history.query"; readonly query: string }
   | { readonly type: "history.loading" }
   | { readonly type: "history.page"; readonly applied: string; readonly page: TicketHistory }
@@ -56,7 +63,7 @@ export type PageAction =
   | { readonly type: "history.more.failed"; readonly applied: string }
   | { readonly type: "settings"; readonly settings: SettingsSnapshot };
 
-export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
+export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, tool: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
 
 function updatedBrain(current: BrainStatus, update: BrainStatus): BrainStatus {
   return current.linked === update.linked && current.model === update.model ? current : update;
@@ -74,35 +81,69 @@ function withCurrent(state: PageState, current: ConversationState | null): PageS
   return current === state.current ? state : { ...state, current };
 }
 
+function isUntouched(state: PageState, message: ServerMessage): boolean {
+  switch (message.type) {
+    case "settings":
+      return state.settings === null;
+    case "allowance":
+      return state.allowance === null;
+    case "schedules.changed":
+      return state.schedules === null;
+    case "board":
+      return state.board === undefined;
+    case "tickets":
+      return !state.tickets.known;
+    case "waiting":
+      return !state.waiting.known;
+    case "memories":
+      return !state.memory.loaded;
+    default:
+      return false;
+  }
+}
+
+export function knownTicket(state: PageState, id: number): Ticket | null {
+  return [...state.tickets.open, ...(state.tickets.recent ?? []), ...state.history.tickets].find((ticket) => ticket.id === id) ?? null;
+}
+
+function withStatus(current: ConversationState | null, status: SocketStatus): ConversationState | null {
+  if (current === null) return null;
+  const settled = current.loading ? { ...current, loading: false } : current;
+  return status === "open" ? settled : suspend(settled);
+}
+
 export function pageReducer(state: PageState, action: PageAction): PageState {
   switch (action.type) {
     case "status":
-      return action.status === state.status ? state : { ...state, status: action.status, stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
+      return action.status === state.status ? state : { ...state, status: action.status, current: withStatus(state.current, action.status), stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
+    case "hydrate": {
+      const { known } = action;
+      const listed = state.list.length > 0 || known === undefined ? state : { ...state, list: action.list, brain: known.brain, repositories: known.repositories ?? [] };
+      return action.messages.reduce((next, message) => (isUntouched(next, message) ? pageReducer(next, { type: "server", message }) : next), listed);
+    }
     case "list": {
       const known = new Set(action.known);
-      const present = new Set(action.list.conversations.map((topic) => topic.id));
-      const retained = state.list.filter((topic) => present.has(topic.id) || !known.has(topic));
+      const retained = state.list.filter((topic) => !known.has(topic));
       const brain = action.preserveBrain ? state.brain : updatedBrain(state.brain, action.list.brain);
       return { ...state, brain, list: mergeConversations(retained, action.list.conversations), repositories: action.list.repositories ?? [] };
     }
-    case "detail": {
-      const list = upsertConversation(state.list, action.detail.conversation);
-      const next = list === state.list ? state : { ...state, list };
-      if (action.requested !== undefined && state.current?.id === action.requested && action.detail.conversation.id !== action.requested) {
-        return { ...next, topicRedirect: { from: action.requested, to: action.detail.conversation } };
-      }
-      return withCurrent(next, state.current === null ? null : receiveDetail(state.current, action.detail));
-    }
     case "open":
-      if (state.current?.id === action.conversation) {
+      if (state.current?.id === action.conversation && (action.cached === undefined || state.current?.conversation !== undefined)) {
         return state;
       }
-      return { ...state, topicRedirect: null, current: action.conversation === null ? null : emptyConversation(action.conversation) };
+      return { ...state, topicRedirect: null, current: action.conversation === null ? null : action.cached ?? emptyConversation(action.conversation) };
+    case "topic.more":
+      return state.current === null ? state : { ...state, current: { ...state.current, loading: true } };
+    case "tool.open":
+      return action.tool?.id === state.tool?.id ? state : { ...state, tool: action.tool };
     case "own":
       return withCurrent(state, state.current === null ? null : receiveOwn(state.current, action.entry));
     case "stream.open":
-      if (action.watching && (action.restart === true || action.key !== state.streamKey)) {
-        return { ...state, streaming: true, streamKey: action.key, stream: initialTopicStream };
+      if (action.watching && action.key !== state.streamKey) {
+        return { ...state, streaming: true, streamKey: action.key, stream: action.cached ?? initialTopicStream };
+      }
+      if (action.watching && action.restart === true) {
+        return { ...state, streaming: true, stream: { ...state.stream, loading: false, stale: "replaced" } };
       }
       return state.streaming === action.watching ? state : { ...state, streaming: action.watching, stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
     case "stream.more":
@@ -112,16 +153,22 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       return waiting === state.waiting ? state : { ...state, waiting };
     }
     case "ticket.open":
-      if ((state.detail?.id ?? null) === action.ticket) {
+      if ((state.detail?.id ?? null) === action.ticket && (action.cached === undefined || state.detail?.ticket != null)) {
         return state;
       }
-      return withDetail(state, action.ticket === null ? null : openDetail(action.ticket));
+      return withDetail(state, action.ticket === null ? null : action.cached ?? openDetail(action.ticket, knownTicket(state, action.ticket)));
     case "ticket.detail":
       return withDetail(state, state.detail === null ? null : receiveTicketDetail(state.detail, action.detail));
     case "ticket.missing":
       return withDetail(state, state.detail?.id === action.ticket ? receiveMissing(state.detail) : state.detail);
     case "ticket.work":
       return withDetail(state, state.detail === null ? null : receiveDetailWork(state.detail, action.events));
+    case "ticket.page":
+      return withDetail(state, state.detail === null ? null : receiveWorkPage(state.detail, action.page));
+    case "ticket.latest":
+      return withDetail(state, state.detail === null ? null : receiveLatestWork(state.detail, action.page, action.after));
+    case "ticket.paging":
+      return withDetail(state, state.detail === null ? null : { ...state.detail, paging: action.paging });
     case "history.query":
       return withHistory(state, typeQuery(state.history, action.query));
     case "history.loading":
@@ -140,16 +187,22 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       return { ...state, settings: action.settings };
     case "server": {
       const { message } = action;
+      const tool = receiveTool(state.tool, message);
+      if (tool !== state.tool) state = { ...state, tool };
       if (message.type === "topic.detail") {
         if (state.current?.id !== message.requested) {
           return state;
         }
-        const { conversation, turns, entries } = message;
+        const { conversation } = message;
         const list = upsertConversation(state.list, conversation);
         if (conversation.id !== message.requested) {
           return { ...state, list, topicRedirect: { from: message.requested, to: conversation } };
         }
-        return { ...state, list, current: { id: conversation.id, conversation, turns, entries } };
+        return { ...state, list, current: openWindow(message) };
+      }
+      if (message.type === "topic.resumed") {
+        const list = upsertConversation(state.list, message.conversation);
+        return { ...state, list, current: state.current?.id === message.conversation.id ? receiveResumed(state.current, message) : state.current };
       }
       if (message.type === "hello" && state.peers !== undefined) return { ...state, peers: [] };
       if (message.type === "peers") return { ...state, peers: message.peers };

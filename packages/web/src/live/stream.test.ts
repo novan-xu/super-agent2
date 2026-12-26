@@ -1,6 +1,6 @@
 import type { ConversationEntry, QuestionEntry, StreamEntry, TextEntry, Turn } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import type { ConversationState } from "./conversation.js";
+import { type ConversationState, emptyConversation } from "./conversation.js";
 import { combinedStreamItems, streamItems } from "./stream.js";
 import { initialTopicStream, receiveStream, resumeStream } from "./topic-stream.js";
 
@@ -30,7 +30,7 @@ function question(seq: number, time: number, answer: QuestionEntry["answer"] = n
 
 function state(entries: ConversationEntry[], turns: Turn[], working = false): ConversationState {
   return {
-    id,
+    ...emptyConversation(id),
     conversation: { id, title: "", state: working ? "working" : "idle", topicState: "active", repository: null, provider: null, createdAt: 0, updatedAt: 0 },
     turns,
     entries,

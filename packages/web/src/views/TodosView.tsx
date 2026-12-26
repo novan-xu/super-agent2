@@ -1,13 +1,16 @@
 import { text } from "@super-agent2/catalog";
 import { nextTodoDay, todoDay, todoViews, type PageRoute, type Todo, type TodoChanged, type TodoEdit, type TodoFields, type TodoList, type TodoReorder, type TodoSnapshot, type TodoView } from "@super-agent2/protocol";
 import { type FormEvent, type PointerEvent, useEffect, useReducer, useRef, useState } from "react";
-import { type Answer, todoApi } from "../hub/api.js";
+import type { Answer } from "../hub/api.js";
+import { todoApi } from "../hub/todo-api.js";
 import { quickTodo, todosFor } from "../live/todos.js";
 import { pagePath } from "../parts/app-path.js";
 import { Icon, type IconName } from "../parts/icons.js";
 import type { Navigate } from "../parts/route.js";
 import { followLink } from "../parts/Shell.js";
 import { TicketPopup } from "../parts/TicketPopup.js";
+import "../styles/todos.css";
+import "../styles/views/todos.css";
 
 const viewIcons: Readonly<Record<typeof todoViews[number], IconName>> = {
   today: "sun",

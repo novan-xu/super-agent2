@@ -1,6 +1,6 @@
 import type { TicketMove, TicketSwitch } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { isWorkLive, moveLabel, needsMoves, openDetail, receiveDetail, receiveDetailWork, receiveMissing, receiveTicketChange, timeline } from "./detail.js";
+import { isWorkLive, moveLabel, needsMoves, openDetail, receiveDetail, receiveDetailWork, receiveMissing, receiveTicketChange, receiveWorkPage, timeline } from "./detail.js";
 import { ticket, workEvent, workStatus } from "./fixtures.js";
 
 function move(seq: number, from: TicketMove["from"], to: TicketMove["to"], at: number): TicketMove {
@@ -86,5 +86,18 @@ describe("a ticket's detail", () => {
     expect(moveLabel(move(2, "working", "verifying", 1))).toBe("verifying");
     expect(moveLabel(move(2, "working", "delivered", 1))).toBe("delivered");
     expect(moveLabel(move(2, "working", "stopped", 1))).toBe("stopped");
+  });
+
+  it("marks where earlier progress is still to be loaded, moving back an attempt at a time", () => {
+    const base = receiveDetail(openDetail(1), { ticket: ticket(1, { state: "working" }), moves: [], attempts: [1, 2, 3].map((attempt) => workStatus({ attempt, createdAt: 10_000 + attempt })), rounds: [], switches: [] });
+    const marked = (state: typeof base) => timeline(state).flatMap((entry) => (entry.kind === "attempt" && entry.older ? [entry.number] : []));
+    expect(marked(base)).toEqual([3]);
+    const inside = receiveWorkPage(base, { events: [workEvent(9, { kind: "text", block: "a", delta: "x" }, { attempt: 3, seq: 2 })], before: 9 });
+    expect(marked(inside)).toEqual([3]);
+    const start = receiveWorkPage(inside, { events: [workEvent(8, { kind: "text", block: "b", delta: "x" }, { attempt: 3, seq: 1 })], before: 8 });
+    expect(marked(start)).toEqual([2]);
+    const running = receiveWorkPage(base, { events: [workEvent(2, { kind: "tool.started", call: "c", name: "shell", input: "" }, { attempt: 3, seq: 1 }), workEvent(9, { kind: "text", block: "a", delta: "x" }, { attempt: 3, seq: 8 })], before: 9 });
+    expect(marked(running)).toEqual([3]);
+    expect(marked(receiveWorkPage(start, { events: [workEvent(1, { kind: "text", block: "a", delta: "x" })], before: null }))).toEqual([]);
   });
 });

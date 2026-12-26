@@ -225,7 +225,7 @@ function workRequest(idempotencyKey: string, { source = "loom", token = loomToke
   source?: string; token?: string; body?: { kind: string; text: string; link?: string }; port?: number;
 } = {}): Promise<Response> {
   return fetch(`http://127.0.0.1:${port}/work-requests/${source}`, {
-    method: "POST", headers: { "content-type": "application/json", "idempotency-key": idempotencyKey,
+    method: "POST", headers: { connection: "close", "content-type": "application/json", "idempotency-key": idempotencyKey,
       ...(token === "" ? {} : { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body),
   });
 }

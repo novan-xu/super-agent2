@@ -1,10 +1,12 @@
-import type { CommandRecord, Conversation, ConversationList, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, QuestionEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { Answer, Failure, HubApi } from "./api.js";
 import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
 import { useOf } from "../live/waiting.js";
 import { PageController } from "./controller.js";
+import { PageCache } from "./page-cache.js";
 import type { SocketEvents } from "./socket.js";
 
 const conversation: Conversation = { id: "c9", title: "", state: "idle", topicState: "active", repository: null, provider: null, createdAt: 1, updatedAt: 1 };
@@ -26,8 +28,8 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     moveLane: () => answer("moveLane", { batch: "next" }),
     rearrange: () => answer("rearrange", { conversation }),
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
+    conversation: (id) => answer(`conversation ${id}`, { conversation: { ...conversation, id }, turns: [], entries: [], pending: [], before: null, revision: 0 }),
     createTopic: (title) => answer(`create topic ${title}`, { conversation }),
-    detail: (id) => answer(`detail ${id}`, { conversation, turns: [], entries: [] }),
     dismissQuestion: () => Promise.resolve({ ok: false, error: "network" }),
     answerQuestions: (id) => answer(`questions ${id}`, { entry }),
     send: (id, text) => answer(`send ${id} ${text}`, { entry }),
@@ -45,6 +47,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     history: (page) => answer(`history ${page.query} ${page.before ?? ""}`, { tickets: [], next: null }),
     ticket: (id) => answer(`ticket ${id}`, { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [] }),
     work: (id, after) => answer(`work ${id} ${after}`, { events: [] }),
+    workPage: (id, before) => answer(`page ${id} ${before ?? "newest"}`, { events: [], before: null }),
     messageWorker: (id, text) => answer(`message ${id} ${text}`, { id: "m1" }),
     stopTicket: (id) => answer(`stop ${id}`, { ticket: ticket(id, { state: "stopped", updatedAt: 99_000 }) }),
     reviewDecision: (id, decision, review) => answer(`review ${id} ${decision} ${review.verdict}`, { ticket: ticket(id, { updatedAt: 99_000 }) }),
@@ -178,9 +181,359 @@ describe("PageController", () => {
     const page = controller(hub);
     page.open("c9");
     expect(await page.send("你好")).toBe(true);
-    expect(hub.calls).toEqual(["detail c9", "send c9 你好"]);
-    expect(page.store.getState().list.map((item) => item.id)).toEqual(["c9"]);
+    expect(hub.calls).toEqual(["send c9 你好"]);
     expect(page.store.getState().current?.entries).toEqual([entry]);
+  });
+
+  describe("a topic loaded in windows", () => {
+    const message = (seq: number): OwnerEntry => ({ ...entry, id: `o${seq}`, seq });
+    const tool: ToolEntry = { id: "k1", conversation: "c9", seq: 30, at: 3, kind: "tool", turn: "t1", name: "run_command", input: "ls", output: "", state: "running", summary: true };
+
+    function connected(focus?: string) {
+      const hub = api();
+      const sent: ClientMessage[] = [];
+      const links: SocketEvents[] = [];
+      const retries: (() => void)[] = [];
+      const page = new PageController({
+        api: hub,
+        socket: {
+          url: "ws://hub/ws", schedule: (run) => { retries.push(run); return () => undefined; },
+          create: (_url, events) => {
+            links.push(events);
+            return { isOpen: () => true, send: (data) => sent.push(JSON.parse(data) as ClientMessage), close: () => undefined };
+          },
+        },
+        onFailure: () => undefined,
+      });
+      const deliver = (value: z.input<typeof ServerMessage>) => links.at(-1)!.message(JSON.stringify(value));
+      const detail = (first: number, before: number | null, pending: QuestionEntry[] = []) => deliver({
+        type: "topic.detail", requested: "c9", conversation, turns: [], entries: [message(first), message(first + 1)], before, pending,
+      });
+      page.start();
+      links[0]!.open();
+      page.open("c9", false, undefined, focus);
+      const topicMessages = () => sent.filter(({ type }) => type === "watch" || type === "read.topic");
+      return { page, hub, sent, deliver, detail, topicMessages, seqs: () => page.store.getState().current?.entries.map(({ seq }) => seq),
+        reconnect: () => { links.at(-1)!.close(); retries.at(-1)!(); links.at(-1)!.open(); } };
+    }
+
+    it("opens over the socket alone, and again after a reconnection with everything already loaded", async () => {
+      const { hub, detail, topicMessages, reconnect, seqs } = connected();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }]);
+      detail(20, 20);
+      expect(seqs()).toEqual([20, 21]);
+      reconnect();
+      await Promise.resolve();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }, { type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
+      expect(new Set(hub.calls)).toEqual(new Set(["conversations"]));
+    });
+
+    it("reads one older page at a time until the first entry, and drops a page that no longer fits", () => {
+      const { page, deliver, detail, topicMessages, seqs } = connected();
+      detail(20, 20);
+      page.loadOlder();
+      page.loadOlder();
+      expect(topicMessages().slice(1)).toEqual([{ type: "read.topic", conversation: "c9", before: 20 }]);
+      deliver({ type: "topic.page", conversation: "c9", through: 12, turns: [], entries: [message(11)], before: null });
+      expect(seqs()).toEqual([20, 21]);
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(1), message(2)], before: null });
+      expect(seqs()).toEqual([1, 2, 20, 21]);
+      page.loadOlder();
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
+      const { page, deliver, detail, topicMessages } = connected("o20");
+      const card: QuestionEntry = { id: "card", conversation: "c9", seq: 3, at: 1, kind: "question", turn: "t1", answer: null,
+        questions: [{ id: "q", prompt: "Which?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] };
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
+      detail(20, 20, [card]);
+      page.open("c9", false, undefined, "o21");
+      page.open("c9", false, undefined, "card");
+      expect(topicMessages()).toHaveLength(1);
+      page.open("c9", false, undefined, "o5");
+      expect(topicMessages().at(-1)).toEqual({ type: "read.topic", conversation: "c9", before: 20, from: "o5" });
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(9)], before: 9 });
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("reads an opened tool call in full, follows its output, and lets it go when its turn ends", () => {
+      const { page, sent, deliver, reconnect } = connected();
+      const opened = () => page.store.getState().tool;
+      const output = (text: string) => deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text });
+      page.openTool(tool);
+      expect(sent.at(-1)).toEqual({ type: "watch.tool", conversation: "c9", entry: "k1" });
+      output("before the full entry");
+      expect(opened()).toEqual(tool);
+      const { summary: _, ...full } = { ...tool, input: "ls -la\nsecond line", output: "one\n" };
+      deliver({ type: "tool", entry: full });
+      output("two\n");
+      expect(opened()).toEqual({ ...full, output: "one\ntwo\n" });
+      reconnect();
+      expect(sent.filter(({ type }) => type === "watch.tool")).toHaveLength(2);
+      deliver({ type: "turn", turn: { id: "t1", conversation: "c9", provider: "claude", model: "m", state: "completed", reason: null, startedAt: 1, endedAt: 2 } });
+      expect(opened()).toBeNull();
+      page.openTool(tool);
+      page.open(null);
+      expect(sent.findLast(({ type }) => type === "unwatch.tool")).toEqual({ type: "unwatch.tool", entry: "k1" });
+      expect(opened()).toBeNull();
+    });
+
+    it("opens a tool call from an older hub, which already sent it in full, without asking for it", () => {
+      const { page, sent, deliver } = connected();
+      const { summary: _, ...full } = tool;
+      page.openTool(full);
+      deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text: "one" });
+      expect(page.store.getState().tool).toEqual({ ...full, output: "one" });
+      page.openTool(null);
+      expect(sent.filter(({ type }) => type.endsWith("watch.tool"))).toEqual([]);
+    });
+  });
+
+  describe("opened from the local cache", () => {
+    const topic = (id: string, fields: Partial<Conversation> = {}): Conversation => ({ ...conversation, id, title: id, updatedAt: 10, ...fields });
+    const message = (id: string, seq: number, text = `${id} ${seq}`): OwnerEntry => ({ ...entry, id: `${id}-${seq}`, conversation: id, seq, text, taken: true });
+    const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
+
+    function visit(cache: PageCache, overrides: Partial<HubApi> = {}, primary = true) {
+      const hub = api(overrides);
+      const sent: ClientMessage[] = [];
+      const links: SocketEvents[] = [];
+      const retries: (() => void)[] = [];
+      let online = false;
+      const page = new PageController({
+        api: hub, cache, primary, onFailure: () => undefined,
+        socket: {
+          url: "ws://hub/ws", schedule: (run) => { retries.push(run); return () => undefined; },
+          create: (_url, events) => {
+            links.push(events);
+            return { isOpen: () => online, send: (data) => sent.push(JSON.parse(data) as ClientMessage), close: () => undefined };
+          },
+        },
+      });
+      const deliver = (value: z.input<typeof ServerMessage>) => links.at(-1)!.message(JSON.stringify(value));
+      const connect = async () => { online = true; links.at(-1)!.open(); await settle(); };
+      const lose = () => { online = false; links.at(-1)!.close(); };
+      const texts = () => page.store.getState().current?.entries.map((item) => "text" in item ? item.text : "");
+      page.start();
+      return { page, hub, sent, deliver, connect, texts, lose, reconnect: async () => { lose(); retries.at(-1)!(); await connect(); } };
+    }
+
+    const listed = (conversations: Conversation[], revision = "r1"): Partial<HubApi> => ({
+      conversations: (since) => Promise.resolve({ ok: true, value: since === revision
+        ? { brain: { linked: true, model: null }, conversations: [], repositories: [], revision, since, removed: [] }
+        : { brain: { linked: true, model: null }, conversations, repositories: [], revision } }),
+    });
+
+    async function populated(topics = [topic("a"), topic("b")]) {
+      const cache = new PageCache();
+      const first = visit(cache, listed(topics));
+      await first.connect();
+      for (const each of topics) {
+        first.page.open(each.id);
+        first.deliver({ type: "topic.detail", requested: each.id, conversation: each, turns: [], entries: [message(each.id, 1), message(each.id, 2)], before: null, revision: 0 });
+      }
+      first.page.stop();
+      return cache;
+    }
+
+    it("shows the list and a topic before the hub answers anything, then asks only for what came after", async () => {
+      const cache = await populated();
+      const stalled = () => new Promise<never>(() => undefined);
+      const { page, sent, texts, connect, deliver } = visit(cache, { conversations: stalled });
+      page.open("b");
+      expect(page.store.getState().list.map(({ id }) => id)).toEqual(["a", "b"]);
+      expect(texts()).toEqual(["b 1", "b 2"]);
+      await connect();
+      expect(sent).toEqual([{ type: "watch", conversation: "b", snapshot: true, resume: { revision: 0, after: 2, before: null, start: "b-1", open: [] } }]);
+      deliver({ type: "topic.resumed", conversation: topic("b"), entries: [message("b", 3)], turns: [], pending: [] });
+      expect(texts()).toEqual(["b 1", "b 2", "b 3"]);
+      expect(page.store.getState().current?.stale).toBeUndefined();
+    });
+
+    it("sends only cursors on a reconnection with nothing new, for the list, the open topic and the open ticket", async () => {
+      const cache = await populated();
+      const asked: string[] = [];
+      const list = listed([topic("a"), topic("b")]).conversations!;
+      const { page, hub, sent, connect, deliver, reconnect } = visit(cache, {
+        conversations: (since) => { asked.push(`list ${since}`); return list(since); },
+        ticket: (id, revision) => {
+          asked.push(`ticket ${id} ${revision}`);
+          return Promise.resolve({ ok: true, value: revision === "t1" ? { unchanged: true, revision } : { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [], revision: "t1" } });
+        },
+        workPage: () => Promise.resolve({ ok: true, value: { events: [workEvent(5, { kind: "text", block: "b", delta: "Working" })], before: null } }),
+      });
+      page.open("b");
+      await connect();
+      await page.openTicket(1);
+      deliver({ type: "topic.resumed", conversation: topic("b"), entries: [], turns: [], pending: [] });
+      deliver({ type: "entry", entry: message("b", 3) });
+      asked.length = 0;
+      sent.length = 0;
+      hub.calls.length = 0;
+      await reconnect();
+      expect(asked).toEqual(["list r1", "ticket 1 t1"]);
+      expect(hub.calls).toEqual(["work 1 5"]);
+      expect(sent).toEqual([
+        { type: "watch", conversation: "b", snapshot: true, from: "b-1", resume: { revision: 0, after: 3, before: null, start: "b-1", open: [] } },
+        { type: "watch.ticket", ticket: 1, after: 5 },
+      ]);
+      expect(page.store.getState().list).toHaveLength(2);
+    });
+
+    it("asks for the list, the ticket, its log and the history at the same time", async () => {
+      const asked: string[] = [];
+      const wait = (name: string) => () => { asked.push(name); return new Promise<never>(() => undefined); };
+      const { page, connect } = visit(new PageCache(), { conversations: wait("list"), ticket: wait("ticket"), workPage: wait("log"), history: wait("history") });
+      void page.openTicket(1);
+      void page.openHistory();
+      asked.length = 0;
+      page.store.dispatch({ type: "ticket.paging", paging: "failed" });
+      await connect();
+      expect(new Set(asked)).toEqual(new Set(["list", "ticket", "log", "history"]));
+    });
+
+    it("keeps what arrived while the text of a running turn was being cached", async () => {
+      const cache = new PageCache();
+      const running = { id: "t1", conversation: "a", provider: "claude" as const, model: "m", state: "running" as const, reason: null, startedAt: 1, endedAt: null };
+      const text = { id: "x", conversation: "a", seq: 2, at: 2, kind: "text" as const, turn: "t1", text: "One" };
+      const first = visit(cache, listed([topic("a")]));
+      await first.connect();
+      first.page.open("a");
+      first.deliver({ type: "topic.detail", requested: "a", conversation: topic("a"), turns: [running], entries: [message("a", 1), text], before: null, revision: 4 });
+      first.lose();
+      first.deliver({ type: "delta", conversation: "a", entry: "x", field: "text", text: " lost" });
+      expect(first.texts()).toEqual(["a 1", "One"]);
+      const second = visit(cache);
+      second.page.open("a");
+      await second.connect();
+      expect(second.sent[0]).toMatchObject({ type: "watch", resume: { revision: 4, after: 2, open: ["x", "t1"] } });
+      second.deliver({ type: "turn", turn: { ...running, state: "completed", endedAt: 9 } });
+      expect(second.page.store.getState().current?.turns).toEqual([running]);
+      second.deliver({ type: "topic.resumed", conversation: topic("a"), entries: [{ ...text, text: "One two" }], turns: [{ ...running, state: "completed", endedAt: 9 }], pending: [] });
+      expect(second.texts()).toEqual(["a 1", "One two"]);
+      expect(second.page.store.getState().current?.turns[0]?.state).toBe("completed");
+    });
+
+    it("does not count its own message as everything the hub had before it", async () => {
+      const cache = await populated();
+      const { page, connect, deliver, reconnect, sent } = visit(cache, { ...listed([topic("a")]), send: () => Promise.resolve({ ok: true, value: { entry: message("a", 9) } }) });
+      page.open("a");
+      await connect();
+      deliver({ type: "topic.resumed", conversation: topic("a"), entries: [], turns: [], pending: [] });
+      await page.send("Hello");
+      await reconnect();
+      expect(sent.findLast(({ type }) => type === "watch")).toMatchObject({ resume: { after: 2 } });
+    });
+
+    it("switches back to a topic and reopens a ticket without waiting, also in another pane", async () => {
+      const cache = await populated();
+      const { page, connect, texts } = visit(cache, { ...listed([topic("a"), topic("b")]),
+        ticket: (id) => Promise.resolve({ ok: true, value: { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [], revision: "t1" } }),
+        workPage: () => Promise.resolve({ ok: true, value: { events: [workEvent(5, { kind: "text", block: "b", delta: "Working" })], before: null } }) });
+      await connect();
+      page.open("a");
+      expect(texts()).toEqual(["a 1", "a 2"]);
+      page.open("b");
+      expect(texts()).toEqual(["b 1", "b 2"]);
+      await page.openTicket(1);
+      await page.openTicket(null);
+      const asked: unknown[] = [];
+      const pane = visit(cache, { ticket: () => new Promise(() => undefined), workPage: (...given) => { asked.push(given); return new Promise(() => undefined); } }, false);
+      void pane.page.openTicket(1);
+      expect(pane.page.store.getState().detail).toMatchObject({ ticket: { id: 1 }, paged: true, paging: "idle", log: { events: [{ id: 5 }] } });
+      expect(asked).toEqual([[1, null, 5]]);
+      expect(pane.page.store.getState().list).toHaveLength(2);
+    });
+
+    it("replaces a cached log that ends before the latest page begins", async () => {
+      const cache = new PageCache();
+      const pages = [{ events: [workEvent(5, { kind: "text", block: "b", delta: "Old" })], before: null }, { events: [workEvent(900, { kind: "text", block: "c", delta: "New" })], before: 900 }];
+      const { page } = visit(cache, {
+        ticket: (id) => Promise.resolve({ ok: true, value: { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [], revision: "t1" } }),
+        workPage: () => Promise.resolve({ ok: true, value: pages.shift()! }),
+      });
+      await page.openTicket(1);
+      await page.openTicket(null);
+      await page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ before: 900, log: { events: [{ id: 900 }] } });
+    });
+
+    it("prefetches the newest topics it does not hold and the one under the pointer, and opens them at once", async () => {
+      const topics = ["a", "b", "c", "d"].map((id, index) => topic(id, { updatedAt: 20 - index }));
+      const { page, hub, connect, texts } = visit(new PageCache(), { ...listed(topics),
+        conversation: (id) => { hub.calls.push(`window ${id}`); return Promise.resolve({ ok: true, value: { conversation: topics.find((each) => each.id === id)!, turns: [], entries: [message(id, 1)], pending: [], before: null, revision: 0 } }); } });
+      await connect();
+      const windows = () => hub.calls.filter((call) => call.startsWith("window"));
+      expect(windows()).toEqual(["window a", "window b", "window c"]);
+      await page.prefetchTopic("d");
+      await page.prefetchTopic("a");
+      expect(windows()).toEqual(["window a", "window b", "window c", "window d"]);
+      page.open("d");
+      expect(texts()).toEqual(["d 1"]);
+    });
+
+    it("does not prefetch from a hub that sends whole topics", async () => {
+      const { hub, connect } = visit(new PageCache(), { conversations: () => Promise.resolve({ ok: true, value: { brain: { linked: true, model: null }, conversations: [topic("a")], repositories: [] } }) });
+      await connect();
+      expect(hub.calls).toEqual([]);
+    });
+
+    it("takes over what another session merged, moved or archived, live and after an absence", async () => {
+      const cache = await populated();
+      const watching = visit(cache, listed([topic("a"), topic("b")]));
+      await watching.connect();
+      expect(cache.topic("a")).toBeDefined();
+      watching.deliver({ type: "topic.history", topics: ["a"] });
+      expect(cache.topic("a")).toBeUndefined();
+      watching.page.stop();
+
+      const archived = topic("c", { topicState: "archived", updatedAt: 30 });
+      const { page, connect, deliver, texts, sent } = visit(cache, { conversations: (since) => Promise.resolve({ ok: true, value: {
+        brain: { linked: true, model: null }, conversations: [archived], repositories: [], revision: "r2", since: since!, removed: ["a"],
+      } }) });
+      page.open("b");
+      expect(texts()).toEqual(["b 1", "b 2"]);
+      await connect();
+      expect(page.store.getState().list).toEqual([archived, topic("b")]);
+      expect(sent[0]).toMatchObject({ type: "watch", conversation: "b", resume: { revision: 0 } });
+      deliver({ type: "topic.detail", requested: "b", conversation: topic("b"), turns: [], entries: [message("b", 2, "kept"), message("b", 3, "from a")], before: null, revision: 7 });
+      expect(texts()).toEqual(["kept", "from a"]);
+      expect(cache.topic("b")).toMatchObject({ revision: 7, entries: [{ text: "kept" }, { text: "from a" }] });
+    });
+
+    it("corrects a row that changed live and changed back while it was away", async () => {
+      const machine = (online: boolean) => topic("m", { machine: { name: "pc", online, engines: [], engine: null, pinned: false } });
+      const { page, connect, deliver, reconnect } = visit(new PageCache(), listed([machine(true)]));
+      await connect();
+      deliver({ type: "conversation", conversation: machine(false) });
+      expect(page.store.getState().list[0]?.machine?.online).toBe(false);
+      await reconnect();
+      expect(page.store.getState().list[0]?.machine?.online).toBe(true);
+    });
+
+    it("shows a cached stream, resumes it within bounds and keeps it on screen while it is read again", async () => {
+      const cache = new PageCache();
+      const scope = { kind: "daily" } as const;
+      const item = (position: number) => ({ position, topic: { id: "a", title: "a", repository: null }, entry: message("a", position) });
+      const first = visit(cache, listed([topic("a")]));
+      await first.connect();
+      first.page.open(null, true, scope);
+      first.deliver({ type: "stream.page", entries: [item(1), item(2)], turns: [], before: null, revision: 3, subscription: 1 });
+      const second = visit(cache, listed([topic("a")]));
+      second.page.open(null, true, scope);
+      const positions = () => second.page.store.getState().stream.entries.map(({ position }) => position);
+      expect(positions()).toEqual([1, 2]);
+      await second.connect();
+      expect(second.sent.at(-1)).toMatchObject({ type: "watch.stream", after: 2, revision: 3, bounded: true });
+      second.deliver({ type: "stream.page", entries: [item(3)], turns: [], before: null, resumed: true, revision: 3, subscription: 1 });
+      expect(positions()).toEqual([1, 2, 3]);
+      second.deliver({ type: "conversation", conversation: topic("a", { repository: "owner/project", updatedAt: 11 }) });
+      expect(positions()).toEqual([1, 2, 3]);
+      expect(second.sent.at(-1)).not.toHaveProperty("after");
+      second.deliver({ type: "stream.page", entries: [], turns: [], before: null, revision: 3, subscription: 2 });
+      expect(positions()).toEqual([]);
+    });
   });
 
   it("keeps the message when the hub refuses it, and says why", async () => {
@@ -436,16 +789,103 @@ describe("PageController", () => {
       return { page, sent, deliver };
     }
 
-    it("reads the ticket and its history, then watches for what comes next", async () => {
-      const event = workEvent(41, { kind: "text", block: "a", delta: "hello" });
-      let pages = 0;
-      const hub = api({ work: () => Promise.resolve({ ok: true, value: { events: pages++ === 0 ? [event] : [] } }) });
-      const { page, sent } = open(hub);
+    const line = (id: number) => workEvent(id, { kind: "text", block: `b${id}`, delta: `${id}` });
+    const shown = (page: PageController) => page.store.getState().detail?.log.attempts.flatMap((attempt) => attempt.items.map((item) => item.kind === "text" ? item.text : item.kind));
+
+    it("opens a long log with one page of its latest events, then watches for what comes next", async () => {
+      const hub = api();
+      const asked: unknown[] = [];
+      const { page, sent } = open({ ...hub, workPage: (id, before) => {
+        asked.push([id, before]);
+        return Promise.resolve({ ok: true, value: { events: [line(49_999), line(50_000)], before: 49_999 } });
+      } });
       await page.openTicket(1);
-      expect(page.store.getState().detail?.ticket?.id).toBe(1);
-      expect(page.store.getState().detail?.log.events.map((entry) => entry.id)).toEqual([41]);
-      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 41 });
-      expect(pages).toBeGreaterThanOrEqual(2);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1 }, before: 49_999, paging: "idle" });
+      expect(shown(page)).toEqual(["49999", "50000"]);
+      expect(asked).toEqual([[1, null]]);
+      expect(hub.calls.filter((call) => call.startsWith("work ") && call !== "work 1 50000")).toEqual([]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 50_000 });
+    });
+
+    it("shows a ticket it already holds before the hub answers", () => {
+      const { page } = open(api({ ticket: () => new Promise(() => undefined), workPage: () => new Promise(() => undefined) }));
+      page.store.dispatch({ type: "server", message: { type: "tickets", tickets: [ticket(1, { state: "working" })], reviews: [] } });
+      void page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1, state: "working" }, paging: "loading" });
+    });
+
+    it("loads older pages back to the first event while live events are appended in order", async () => {
+      const older = Promise.withResolvers<Answer<WorkEventList>>();
+      const asked: (number | null)[] = [];
+      const { page, deliver } = open(api({ workPage: (_id, before) => {
+        asked.push(before);
+        if (before === null) return Promise.resolve({ ok: true, value: { events: [line(5), line(6)], before: 5 } });
+        return before === 5 ? older.promise : Promise.resolve({ ok: true, value: { events: [line(1), line(2)], before: null } });
+      } }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      void page.loadOlderWork();
+      expect(page.store.getState().detail?.paging).toBe("loading");
+      deliver({ type: "work", event: line(7) });
+      deliver({ type: "work", event: line(8) });
+      expect(shown(page)).toEqual(["5", "6", "7", "8"]);
+      older.resolve({ ok: true, value: { events: [line(3), line(4)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["3", "4", "5", "6", "7", "8"]);
+      await page.loadOlderWork();
+      await page.loadOlderWork();
+      expect(asked).toEqual([null, 5, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+      expect(page.store.getState().detail?.before).toBeNull();
+    });
+
+    it("reads past a stretch that holds nothing to show", async () => {
+      const { page } = open(api({ workPage: (_id, before) => Promise.resolve({ ok: true, value: before === null ? { events: [line(9)], before: 9 } : before === 9 ? { events: [], before: 4 } : { events: [line(3)], before: 3 } }) }));
+      await page.openTicket(1);
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["3", "9"]);
+      expect(page.store.getState().detail?.before).toBe(3);
+    });
+
+    it("drops an older page that arrives after the ticket was closed and opened again", async () => {
+      const late = Promise.withResolvers<Answer<WorkEventList>>();
+      const { page } = open(api({ workPage: (_id, before) => before === null ? Promise.resolve({ ok: true, value: { events: [line(9)], before: 9 } }) : late.promise }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      await page.openTicket(null);
+      await page.openTicket(1);
+      late.resolve({ ok: true, value: { events: [line(3)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["9"]);
+      expect(page.store.getState().detail).toMatchObject({ before: 9, paging: "idle" });
+    });
+
+    it("does not watch from the start of the log when the latest page fails, and tries again on request", async () => {
+      let fails = true;
+      const { page, sent } = open(api({ workPage: () => Promise.resolve(fails ? { ok: false, error: "network" } : { ok: true, value: { events: [line(9)], before: 9 } }) }));
+      await page.openTicket(1);
+      expect(page.store.getState().detail?.paging).toBe("failed");
+      expect(sent).not.toContainEqual(expect.objectContaining({ type: "watch.ticket" }));
+      fails = false;
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["9"]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 9 });
+    });
+
+    it("reads the whole log from a hub that does not page backwards yet", async () => {
+      const asked: number[] = [];
+      const { page, sent } = open(api({
+        workPage: () => Promise.resolve({ ok: true, value: { events: [line(1), line(2)] } }),
+        work: (_id, after) => {
+          asked.push(after);
+          return Promise.resolve({ ok: true, value: { events: after === 2 ? [line(3)] : [] } });
+        },
+      }));
+      await page.openTicket(1);
+      expect([...new Set(asked)]).toEqual([2, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3"]);
+      expect(page.store.getState().detail).toMatchObject({ paged: true, before: null });
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 3 });
     });
 
     it("takes the worker's output from the socket, once each", async () => {

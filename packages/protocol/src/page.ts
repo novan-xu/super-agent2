@@ -4,9 +4,9 @@ import { FlowId } from "./flows.js";
 import { ScheduleId } from "./schedules.js";
 import { SettingsDetail, SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
+import { type PageView, pageViews } from "./page-paths.js";
 
-export const pageViews = ["tickets", "code", "daily", "transfer", "workbench", "conversations", "history", "todos", "flows", "schedules", "remote", "settings", "more"] as const;
-export type PageView = (typeof pageViews)[number];
+export { manifestPath, pageAssetsPath, pageIconsPath, type PageView, pageViews, serviceWorkerPath, themeScriptPath } from "./page-paths.js";
 
 export type PageRoute =
   | { readonly view: "home" }
@@ -23,16 +23,6 @@ export type PageRoute =
   | { readonly view: "todos"; readonly selection: TodoView }
   | { readonly view: "todos"; readonly todo: string }
   | { readonly view: Exclude<PageView, "conversations" | "code" | "daily" | "tickets" | "flows"> };
-
-export const pageAssetsPath = "/assets/";
-
-export const pageIconsPath = "/icons/";
-
-export const serviceWorkerPath = "/sw.js";
-
-export const themeScriptPath = "/theme.js";
-
-export const manifestPath = "/manifest.webmanifest";
 
 export const cardParameter = "card";
 

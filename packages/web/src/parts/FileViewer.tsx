@@ -11,6 +11,7 @@ import { useFeature } from "../live/features.js";
 import { canDrawBytes, decodeText, delimiterOf, kindOf, parseTable, svgImage, type FileKind } from "./filekind.js";
 import { Markdown } from "./Markdown.js";
 import { showPdf } from "./pdf.js";
+import "../styles/views/file-viewer.css";
 
 function PdfView({ url, fail }: { url: string; fail: () => void }) {
   const element = useRef<HTMLDivElement>(null);

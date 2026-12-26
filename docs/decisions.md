@@ -5933,6 +5933,97 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — A ticket's work log loads newest first (#760)
+
+- **Chosen** — `GET /api/tickets/<n>/work?order=newest` returns the latest 200 events with a `before` cursor, and the ticket page reads older pages when the owner scrolls up or presses 加载更早的进度.
+  Pages are cut by event id across attempts, start at the beginning of a text block, and stop after reading 2,000 stored events.
+  The page keeps the raw events it has and folds an attempt again when an older page brings events for it, reusing every item that did not change.
+  Tool output is left out of these pages, and the page no longer keeps it, because the ticket page has shown only the name and input of the running tool.
+  Off-screen items use `content-visibility` with their measured height, set after they have been laid out once.
+  A ticket always opens at its latest progress, and the rule that opened a ticket with undecided decisions at the top is removed, because it never took effect: the ticket was not loaded yet when it was evaluated.
+- **Why** — The largest log holds 54,718 events and 15.4 MiB, and the page read all of it, oldest first, before the latest progress was complete.
+  Folding again gives the same log as reading from the first event, whatever a page boundary splits, so the hub does not need to repair pairs of tool events.
+  Measuring an item before it may be skipped keeps the scroll position exact in browsers without scroll anchoring, such as Safari.
+- **Other options** — Cutting pages where no tool is open has no bound when a tool runs for a long time beside others.
+  Fetching tool output when an item is expanded has no use while the page has nothing to expand.
+  Removing off-screen items from the page would bound its elements too, but breaks the browser's find in page.
+  Hiding the timeline before the loaded page would keep one continuous log, but takes the filing, rounds and switches away until everything is loaded.
+
+## 2026-12-25 — The service worker keeps the app shell on the device (#761)
+
+- **Chosen** — A navigation is answered with the stored `index.html`, which the worker refreshes in the background.
+  The build lists the shell's files in a meta tag of that page, and the worker stores all of them, lazy chunks included, before it switches to a new page.
+  The page detects an expired Access session and leaves for a marked address the worker does not answer.
+  A hidden page with a newer build waiting reloads when it is shown again, unless it holds typed text, an attached file or an open dialog.
+  The worker is built on its own as a classic script and takes page paths from a protocol module without schemas, which keeps it near 5 KB.
+- **Why** — The owner wants launch and refresh to feel instant on phone and desktop.
+  The hub drops the previous build's files on deployment, so a chunk fetched on demand could be gone while the stored page still needs it.
+  The whole build is about 2.4 MB compressed on the first visit, and file names carry content hashes, so a later deployment downloads only what changed.
+  Refreshing from `index.html` keeps updates independent of when the browser replaces the worker.
+- **Other options** — Caching lazy chunks on first use, as the issue preferred, saves the first download but leaves unopened views broken for one launch after a deployment.
+  A precache list inside the worker ties each update to the worker's lifecycle, where a waiting worker survives reloads and an immediate takeover removes files an open page needs.
+  Reloading an open page at once would interrupt the owner.
+
+## 2026-12-25 — Topics open with a window of recent messages (#759)
+
+- **Chosen** — Opening a topic sends its latest 50 messages, extended to the start of a turn and capped at 100, over the WebSocket only.
+  Older messages load when the reader comes near the top, and the button for them stays.
+  A link to an older message loads everything from that message to the newest.
+  Questions, confirmation cards and start cards that still wait from before the window are shown above it.
+  A running tool call opens from the live status line, and windows leave out settled tool calls and every tool body.
+- **Why** — The whole topic was sent on every open, and most of its size was tool output that the page never shows.
+  Counting messages instead of entries keeps a window useful after a turn with hundreds of tool calls.
+  One contiguous range keeps live updates, reconnects and changed histories simple.
+  The owner had asked for one status line instead of tool rows (#80), so the call opens from that line.
+- **Other options** — A detached window around a linked message with paging in both directions would bound the cost of old links, but it needs a second way back to the latest messages.
+  Rendering only the visible rows with a list library would replace the browser's own find, selection and anchoring, which `content-visibility` keeps.
+  Sending the window over HTTP and following it over the socket would need a rule for the changes between the two.
+
+## 2026-12-25 — The page opens from a local cache and asks only for changes (#763)
+
+- **Chosen** — The page keeps the topic list, 50 topics, 10 aggregate streams, 30 tickets and the latest settings and board in IndexedDB, shows them at once and marks them stale until the hub has answered.
+  The list, topics, streams, tickets and ticket logs are refreshed from a revision or the last known entry, and the hub falls back to a full answer when it cannot continue from there.
+  The first launch loads the whole list once, archived topics included, and later launches load only its changes.
+  Private content stays on the device, 设置 → 外观 has a button that clears it, and a refused session clears it automatically.
+  The three newest topics are fetched after connecting, and others when the pointer or the focus reaches their row.
+- **Why** — The owner wants launching, refreshing and returning to show the last content at once.
+  Hashes of the list recognise an unchanged list without a change log in every table that contributes to a row, and still work after a restart.
+  A history revision per topic means a correction invalidates only the topics it touched.
+  A version computed from the cached schemas cannot be forgotten when a shape changes.
+- **Other options** — Loading archived topics on demand would make the first launch smaller, but search, links and merges on the page use the whole list.
+  A database trigger log of every change would give exact differences for any age, at a cost on every write.
+  Caching the raw API answers in the service worker would show old content too, but could not merge changes into it.
+  A banner on stale content would flash on nearly every launch.
+  Encrypting the cache would not help, because the key would lie beside it on the same device.
+
+## 2026-12-25 — Views load on demand and the build caps the first load (#762)
+
+- **Chosen** — The conversation view, the composer and the navigation stay in the first load.
+  Flows, the settings pages, memory, history, to-dos, transfer, the ticket view, the workbench, the file viewer and the image annotation editor each load with their own script and style sheet.
+  They load when opened, and before that when the page is idle or when the pointer or a finger reaches a link to them.
+  React and the shared schema and message packages are separate chunks of the first load.
+  The build caps the entry script at 615,000 bytes and all first-load script at 1,050,000 bytes.
+  A view whose chunk cannot be fetched reloads the page, at most once for each build of the page, and offers a reload button after that.
+- **Why** — The owner finds launch and refresh slow.
+  The entry cap alone could be met by moving code into chunks that the first screen still loads, so the total is capped too.
+  The first screen needs React, the schemas that check every server message, the message catalog and Markdown, which together already exceed 615,000 bytes.
+  A separate React chunk keeps its name across deployments that do not upgrade it, so a refresh after such a deployment reuses the cached copy.
+  `React.lazy` shows its fallback even for a module that has already arrived, and React then holds back the content for a moment, so a small loader renders an arrived view at once.
+- **Other options** — `React.lazy` with `Suspense`, as the issue suggested.
+  A single cap on the entry, which leaves the total free to grow.
+  Getting all first-load script under 615,000 bytes needs a smaller schema library, message catalogs split by view or validation that starts after the first screen, all outside this change.
+
+## 2026-12-26 — A full check reports every failing step (#809)
+
+- **Chosen** — `pnpm check` runs on after a failed step and ends with a summary of each step as passed, failed or not run.
+  After a failed build, `test:local`, the static checks and the browser check are not run.
+  A step ended by a signal or an exit status of 128 or more stops the check.
+- **Why** — The owner wants every problem collected before any is fixed.
+  A Windows run that stopped at one failing test never ran the build or the browser check, so their results stayed unknown.
+  The steps after a failed build would read missing or stale output.
+- **Other options** — Stop at the first failure.
+  Run every step whatever failed before it, which reports false errors after a failed build.
+
 ## 2026-12-25 — Refusals between paired installations (#797)
 
 - **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.

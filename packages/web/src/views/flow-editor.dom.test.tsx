@@ -3,7 +3,8 @@ import { checkFlowDefinition, distilFlowDefinition, type FlowDefinition, type Fl
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Answer, FlowApi } from "../hub/api.js";
+import type { Answer } from "../hub/api.js";
+import type { FlowApi } from "../hub/flow-api.js";
 import { FlowsView } from "./FlowsView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 

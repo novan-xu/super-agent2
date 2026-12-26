@@ -7,6 +7,7 @@ import { attachBrain, callBrainTool, requestBrainTool, startToolTurn } from "./t
 import WebSocket from "ws";
 import { type Hub, type HubOptions, scheduleWorkDrain } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
+import { workPageEvents, workPageScan } from "./work.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
 import { fakeForge, fakeGitHubBase, fakeWoodpeckerServer } from "./testing/forge.js";
@@ -267,6 +268,64 @@ describe("a ticket's worker for the page and the brain", () => {
     const work = received.flatMap((message) => (message.type === "work" ? [message.event] : []));
     expect(work.map((entry) => entry.seq)).toEqual([1, 2, 3]);
     expect(received.some((message) => message.type === "tickets" && message.tickets.some((entry) => entry.work?.state === "running"))).toBe(true);
+  });
+
+  it("serves a log of 50,000 events newest first in bounded pages that join without a gap", async () => {
+    const { running, ticket } = await start();
+    const insert = running.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, 0, ?)");
+    const store = (seq: number, body: WorkEvent) => insert.run(ticket.id, seq, JSON.stringify(body));
+    running.database.connection.exec("BEGIN");
+    store(1, { kind: "tool.started", call: "long", name: "shell", input: "pnpm test" });
+    for (let seq = 2; seq <= 49_000; seq += 1) store(seq, { kind: "text", block: `b${Math.floor(seq / 3)}`, delta: `${seq}` });
+    store(49_001, { kind: "tool.started", call: "build", name: "shell", input: "pnpm build" });
+    for (let seq = 49_002; seq < 49_998; seq += 1) {
+      const call = `c${Math.floor(seq / 3)}`;
+      store(seq, seq % 3 === 0 ? { kind: "tool.started", call, name: "read", input: "x".repeat(500) } : seq % 3 === 1 ? { kind: "tool.output", call, delta: "y".repeat(500) } : { kind: "tool.finished", call, output: "y".repeat(500), ok: true });
+    }
+    for (let seq = 49_998; seq <= 50_000; seq += 1) store(seq, { kind: "tool.output", call: "build", delta: "z".repeat(500) });
+    running.database.connection.exec("COMMIT");
+    const read = async (query: string) => WorkEventList.parse(await (await owner(running, `/api/tickets/${ticket.id}/work?order=newest${query}`)).json());
+    const newest = await read("");
+    expect(newest.events).toHaveLength(workPageEvents + 1);
+    expect(newest.events[0]).toMatchObject({ seq: 49_001, event: { kind: "tool.started", call: "build", input: "pnpm build" } });
+    expect(newest.events.at(-1)).toMatchObject({ seq: 50_000, event: { kind: "tool.output", delta: "" } });
+    expect(JSON.stringify(newest)).not.toMatch(/xx|yy|zz/);
+    const seqs = new Set(newest.events.slice(1).map((entry) => entry.seq));
+    let page = newest;
+    while (page.before != null) {
+      page = await read(`&before=${page.before}`);
+      expect(page.events.length).toBeLessThanOrEqual(workPageEvents + 2);
+      const first = page.events[0]?.event;
+      if (first?.kind === "text" && page.before !== null) expect(Number(first.delta) % 3).toBe(0);
+      for (const entry of page.events) {
+        expect(seqs.has(entry.seq)).toBe(false);
+        seqs.add(entry.seq);
+      }
+    }
+    const outputs = Array.from({ length: 998 }, (_, index) => 49_002 + index).filter((seq) => seq >= 49_998 || seq % 3 === 1);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(Array.from({ length: 50_000 }, (_, index) => index + 1).filter((seq) => !outputs.includes(seq)));
+    const last = newest.events.at(-1)!.id;
+    expect(await read(`&after=${last}`)).toEqual({ events: [], before: null });
+    const near = await read(`&after=${last - 30}`);
+    expect(near.before).toBeNull();
+    expect(near.events.every((entry) => entry.id > last - 30)).toBe(true);
+    expect((await read(`&after=${last - 5_000}`)).before).toBe(newest.before);
+    expect((await owner(running, `/api/tickets/${ticket.id}/work?order=newest&before=x`)).status).toBe(404);
+  });
+
+  it("bounds a page over a long stretch of output and still moves back through it", async () => {
+    const { running, ticket } = await start();
+    const insert = running.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, 0, ?)");
+    const total = workPageScan * 2;
+    running.database.connection.exec("BEGIN");
+    for (let seq = 1; seq <= total; seq += 1) insert.run(ticket.id, seq, JSON.stringify(seq === 1 ? { kind: "text", block: "a", delta: "First" } : { kind: "tool.output", call: "c", delta: "line" }));
+    running.database.connection.exec("COMMIT");
+    const newest = running.work?.page(ticket.id);
+    expect(newest?.events.map((entry) => entry.seq)).toEqual([total]);
+    expect(newest?.before).not.toBeNull();
+    const rest = running.work?.page(ticket.id, newest?.before ?? 0);
+    expect(rest?.events.map((entry) => entry.seq)).toEqual([1]);
+    expect(rest?.before).toBeNull();
   });
 
   it("writes a burst from the runner once it has arrived, in one transaction, and announces every event in order", async () => {

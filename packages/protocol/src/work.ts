@@ -378,6 +378,7 @@ export type WorkerMessage = z.infer<typeof WorkerMessage>;
 
 export const WorkEventList = z.object({
   events: z.array(StoredWorkEvent),
+  before: z.number().int().positive().nullable().optional(),
 });
 export type WorkEventList = z.infer<typeof WorkEventList>;
 

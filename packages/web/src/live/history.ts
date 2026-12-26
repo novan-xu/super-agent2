@@ -12,6 +12,7 @@ export interface HistoryState {
   readonly tickets: readonly Ticket[];
   readonly next: string | null;
   readonly more: MoreStatus;
+  readonly revision?: string | undefined;
 }
 
 export const initialHistory: HistoryState = { query: "", applied: "", stale: false, status: "idle", tickets: [], next: null, more: "idle" };
@@ -45,7 +46,7 @@ export function typeQuery(state: HistoryState, query: string): HistoryState {
   if (applied === state.applied) {
     return { ...state, query };
   }
-  return { ...state, query, applied, stale: true, status: "loading", more: "idle" };
+  return { ...state, query, applied, stale: true, status: "loading", more: "idle", revision: undefined };
 }
 
 function isOlder(state: HistoryState, ticket: Ticket): boolean {
@@ -59,6 +60,7 @@ export function receivePage(state: HistoryState, applied: string, page: TicketHi
   if (applied !== state.applied) {
     return state;
   }
+  state = { ...state, revision: page.revision };
   if (state.stale || state.tickets.length === 0) {
     return { ...state, stale: false, status: "ready", tickets: page.tickets, next: page.next, more: "idle" };
   }
