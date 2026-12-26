@@ -227,6 +227,7 @@ export function createBrain(options: BrainOptions): Brain {
     markUnavailable: (provider, reason, until) => {
       choice.markUnavailable(provider, reason, until);
       tell();
+      if (until !== null && [...states.values()].some(({ turn }) => turn?.held !== undefined)) pump();
     },
     markAvailable: (provider) => {
       choice.markAvailable(provider);
@@ -895,7 +896,13 @@ export function createBrain(options: BrainOptions): Brain {
       }
     }
     const now = options.clock.now();
+    const recovery = choice.recovery();
     for (const state of states.values()) {
+      const turn = state.turn;
+      if (turn?.held !== undefined && recovery !== null && recovery !== turn.held.until && !released(turn.held)) {
+        turn.held.until = recovery;
+        sendWaiting(state, turn, recovery);
+      }
       if (idle(state) && now - state.idleAt >= idleMilliseconds) {
         dropLive(state);
       }

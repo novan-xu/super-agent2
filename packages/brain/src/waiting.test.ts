@@ -70,6 +70,19 @@ describe("a message while no provider is available", () => {
     await brain.close();
   });
 
+  it("updates the displayed time and timer when a provider revises its reset", async () => {
+    const { brain, programs, clock, advance, say, of, exhaust } = setup(["gpt", "claude"]);
+    const until = clock.now() + hour;
+    exhaust(until + hour, "gpt", "claude");
+    await say("i1");
+    exhaust(until, "claude");
+    expect(of("turn.waiting").map((message) => message.until)).toEqual([until + hour, until]);
+    await advance(hour);
+    expect(programs.claude.handles).toHaveLength(1);
+    expect(programs.gpt.handles).toHaveLength(0);
+    await brain.close();
+  });
+
   it("waits after the last provider runs out during the turn, although another failed for no known time", async () => {
     const { brain, programs, clock, advance, say, of } = setup(["gpt", "deepseek"]);
     const until = clock.now() + hour;
