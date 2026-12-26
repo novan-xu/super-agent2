@@ -30,6 +30,7 @@ import {
   detachedReason,
   needsPhone,
   noPhoneReason,
+  offlineQueueReason,
   phoneBusyPrefix,
   phoneQueueReason,
   type ProgramId,
@@ -286,7 +287,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const tell: Tell = options.tell ?? (() => undefined);
   const log = options.log ?? (() => undefined);
   const budget = options.budget ?? (() => readingBudget("gpt"));
-  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, options.silenceMinutes);
+  const selectLastSeen = connection.prepare("SELECT last_seen_at FROM machines WHERE name = ?");
+  const lastSeen = (machine: string): number | null => z.object({ last_seen_at: z.number().int().nullable() }).optional().parse(selectLastSeen.get(machine))?.last_seen_at ?? null;
+  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, {
+    online: (machine) => runners.report(machine) !== undefined,
+    lastSeen,
+  }, options.silenceMinutes);
   const followUps = createFollowUpRecords(options.database);
   const suffix = options.branchSuffix ?? (() => randomBytes(2).toString("hex"));
   const listeners = new Set<WorkListener>();
@@ -526,6 +532,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const followUp = followUpContext(ticket);
     const session = attempt.session ?? attempt.resume_session;
     const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
+    const mergeDefault = ticket.lane && ticket.waits.some((wait) => {
+      if (wait.waived) return false;
+      const before = tickets.get(wait.ticket);
+      return before?.form === "code" && before.repository?.toLowerCase() === ticket.repository?.toLowerCase()
+        && before.lane?.batch !== ticket.lane?.batch;
+    });
     return {
       ticket: ticket.id,
       ...(ticket.pen ? { pen: true as const } : {}),
@@ -557,6 +569,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
+      ...(mergeDefault ? { mergeDefault: true } : {}),
       ...(ticket.closingBatch ? { batchClose: { pullRequest: ticket.pullRequest } } : {}),
       ...(!ticket.lane && !ticket.closingBatch && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
@@ -755,13 +768,15 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
-        ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
+      const held = holder === undefined ? null : holdReason(ticket, holder);
+      const blocker = usbReason ?? (report === undefined ? held ?? phoneReason
+        : missingPen ? `${attempt.machine} has not reported Pen installed.`
+          : held ?? (loaded ? loadQueueReason(attempt.machine) : phoneReason));
+      const reason = blocker ?? (report === undefined ? offlineQueueReason(attempt.machine, lastSeen(attempt.machine)) : null);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (reason !== null) continue;
+      if (blocker !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));

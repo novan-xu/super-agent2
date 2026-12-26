@@ -9,7 +9,7 @@ import { ProtocolVersion } from "./version.js";
 import { RetiredFolders, SetRunnerStorage, StorageReport, StorageSettings } from "./storage.js";
 import { AttachmentPart, FetchAttachment, FetchFile, FilePart, MessageWork, RunnerWorkEvent, StartTask, StartWork, StopWork, SyncWork, WorkHeld } from "./work.js";
 import { RepositoryName } from "./repositories.js";
-import { FlowArrival, SetFlowWatches } from "./flow-watches.js";
+import { FlowArrival, FlowArrivalAck, SetFlowWatches } from "./flow-watches.js";
 import { ChangeLocalProject, ChangeLocalProjectReply, LocalProjectReach, ScaffoldLocalProject, ScaffoldReply, SetLocalProjects } from "./local-projects.js";
 
 export const runnerLinkPath = "/runner/link";
@@ -209,6 +209,20 @@ export function loadQueueReason(machine: string): string {
   return `${machine} is under high load. Work starts when its load falls.`;
 }
 
+const neverConnected = ", which has never connected.";
+const offlineSince = ", offline since ";
+
+export function offlineQueueReason(machine: string, since: number | null): string {
+  return `Waiting for ${machine}${since === null ? neverConnected : `${offlineSince}${new Date(since).toISOString()}.`}`;
+}
+
+export function parseOfflineQueueReason(machine: string, reason: string): { readonly since: number | null } | null {
+  if (reason === offlineQueueReason(machine, null)) return { since: null };
+  const prefix = `Waiting for ${machine}${offlineSince}`;
+  const since = reason.startsWith(prefix) ? Date.parse(reason.slice(prefix.length, -1)) : Number.NaN;
+  return Number.isNaN(since) ? null : { since };
+}
+
 export function phoneQueueReason(machine: string, admission: MachineReport["phoneAdmission"]): string | null {
   switch (admission) {
     case "battery": return `${machine} is offline on battery.`;
@@ -304,7 +318,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, UpdatePrograms, SetProgramAutoUpdate, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, UpdatePrograms, SetProgramAutoUpdate, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, FlowArrivalAck, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

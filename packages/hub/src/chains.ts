@@ -43,6 +43,7 @@ import {
   type TicketKind,
   type ScreenshotReport,
   unmetWaits,
+  waitingBatch,
   waitEdges,
   waitsForProvider,
 } from "@super-agent2/protocol";
@@ -418,6 +419,7 @@ export function createChains(options: ChainsOptions): Chains {
           if (ticket.state !== "waiting" || !readyToBegin(ticket, index)) return false;
           if (!ticket.lane) return true;
           const batch = batches?.get(ticket.lane.batch);
+          if (batch?.state === "open" && !batch.ready) batches?.wake(batch.code);
           return batch?.state === "open" && batch.ready === 1;
         }).map((ticket) => ticket.id);
         if (ready.length === 0) {
@@ -1259,7 +1261,7 @@ export function createChains(options: ChainsOptions): Chains {
             fingerprint,
             before: unmetWaits(ticket, index).flatMap((wait) => {
               const before = index.get(wait.ticket);
-              return before === undefined ? [] : [{ id: before.id, title: before.title, repository: ticketProject(before), state: before.state }];
+              return before === undefined ? [] : [{ id: before.id, title: before.title, repository: ticketProject(before), state: before.state, waitingBatch: waitingBatch(wait, before, ticket) }];
             }),
             startable: canStartAlone(ticket, listIndex),
             choice: defaults.resolve(ticket),

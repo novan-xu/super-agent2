@@ -7,6 +7,7 @@ export interface ChainNode {
   readonly waits: readonly TicketWait[];
   readonly deployedAt: number | null;
   readonly localBuild?: true | undefined;
+  readonly lane?: Pick<NonNullable<Ticket["lane"]>, "batch" | "batchMerged"> | undefined;
 }
 
 export type ChainIndex<Node extends ChainNode = ChainNode> = ReadonlyMap<number, Node>;
@@ -15,18 +16,28 @@ export function indexOf<Node extends ChainNode>(tickets: readonly Node[]): Map<n
   return new Map(tickets.map((ticket) => [ticket.id, ticket]));
 }
 
-export function waitMet(wait: TicketWait, before: ChainNode | undefined): boolean {
+export function waitingBatch(wait: TicketWait, before: ChainNode | undefined, after?: ChainNode): string | undefined {
+  const lane = wait.integrated ?? before?.lane;
+  if (wait.waived || wait.deployment || (before && before.state !== "merged") || !lane || lane.batchMerged || lane.batch === after?.lane?.batch) return undefined;
+  return lane.batch;
+}
+
+export function waitMet(wait: TicketWait, before: ChainNode | undefined, after?: ChainNode): boolean {
   if (wait.waived) {
     return true;
   }
-  if (before === undefined || !isDoneTicket(before.state)) {
+  if (before === undefined) {
+    return !!wait.integrated && !wait.deployment && !waitingBatch(wait, before, after);
+  }
+  if (!isDoneTicket(before.state)) {
     return false;
   }
-  return (!wait.deployment && before.localBuild !== true) || before.deployedAt !== null;
+  if (wait.deployment || before.localBuild) return before.deployedAt !== null;
+  return !waitingBatch(wait, before, after);
 }
 
 export function unmetWaits(ticket: ChainNode, index: ChainIndex): TicketWait[] {
-  return ticket.waits.filter((wait) => !waitMet(wait, index.get(wait.ticket)));
+  return ticket.waits.filter((wait) => !waitMet(wait, index.get(wait.ticket), ticket));
 }
 
 export function readyToBegin(ticket: ChainNode, index: ChainIndex): boolean {

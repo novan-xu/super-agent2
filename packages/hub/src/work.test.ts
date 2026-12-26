@@ -177,19 +177,40 @@ describe("silent workers", () => {
     expect(told.at(-1)?.prompt).toContain("Last worker event: session.");
   });
 
-  it("checks task tickets and skips preparing and finished workers", () => {
+  it("checks preparing and running workers and skips finished workers", () => {
     const preparing = working();
     const running = writing();
     work.begin(preparing);
     work.begin(running);
     emit("pc", running.id, 1, 1, { kind: "phase", phase: "started", detail: "Started" });
     advance(20);
-    expect(told.map(({ ticket }) => ticket)).toEqual([running.id]);
+    expect(told.find((item) => item.ticket === preparing.id)?.prompt).toContain("still preparing");
+    expect(told).toHaveLength(2);
     expect(runners.of("work.stop")).toEqual([]);
     emit("pc", running.id, 1, 2, { ...deliveredEvent, files: [] });
     advance(80);
     expect(current(running.id).work?.state).toBe("finished");
-    expect(told.filter(({ prompt }) => prompt.includes("has been silent")).map(({ ticket }) => ticket)).toEqual([running.id]);
+    expect(told.filter(({ prompt, ticket }) => ticket === running.id && prompt.includes("has been silent")).map(({ ticket }) => ticket)).toEqual([running.id]);
+  });
+
+  it("keeps a later attempt on its offline machine and warns once after the wait", () => {
+    const ticket = working();
+    work.begin(ticket);
+    emit("pc", ticket.id, 1, 1, { kind: "finished", pullRequest: 5, url: "u", report: ticket.title });
+    runners.drop("pc");
+    runners.connect("mac", 2);
+    const seen = clock.now();
+    database.connection.prepare("INSERT INTO machines (name, token_hash, access_client_id, created_at, last_seen_at) VALUES ('pc', 'hash', 'client', ?, ?)").run(seen, seen);
+    expect(work.again(ticket.id, "Fix the check").ok).toBe(true);
+    expect(current(ticket.id).work).toMatchObject({ state: "queued", attempt: 2, machine: "pc", reason: "Waiting for pc, offline since " + new Date(seen).toISOString() + "." });
+    advance(19);
+    expect(told).toHaveLength(0);
+    advance(1);
+    expect(told).toMatchObject([{ ticket: ticket.id, prompt: expect.stringContaining("queued for the machine pc") }]);
+    advance(40);
+    expect(told).toHaveLength(1);
+    runners.connect("pc", 2);
+    expect(current(ticket.id).work).toMatchObject({ state: "preparing", machine: "pc", reason: null });
   });
 
   it("measures from the machine reconnect after a hub restart", () => {

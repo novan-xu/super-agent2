@@ -11,6 +11,7 @@ const noop = () => undefined;
 const first = ticket(1, { repository: "org/one", state: "working", work: workStatus() });
 const second = ticket(2, { repository: "org/one", waits: [{ ticket: 1, deployment: false, waived: false }], waitsFor: [1] });
 const props: CanvasWorkbenchProps = {
+  now: Date.UTC(2026, 11, 25),
   tickets: [first, second], waiting: { ...initialWaiting, known: true },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
@@ -173,6 +174,9 @@ it("expands lanes, keeps the batch identity on moves and shows the integration r
   await act(async () => root.render(<CanvasWorkbench {...props} board={board} />));
   await act(async () => host.querySelector<HTMLButtonElement>(".batch-row")!.click());
   expect(host.querySelector(".batch-detail")?.textContent).toContain("正在核对");
+  await act(async () => root.render(<CanvasWorkbench {...props} board={{ ...board, batches: [{ ...batch,
+    lanes: [{ ...batch.lanes[0]!, state: "waiting", waitingBatches: ["abc123"] }] }] }} />));
+  expect(host.querySelector(".batch-lane")?.textContent).toContain("等批次 abc123 合并到默认分支");
   await act(async () => host.querySelector<HTMLButtonElement>(".batch-move")!.click());
   expect(move).toHaveBeenCalledWith(1, "a001");
   expect(host.querySelector(".batch-lane [role=alert]")?.textContent).toContain("移动失败");
