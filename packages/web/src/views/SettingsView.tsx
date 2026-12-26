@@ -1,11 +1,11 @@
 import { text } from "@super-agent2/catalog";
-import type { PageRoute, SettingsSection, SettingsSnapshot, Ticket } from "@super-agent2/protocol";
+import type { SettingsSection, SettingsSnapshot, Ticket } from "@super-agent2/protocol";
 import { Fragment, type MouseEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import type { Appearance } from "../live/appearance.js";
 import type { PushPhase } from "../live/push.js";
 import { firstSection, onlineCount, settingsGroups } from "../live/settings.js";
 import { pagePath } from "../parts/app-path.js";
-import { Icon, type IconName } from "../parts/icons.js";
+import { Icon } from "../parts/icons.js";
 import type { Navigate } from "../parts/route.js";
 import { followLink } from "../parts/Shell.js";
 import { SettingsNavGroupLabel, SettingsPageShell } from "../ui/Settings.js";
@@ -17,6 +17,10 @@ import { ModelsPage } from "./settings/ModelsPage.js";
 import { NotificationsPage } from "./settings/NotificationsPage.js";
 import { RepositoriesPage } from "./settings/RepositoriesPage.js";
 import { UsagePage } from "./settings/UsagePage.js";
+import { sectionIcons, settingsRoute, settingsSectionEnabled } from "./settings-sections.js";
+import "../styles/openbot/settings.css";
+import "../styles/views/settings.css";
+import "../styles/settings.css";
 
 export type { SettingsActions, ToastTone } from "./settings/common.js";
 
@@ -39,36 +43,6 @@ export interface SettingsViewProps {
   readonly titleChanged?: (title: string | null) => void;
   readonly push?: PushPhase;
   readonly togglePush?: () => void;
-}
-
-export const sectionIcons: Readonly<Record<SettingsSection, IconName>> = {
-  machines: "machine",
-  models: "hub",
-  repositories: "repo",
-  connections: "connect",
-  appearance: "sun",
-  usage: "hub",
-  history: "history",
-  memory: "memory",
-  notifications: "bell",
-};
-
-export function settingsRoute(section: SettingsSection | null, detail?: string): PageRoute {
-  if (section === null) return { view: "settings" };
-  return detail === undefined ? { view: "settings", section } : { view: "settings", section, detail };
-}
-
-export function settingsSectionEnabled(section: SettingsSection, settings: SettingsSnapshot | null): boolean {
-  if (section === "notifications") return settings?.pushCategories !== undefined;
-  const features = settings?.features;
-  if (features === undefined && settings !== null) return true;
-  if (section === "models") return !!features && (features.workerPrograms.length > 0 || features.brainProviders.length > 0);
-  if (section === "connections") return !!features && (
-    features.brainProviders.length > 0 || settings?.accounts.some((account) => account.configured) === true
-    || settings?.tickTickSync !== undefined
-    || features.enabled.some((feature) => feature === "inboxSources" || feature === "appGateway")
-  );
-  return true;
 }
 
 function SettingsNav({ settings, active, counts, link }: {
@@ -121,7 +95,7 @@ export function SettingsView({ section, detail, settings, tickets, appearance, a
     if (active === "history") return history;
     if (active === "memory") return memory;
     if (active === "usage") return <UsagePage page={page} detail={detail} allowance={allowance} />;
-    if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} phone={phone} />;
+    if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} clearCache={actions.clearCache} phone={phone} />;
     if (settings === null) return <Caption role="status">{text("settings.loading")}</Caption>;
     switch (active) {
       case "machines":

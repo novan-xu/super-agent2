@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import css from "../styles/page.css?raw";
+import css from "../styles/views/file-viewer.css?raw";
 
 it("lets HTML previews use the browser color preference without a forced background", () => {
   const rule = css.match(/\.fv-html\s*\{([^}]*)\}/)?.[1] ?? "";

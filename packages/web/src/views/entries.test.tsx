@@ -1,6 +1,7 @@
 import type { ConversationEntry, Turn } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { emptyConversation } from "../live/conversation.js";
 import { sizeOf } from "../live/size.js";
 import { streamItems } from "../live/stream.js";
 import { StreamEntry } from "./Entries.js";
@@ -73,7 +74,7 @@ describe("a delivery in the conversation", () => {
 
   it("shows the text as written, the Chinese title, and each file as a download of its own ticket", () => {
     const items = streamItems(
-      { id, conversation: undefined, turns: [], entries: [{ id: "o1", conversation: id, seq: 1, at, kind: "owner", text: "翻译一下", attachments: [], taken: true }, delivery] },
+      { ...emptyConversation(id), entries: [{ id: "o1", conversation: id, seq: 1, at, kind: "owner", text: "翻译一下", attachments: [], taken: true }, delivery] },
       at,
     );
     const item = items.find((entry) => entry.kind === "entry" && entry.entry.kind === "delivery");
@@ -146,7 +147,7 @@ describe("the owner's attachments in the conversation", () => {
   it("show an image as a picture and any other file by name and size, each a download, with no empty text", () => {
     const photo = { id: "a".repeat(32), name: "照片.jpg", size: 2_000_000, mediaType: "image/jpeg" };
     const sheet = { id: "b".repeat(32), name: "budget.xlsx", size: 2_048, mediaType: "application/vnd.ms-excel" };
-    const items = streamItems({ id, conversation: undefined, turns: [], entries: [{ id: "o1", conversation: id, seq: 1, at, kind: "owner", text: "", attachments: [photo, sheet], taken: true }] }, at);
+    const items = streamItems({ ...emptyConversation(id), entries: [{ id: "o1", conversation: id, seq: 1, at, kind: "owner", text: "", attachments: [photo, sheet], taken: true }] }, at);
     const html = items.map((item) => renderToString(<StreamEntry item={item} thisYear={2026} />)).join("");
     expect(html).toContain(`<img src="/api/attachments/${photo.id}" alt="照片.jpg"`);
     expect(html).toContain(`href="/api/attachments/${sheet.id}" download="budget.xlsx"`);

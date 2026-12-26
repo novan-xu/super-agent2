@@ -8,10 +8,19 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, SettingsRow, 
 
 const hexColor = /^#[0-9a-f]{6}$/i;
 
-export function AppearancePage({ appearance, choose, phone = false }: { readonly appearance: Appearance; readonly choose: (change: Partial<Appearance>) => void; readonly phone?: boolean }) {
+export function AppearancePage({ appearance, choose, clearCache, phone = false }: { readonly clearCache?: () => Promise<boolean>; readonly appearance: Appearance; readonly choose: (change: Partial<Appearance>) => void; readonly phone?: boolean }) {
   const id = useId();
   const custom = appearance.accent.startsWith("#");
   const [diagnostics, setDiagnostics] = useState(keyboardDiagnosticsEnabled);
+  const [clearing, setClearing] = useState(false);
+  const clear = async () => {
+    setClearing(true);
+    try {
+      await clearCache?.();
+    } finally {
+      setClearing(false);
+    }
+  };
   return <SettingsSection className="appearance-settings">
     <ItemGroup>
       <SettingsRow title={text("appearance.theme")} labelFor={`${id}-theme`}>
@@ -54,6 +63,10 @@ export function AppearancePage({ appearance, choose, phone = false }: { readonly
       </Item>
       {phone ? <SwitchField label={text("appearance.keyboardDiagnostics")} checked={diagnostics}
         onChange={(value) => { setDiagnostics(value); setKeyboardDiagnostics(value); }} /> : null}
+      {clearCache === undefined ? null : <SettingsRow title={text("cache.title")} description={text("cache.description")}>
+        <button className={cx("ui-button ui-button-variant-outline ui-button-size-sm", clearing && "is-busy")} type="button" disabled={clearing} aria-busy={clearing || undefined}
+          onClick={() => void clear()}>{text("cache.clear")}</button>
+      </SettingsRow>}
     </ItemGroup>
   </SettingsSection>;
 }

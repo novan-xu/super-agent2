@@ -1,7 +1,7 @@
 import { PeerStatus } from "./peers.js";
 import { z } from "zod";
 import { CommandOutput, CommandUpdate, FollowCommand, UnfollowCommand } from "./commands.js";
-import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, MarkTopicRead, ReadStreamPage, StreamEntryUpdate, StreamPageUpdate, TopicDetailUpdate, TopicHistoryUpdate, TurnUpdate, UnwatchConversation, UnwatchStream, WatchConversation, WatchStream } from "./conversations.js";
+import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, MarkTopicRead, ReadStreamPage, ReadTopicPage, StreamEntryUpdate, StreamPageUpdate, TopicDetailUpdate, TopicHistoryUpdate, TopicPageUpdate, TopicResumed, ToolUpdate, TurnUpdate, UnwatchConversation, UnwatchStream, UnwatchTool, WatchConversation, WatchStream, WatchTool } from "./conversations.js";
 import { ProtocolVersion } from "./version.js";
 import { MemoriesUpdate } from "./memory.js";
 import { AllowanceReport } from "./providers.js";
@@ -75,6 +75,9 @@ export const ServerMessage = z.discriminatedUnion("type", [
   ConversationUpdate,
   TopicHistoryUpdate,
   TopicDetailUpdate,
+  TopicResumed,
+  TopicPageUpdate,
+  ToolUpdate,
   TurnUpdate,
   EntryUpdate,
   EntryDelta,
@@ -98,5 +101,5 @@ export const ServerMessage = z.discriminatedUnion("type", [
 export type ServerMessage = z.infer<typeof ServerMessage>;
 
 export const PageActivity = z.object({ type: z.literal("page.activity"), visible: z.boolean(), idleMilliseconds: z.number().int().nonnegative() });
-export const ClientMessage = z.discriminatedUnion("type", [PageActivity, FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, WatchTicket, UnwatchTicket]);
+export const ClientMessage = z.discriminatedUnion("type", [PageActivity, FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, ReadTopicPage, WatchTool, UnwatchTool, WatchTicket, UnwatchTicket]);
 export type ClientMessage = z.infer<typeof ClientMessage>;

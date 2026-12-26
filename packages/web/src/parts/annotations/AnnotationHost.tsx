@@ -4,7 +4,10 @@ import { remoteName } from "../app-path.js";
 import { attachmentPath } from "../../hub/api.js";
 import { readTray, type ImageGroup } from "../../live/annotations.js";
 import type { ViewFile } from "../../live/file-preview.js";
-import { ImageEditor } from "./ImageEditor.js";
+import { chunk, lazyView } from "../lazy.js";
+
+export const imageEditorChunk = chunk(() => import("./ImageEditor.js").then((module) => module.ImageEditor));
+const ImageEditor = lazyView(imageEditorChunk, null);
 
 type OpenImage = (file: ViewFile, draft?: string, existing?: ImageGroup) => void;
 const PageAnnotation = createContext<{ draftKey: string; enabled: boolean; saved: (count: number) => void } | undefined>(undefined);

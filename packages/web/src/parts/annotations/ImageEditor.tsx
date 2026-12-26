@@ -7,6 +7,7 @@ import type { ViewFile } from "../../live/file-preview.js";
 import { Icon } from "../icons.js";
 import { AnnotationDialog } from "./AnnotationDialog.js";
 import { NotePopup } from "./NotePopup.js";
+import "../../styles/views/image-editor.css";
 
 const icons = { ellipse: "ellipse", rect: "rectangle", arrow: "arrowUpRight", pen: "compose" } as const;
 

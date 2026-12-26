@@ -15,6 +15,7 @@ import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import type { UploadApi } from "../live/upload.js";
+import "../styles/views/transfer.css";
 
 const itemSchema = z.object({ seq: z.number(), text: z.string(), device: z.enum(["phone", "desktop"]), at: z.number(), title: z.string().optional(), files: z.array(Attachment) });
 type Item = z.infer<typeof itemSchema>;

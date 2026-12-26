@@ -36,7 +36,7 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function harness(resume: (conversation: string) => number = () => 0) {
+function harness(topicFrom: (conversation: string) => string | undefined = () => undefined) {
   const sockets: FakeSocket[] = [];
   const timers: { readonly run: () => void; readonly delay: number; cancelled: boolean }[] = [];
   const statuses: SocketStatus[] = [];
@@ -56,7 +56,7 @@ function harness(resume: (conversation: string) => number = () => 0) {
         timer.cancelled = true;
       };
     },
-    resume,
+    topicFrom,
     onMessage: (message) => messages.push(message),
     onStatus: (status) => statuses.push(status),
     onOpen: () => {
@@ -67,19 +67,19 @@ function harness(resume: (conversation: string) => number = () => 0) {
 }
 
 describe("HubSocket", () => {
-  it("watches the open conversation from where the page left off, again after every reconnection", () => {
-    let after = 0;
-    const { socket, sockets, timers, opens } = harness(() => after);
+  it("watches the open conversation back to the oldest loaded entry, again after every reconnection", () => {
+    let from: string | undefined;
+    const { socket, sockets, timers, opens } = harness(() => from);
     socket.start();
     socket.watch("c1");
     sockets[0]?.open();
-    expect(sockets[0]?.sent).toEqual([{ type: "watch", conversation: "c1", after: 0 }]);
-    after = 7;
+    expect(sockets[0]?.sent).toEqual([{ type: "watch", conversation: "c1", snapshot: true }]);
+    from = "oldest";
     sockets[0]?.lose();
     expect(timers.map((timer) => timer.delay)).toEqual([500]);
     timers[0]?.run();
     sockets[1]?.open();
-    expect(sockets[1]?.sent).toEqual([{ type: "watch", conversation: "c1", after: 7 }]);
+    expect(sockets[1]?.sent).toEqual([{ type: "watch", conversation: "c1", snapshot: true, from: "oldest" }]);
     expect(opens()).toBe(2);
   });
 
@@ -103,9 +103,9 @@ describe("HubSocket", () => {
     socket.watch("c2");
     socket.watch(null);
     expect(sockets[0]?.sent).toEqual([
-      { type: "watch", conversation: "c1", after: 0 },
+      { type: "watch", conversation: "c1", snapshot: true },
       { type: "unwatch", conversation: "c1" },
-      { type: "watch", conversation: "c2", after: 0 },
+      { type: "watch", conversation: "c2", snapshot: true },
       { type: "unwatch", conversation: "c2" },
     ]);
   });

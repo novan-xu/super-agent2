@@ -1,10 +1,11 @@
+import { ToolStatus } from "./ToolStatus.js";
 import { modelName } from "./BrainPicker.js";
 import { CopyButton } from "../parts/CopyButton.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { kindOf, text } from "@super-agent2/catalog";
-import { type ConversationEntry, type DeliveryEntry, machineTurnReasons, type NoticeEntry, type OwnerEntry, type TextEntry, type TopicLink, type Turn } from "@super-agent2/protocol";
+import { type ConversationEntry, type DeliveryEntry, machineTurnReasons, type NoticeEntry, type OwnerEntry, type TextEntry, type ToolEntry, type TopicLink, type Turn } from "@super-agent2/protocol";
 import { cardAddress, pagePath, ticketAddress } from "../parts/app-path.js";
 import { memo, useState, type ReactNode } from "react";
 import { ticketFilePath } from "../hub/api.js";
@@ -92,14 +93,20 @@ const BrainText = memo(function BrainText({
   );
 });
 
-export function LiveStatus({ tool, idle, topic }: { readonly tool: { readonly name: string; readonly input: string } | null; readonly idle: string; readonly topic?: ReactNode }) {
-  const summary = tool === null ? "" : toolSummary(tool.input);
-  const status = tool === null
-    ? idle
-    : summary === ""
-      ? text("brain.calling", { tool: toolName(tool.name) })
-      : text("brain.callingWithSummary", { tool: toolName(tool.name), summary });
-  return <div className="brain-status" aria-live="polite">{topic}<span className="ui-text-truncate">{status}</span></div>;
+interface RunningTool {
+  readonly name: string;
+  readonly input: string;
+}
+
+export function statusText(tool: RunningTool | null, idle: string): string {
+  if (tool === null) return idle;
+  const summary = toolSummary(tool.input);
+  return summary === "" ? text("brain.calling", { tool: toolName(tool.name) })
+    : text("brain.callingWithSummary", { tool: toolName(tool.name), summary });
+}
+
+export function LiveStatus({ tool, idle, topic }: { readonly tool: RunningTool | null; readonly idle: string; readonly topic?: ReactNode }) {
+  return <div className="brain-status" aria-live="polite">{topic}<span className="ui-text-truncate">{statusText(tool, idle)}</span></div>;
 }
 
 export interface DeliveryBodyProps {
@@ -232,7 +239,7 @@ function Ended({ turn, topic }: { readonly turn: Turn; readonly topic?: ReactNod
   );
 }
 
-export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move, split, onQuestionSubmitted }: {
+export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move, split, onQuestionSubmitted, openedTool = null, openTool }: {
   readonly item: StreamItem;
   readonly thisYear: number;
   readonly topic?: ReactNode;
@@ -242,11 +249,16 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
   readonly match?: ReactNode;
   readonly quoted?: ReactNode;
   readonly onQuestionSubmitted?: (id: string) => void;
+  readonly openedTool?: ToolEntry | null;
+  readonly openTool?: ((tool: ToolEntry | null) => void) | undefined;
 }) {
   switch (item.kind) {
     case "day":
       return <div className="day">{dayLabel(item.day, thisYear)} {clockOf(item.at)}</div>;
     case "status":
+      if (openTool !== undefined && (item.tool !== null || openedTool !== null)) {
+        return <ToolStatus tool={item.tool} opened={openedTool} open={openTool} topic={topic} />;
+      }
       return <LiveStatus tool={item.tool} idle={text("brain.thinking")} topic={topic} />;
     case "ended":
       return <Ended turn={item.turn} topic={topic} />;

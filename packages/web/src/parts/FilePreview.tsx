@@ -1,8 +1,11 @@
 import { createContext, type ReactNode, useContext } from "react";
 import { type MediaView, type ViewFile } from "../live/file-preview.js";
 import { addressPath, type Address, browserAddress } from "./route.js";
-import { FileViewer } from "./FileViewer.js";
+import { chunk, lazyView } from "./lazy.js";
 import { TicketPopup } from "./TicketPopup.js";
+
+export const fileViewerChunk = chunk(() => import("./FileViewer.js").then((module) => module.FileViewer));
+const FileViewer = lazyView(fileViewerChunk, <div className="view-pending" aria-busy="true" />);
 
 type ShowPreview = (files: readonly ViewFile[], index: number) => void;
 const PreviewContext = createContext<ShowPreview | undefined>(undefined);

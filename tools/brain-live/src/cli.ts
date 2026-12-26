@@ -180,12 +180,12 @@ function waitFor<T>(check: () => T | undefined | false): Promise<T> {
 }
 
 function entriesOf(conversation: string): ConversationEntry[] {
-  return hub.conversations.detail(conversation)?.entries ?? [];
+  return hub.conversations.entries(conversation);
 }
 
 async function turnsDone(conversation: string, count: number): Promise<void> {
   await waitFor(() => {
-    const turns = hub.conversations.detail(conversation)?.turns ?? [];
+    const turns = hub.conversations.turns(conversation);
     return turns.length >= count && turns.every((turn) => turn.state !== "running");
   });
 }
@@ -286,7 +286,7 @@ if (only.has("memory")) {
   await stopBrain();
   startBrain();
   const reply = await ask(conversation, "我们之前说的暗号是什么？", 3);
-  const session = hub.conversations.detail(conversation)?.turns.map((turn) => turn.provider).join(",");
+  const session = hub.conversations.turns(conversation).map((turn) => turn.provider).join(",");
   const tools = entriesOf(conversation).filter((entry) => entry.kind === "tool").length;
   note("memory across a brain restart", reply.includes("PAPAYA-17") && tools === 0, `turns by ${session}; tool calls: ${tools}; reply: ${reply.slice(0, 200)}`);
 }
@@ -309,7 +309,7 @@ if (only.has("steer")) {
       detail.entries.every((entry) => entry.kind !== "owner" || entry.taken)
     );
   });
-  const turns = hub.conversations.detail(conversation)?.turns ?? [];
+  const turns = hub.conversations.turns(conversation);
   const reply = replyAfter(conversation, before);
   const taken = entriesOf(conversation).filter((entry) => entry.kind === "owner").every((entry) => entry.kind === "owner" && entry.taken);
   note(
@@ -327,11 +327,11 @@ if (only.has("interrupt")) {
   const program = handle?.processId?.();
   hub.conversations.interrupt(conversation);
   await turnsDone(conversation, 1);
-  const turn = hub.conversations.detail(conversation)?.turns[0];
+  const turn = hub.conversations.turns(conversation)[0];
   note("an interrupt stops the turn", turn?.state === "interrupted", `turn: ${turn?.state} ${turn?.reason ?? ""}`);
   const reply = await ask(conversation, "刚才那条命令里 setTimeout 等的是多少毫秒？只回答数字。", 2);
   const after = handle?.processId?.();
-  const next = hub.conversations.detail(conversation)?.turns[1];
+  const next = hub.conversations.turns(conversation)[1];
   note(
     "the program and its session carry on after an interrupt",
     program !== undefined && after === program && opened.at(-1) === handle && next?.state === "completed" && reply.includes("120000"),
@@ -371,7 +371,7 @@ if (only.has("attachments")) {
     const detail = hub.conversations.detail(conversation);
     return detail !== undefined && detail.turns.every((turn) => turn.state !== "running") && detail.entries.every((entry) => entry.kind !== "owner" || entry.taken);
   });
-  const turns = hub.conversations.detail(conversation)?.turns ?? [];
+  const turns = hub.conversations.turns(conversation);
   const steered = replyAfter(conversation, start);
   const openedLater = openedBy(conversation, later, start);
   note(
@@ -393,7 +393,7 @@ if (only.has("held")) {
   if (held !== undefined) {
     const outcome = await hub.lock?.refuse(held.id, { assertion: await ownerAssertion(), fingerprint: fingerprintOf(held) });
     process.stdout.write(`\n<owner refused> ${outcome?.ok}\n`);
-    await waitFor(() => (hub.conversations.detail(conversation)?.turns.length ?? 0) >= 2);
+    await waitFor(() => hub.conversations.turns(conversation).length >= 2);
     await turnsDone(conversation, 2);
     const told = replyAfter(conversation, entriesOf(conversation).find((entry) => entry.kind === "notice")?.seq ?? 0);
     note("the brain is told the outcome later", told !== "", `reply: ${told.slice(0, 300)}`);
@@ -449,11 +449,11 @@ if (only.has("preference")) {
 if (only.has("failover")) {
   const conversation = hub.conversations.create().id;
   await ask(conversation, "记住：这次测试的暗号是 MANGO-23，只记在这段对话里，不要写文件。只回答“记住了”。", 1);
-  const first = hub.conversations.detail(conversation)?.turns.at(-1);
+  const first = hub.conversations.turns(conversation).at(-1);
   await stopBrain();
   startBrain(["claude"]);
   const second = await ask(conversation, "我们这段对话的暗号是什么？", 2);
-  const secondTurn = hub.conversations.detail(conversation)?.turns.at(-1);
+  const secondTurn = hub.conversations.turns(conversation).at(-1);
   note(
     "GPT answers when Claude is unavailable",
     first?.provider === "claude" && secondTurn?.provider === "gpt" && second.includes("MANGO-23"),
@@ -462,7 +462,7 @@ if (only.has("failover")) {
   await stopBrain();
   startBrain(["claude", "gpt"]);
   const third = await ask(conversation, "暗号是什么？上一位助手回答了什么？", 3);
-  const thirdTurn = hub.conversations.detail(conversation)?.turns.at(-1);
+  const thirdTurn = hub.conversations.turns(conversation).at(-1);
   note(
     "DeepSeek answers when both are unavailable",
     thirdTurn?.provider === "deepseek" && third.includes("MANGO-23"),
@@ -471,7 +471,7 @@ if (only.has("failover")) {
   await stopBrain();
   startBrain();
   const fourth = await ask(conversation, "再说一次暗号。", 4);
-  const fourthTurn = hub.conversations.detail(conversation)?.turns.at(-1);
+  const fourthTurn = hub.conversations.turns(conversation).at(-1);
   note("Claude takes the conversation back", fourthTurn?.provider === "claude" && fourth.includes("MANGO-23"), `fourth by ${fourthTurn?.provider}; reply: ${fourth.slice(0, 200)}`);
 }
 

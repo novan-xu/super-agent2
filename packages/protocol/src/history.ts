@@ -15,6 +15,7 @@ export type HistoryCursor = z.infer<typeof HistoryCursor>;
 export const TicketHistory = z.object({
   tickets: z.array(Ticket),
   next: HistoryCursor.nullable(),
+  revision: z.string().min(1).optional(),
 });
 export type TicketHistory = z.infer<typeof TicketHistory>;
 

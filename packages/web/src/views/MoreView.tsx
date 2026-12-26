@@ -6,7 +6,7 @@ import { pagePath, remoteName } from "../parts/app-path.js";
 import { Icon, type IconName } from "../parts/icons.js";
 import type { Navigate } from "../parts/route.js";
 import { followLink } from "../parts/Shell.js";
-import { sectionIcons } from "./SettingsView.js";
+import { sectionIcons } from "./settings-sections.js";
 
 interface MoreViewProps {
   readonly navigate: Navigate;

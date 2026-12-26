@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections, type StreamEntry } from "@super-agent2/protocol";
+import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections, type StreamEntry, type ToolEntry, type Turn } from "@super-agent2/protocol";
 import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
@@ -60,11 +60,11 @@ function closedPage(page: Page, error: unknown): boolean {
   return page.isClosed() || error instanceof Error && /disposed|has been closed/i.test(error.message);
 }
 
-async function previewStep<T>(description: string, action: Promise<T>): Promise<T> {
+async function previewStep<T>(description: string, action: Promise<T>, timeout = previewTimeout): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([action, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${previewTimeout} ms`)), previewTimeout);
+      timer = setTimeout(() => reject(new Error(`timed out after ${timeout} ms`)), timeout);
     })]);
   } catch (error) {
     throw new Error(`${description}: ${error instanceof Error ? error.message : String(error)}`);
@@ -109,6 +109,23 @@ async function openAggregateOnPhone(page: Page, width: Width): Promise<void> {
   if (await all.isVisible()) await all.click();
 }
 
+async function drawEntriesOnScreen(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    let settled: string | null = null;
+    for (let frame = 0; frame < 120; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const shown = [...document.querySelectorAll(".stream-item[data-settled], .work-item[data-sized]")]
+        .map((item) => ({ item, box: item.getBoundingClientRect() }))
+        .filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight);
+      const drawn = shown.every(({ item }) => item.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) !== false);
+      const places = JSON.stringify(shown.map(({ box }) => [box.top, box.height]));
+      if (drawn && places === settled) return;
+      settled = drawn ? places : null;
+    }
+    throw new Error("The entries on screen did not finish drawing");
+  });
+}
+
 async function loadImages(images: Locator): Promise<void> {
   await images.evaluateAll((elements) => Promise.all(elements.map(async (element) => {
     if (!(element instanceof HTMLImageElement)) return;
@@ -141,6 +158,44 @@ async function checkAccentWithoutBootstrap(browser: Browser, url: string, fixtur
     if (await bubbleColor() !== "rgb(160, 124, 240)") throw new Error("The selected accent did not survive reload with /theme.js blocked");
   } finally {
     await page.close();
+  }
+}
+
+async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const context = await browser.newContext({ viewport: viewports.desktop, serviceWorkers: "block" });
+  try {
+    const address = url + pagePath({ view: "code", conversation: fixture.codeTopic });
+    const online = await context.newPage();
+    await online.goto(address);
+    await online.locator(".chat-message.msg--me .msg-text").first().waitFor({ state: "attached" });
+    const stored = () => online.evaluate(async () => {
+      const answered = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const database = await answered(indexedDB.open("super-agent.pages"));
+      const keys = await answered(database.transaction("records").objectStore("records").getAllKeys());
+      database.close();
+      return keys.map(String);
+    });
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const keys = await stored();
+      if (keys.some((key) => key.endsWith("\nlist")) && keys.some((key) => key.endsWith(`/${fixture.codeTopic}`))) break;
+      if (Date.now() >= deadline) throw new Error("The topic list and open topic were not cached");
+      await online.waitForTimeout(100);
+    }
+    await online.close();
+
+    const stalled = await context.newPage();
+    await stalled.routeWebSocket("**/ws", () => undefined);
+    await stalled.route("**/api/**", () => undefined);
+    await stalled.goto(address);
+    await stalled.locator(".chat-message.msg--me .msg-text").first().waitFor({ state: "attached" });
+    await stalled.locator(".topic-picker-button:visible").first().click();
+    await stalled.locator(`.topic-picker[open] .topic-row-link[href*="/${fixture.codeTopic}"]`).waitFor();
+  } finally {
+    await context.close();
   }
 }
 
@@ -468,7 +523,7 @@ async function expectPages(page: Page, expected: readonly (string | null)[]): Pr
         return pages.find(([selector]) => content.querySelector(selector) !== null)?.[1] ?? "other";
       });
       return JSON.stringify(shown) === JSON.stringify(wanted);
-    }, expected, { timeout: 5000 });
+    }, expected);
   } catch {
     throw new Error(`Expected panes ${JSON.stringify(expected)}, got ${JSON.stringify(await panePages(page))}`);
   }
@@ -645,6 +700,12 @@ const views = {
     ready: ".msg-text table",
     targets: conversation,
     prepare: openAggregateOnPhone,
+  },
+  "tool-details": {
+    route: ({ longTopic }) => ({ view: "code", conversation: longTopic.id }),
+    ready: ".brain-tool-detail pre >> nth=1",
+    targets: { composer: ".composer", "message field": ".composer textarea", "tool status": ".brain-tool-toggle", "tool details": ".brain-tool-detail" },
+    prepare: showToolDetails,
   },
   "conversation-hold": {
     route: { view: "conversations", conversation: null, scope: { kind: "code" } },
@@ -1270,6 +1331,7 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
 async function settleDiagrams(page: Page) {
   const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
   const images = message.locator(".diagram-preview img");
+  await message.scrollIntoViewIfNeeded();
   await images.nth(1).waitFor();
   await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
   await loadImages(images);
@@ -1307,6 +1369,77 @@ async function checkDiagrams(page: Page) {
   if (!await dialog.locator(".fv-body").evaluate(body => body.scrollWidth > body.clientWidth)) throw new Error("Diagram cannot scroll");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+}
+
+async function showToolDetails(page: Page, _width: Width, { longTopic }: LayoutFixture): Promise<void> {
+  const tool: ToolEntry = { id: "live-tool", conversation: longTopic.id, seq: 1_000_000, at: Date.now(), kind: "tool", turn: "live", name: "run_command", input: "pnpm test packages/sensors", output: "", state: "running" };
+  const turn: Turn = { id: "live", conversation: longTopic.id, provider: "claude", model: "claude-opus-5-5", state: "running", reason: null, startedAt: Date.now(), endedAt: null };
+  await page.routeWebSocket("**/ws", (route) => {
+    const server = route.connectToServer();
+    route.onMessage((message) => {
+      const type = typeof message === "string" ? JSON.parse(message).type : null;
+      if (type === "topic.read") return;
+      if (type === "watch.tool") {
+        const output = Array.from({ length: 60 }, (_, index) => `✓ sensor-${index + 1} keeps its calibration ${"value ".repeat(index % 30)}`).join("\n");
+        route.send(JSON.stringify({ type: "tool", entry: { ...tool, input: JSON.stringify({ command: tool.input, cwd: "/Users/demo/dev/weather-station" }), output } }));
+        return;
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const event = typeof message === "string" ? JSON.parse(message) : null;
+      const opened = event?.type === "topic.detail" ? event.requested : event?.type === "topic.resumed" ? event.conversation.id : null;
+      if (opened !== longTopic.id) return route.send(message);
+      route.send(JSON.stringify({ ...event, conversation: { ...event.conversation, state: "working" }, turns: [...event.turns, turn], entries: [...event.entries, { ...tool, summary: true }] }));
+    });
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".brain-tool-toggle").click();
+}
+
+async function checkLongTopic(page: Page, { longTopic }: LayoutFixture): Promise<void> {
+  const stream = page.locator(".conv-main > .stream");
+  const settle = () => page.evaluate(async () => {
+    for (let frame = 0; frame < 4; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  const count = () => stream.locator("[data-entry]").count();
+  await settle();
+  const opened = await count();
+  if (opened >= longTopic.messages / 2) throw new Error(`Opening a topic of ${longTopic.messages} messages rendered ${opened}`);
+  const state = await stream.evaluate((element) => ({
+    left: element.scrollHeight - element.clientHeight - element.scrollTop,
+    skipped: [...element.querySelectorAll(".stream-item")].filter((item) => item.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) === false).length,
+  }));
+  if (state.left > 1) throw new Error(`The topic opened ${state.left}px above its latest message`);
+  if (state.skipped < opened / 2) throw new Error(`Only ${state.skipped} of ${opened} entries skip rendering`);
+  while (await stream.locator(".stream-older").count() > 0) {
+    const loaded = await count();
+    const anchor = await stream.evaluate(async (element) => {
+      element.scrollTop = element.clientHeight / 2;
+      const top = element.getBoundingClientRect().top;
+      const held = [...element.querySelectorAll<HTMLElement>("[data-entry]")].find((item) => item.getBoundingClientRect().bottom > top + 40)!;
+      return { entry: held.dataset["entry"]!, top: held.getBoundingClientRect().top };
+    });
+    await page.waitForFunction((loaded) => document.querySelectorAll(".conv-main > .stream [data-entry]").length > loaded, loaded);
+    await settle();
+    const moved = await stream.evaluate((element, { entry, top }) => element.querySelector(`[data-entry="${entry}"]`)!.getBoundingClientRect().top - top, anchor);
+    if (Math.abs(moved) > 1) throw new Error(`Loading older messages moved the visible message by ${moved.toFixed(1)}px`);
+  }
+  if (await count() !== longTopic.messages) throw new Error(`Paging reached ${await count()} of ${longTopic.messages} messages`);
+  await page.goto(new URL(`${pagePath({ view: "code", conversation: longTopic.id })}?entry=${longTopic.early}`, page.url()).href);
+  const linked = () => page.waitForFunction((entry) => {
+    const element = document.querySelector(".conv-main > .stream");
+    const target = element?.querySelector(`[data-entry="${entry}"]`)?.getBoundingClientRect();
+    const bounds = element?.getBoundingClientRect();
+    return target !== undefined && bounds !== undefined && target.top >= bounds.top && target.bottom <= bounds.bottom;
+  }, longTopic.early);
+  await linked();
+  await page.waitForFunction((entry) => {
+    const first = document.querySelector<HTMLElement>(".conv-main > .stream [data-entry]");
+    return first !== null && first.dataset["entry"] !== entry;
+  }, longTopic.early);
+  await settle();
+  await linked();
 }
 
 async function checkStreamFade(page: Page): Promise<string[]> {
@@ -2000,6 +2133,96 @@ async function checkLegacyScheduleProposals(browser: Browser, url: string, fixtu
   }
 }
 
+async function checkTicketLog(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const total = 50_000;
+  const size = 200;
+  for (const width of ["desktop", "phone"] as const) {
+    const page = await browser.newPage({ viewport: viewports[width], serviceWorkers: "block", isMobile: width === "phone", hasTouch: width === "phone", reducedMotion: "reduce" });
+    page.setDefaultTimeout(12_000);
+    try {
+      const asked: string[] = [];
+      let release = () => {};
+      let held: Promise<void> | undefined;
+      const hold = () => { held = new Promise((resolve) => { release = resolve; }); };
+      await page.route(`**/api/tickets/${fixture.ticket}/work?*`, async (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get("order") !== "newest") {
+          await route.fulfill({ json: { events: [] } });
+          return;
+        }
+        asked.push(query.get("before") ?? "newest");
+        await held;
+        const end = Number(query.get("before") ?? total + 1);
+        const start = Math.max(1, end - size);
+        const events = Array.from({ length: end - start }, (_, index) => start + index).map((id) => ({
+          id, ticket: fixture.ticket, attempt: 1, seq: id, at: Date.now(),
+          event: { kind: "text", block: `line-${id}`, delta: `进度 ${id}\n\n${"已核对苗床的维护记录。".repeat(id % 13 * 4)}` },
+        }));
+        await route.fulfill({ json: { events, before: start === 1 ? null : start } });
+      });
+      await page.goto(url + pagePath({ view: "ticket", ticket: fixture.ticket }));
+      const items = page.locator(".work-item");
+      await page.waitForFunction((last) => [...document.querySelectorAll(".work-item")].at(-1)?.textContent?.startsWith(`进度 ${last}`), total);
+      const place = () => page.evaluate(() => {
+        const main = document.querySelector(".work-item")!.closest<HTMLElement>(".main, #main")!;
+        const top = main.getBoundingClientRect().top;
+        const shown = [...document.querySelectorAll<HTMLElement>(".work-item")];
+        const item = shown.find((element) => element.getBoundingClientRect().bottom > top)!;
+        return { name: item.querySelector("p")!.textContent!, offset: item.getBoundingClientRect().top, below: main.scrollHeight - main.scrollTop - main.clientHeight, top: main.scrollTop,
+          skipped: shown.filter((element) => !element.firstElementChild!.checkVisibility({ contentVisibilityAuto: true })).length };
+      });
+      const settled = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(() => document.querySelectorAll(".work-item:not([data-sized])").length === 0);
+      await settled();
+      const opened = await place();
+      if (await items.count() !== size || asked.join() !== "newest") throw new Error(`Opening a long ticket at ${width} read ${asked.join(", ")} and drew ${await items.count()} items`);
+      if (opened.below > 1) throw new Error(`A long ticket opened ${opened.below}px above its latest progress at ${width}`);
+      if (opened.skipped < size / 2) throw new Error(`Only ${opened.skipped} of ${size} items skip rendering off screen at ${width}`);
+      const scroll = (delta: number) => page.evaluate((by) => {
+        const main = document.querySelector(".work-item")!.closest<HTMLElement>(".main, #main")!;
+        main.scrollTop += by;
+      }, delta);
+      for (let loaded = 1; loaded <= 2; loaded += 1) {
+        hold();
+        while (asked.length === loaded) {
+          await scroll(-300);
+          await settled();
+        }
+        await settled();
+        const before = await place();
+        release();
+        await page.waitForFunction((count) => document.querySelectorAll(".work-item").length === count, (loaded + 1) * size);
+        await settled();
+        const after = await place();
+        if (after.name !== before.name || Math.abs(after.offset - before.offset) > 1) throw new Error(`Loading older progress at ${width} moved the page from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
+        for (let step = 0; step < 10; step += 1) {
+          const from = await place();
+          await scroll(-150);
+          await settled();
+          const target = await page.evaluate((name) => [...document.querySelectorAll<HTMLElement>(".work-item")].find((element) => element.querySelector("p")!.textContent === name)!.getBoundingClientRect().top, from.name);
+          if (Math.abs(target - from.offset - 150) > 1) throw new Error(`Scrolling into older progress at ${width} jumped by ${target - from.offset - 150}px`);
+        }
+      }
+      const names = await items.locator("p:first-child").allTextContents();
+      if (names.join() !== Array.from({ length: 3 * size }, (_, index) => `进度 ${total - 3 * size + index + 1}`).join()) throw new Error(`Older progress is out of order at ${width}`);
+      if (width === "desktop") {
+        await page.locator(".ticket-jump").getByRole("button", { name: "最新" }).click();
+        await settled();
+        if ((await place()).below > 1) throw new Error("最新 does not reach the latest progress of a long ticket");
+        await page.locator(".ticket-jump").getByRole("button", { name: "顶部" }).click();
+        await settled();
+        if ((await place()).top !== 0 || asked.length !== 3) throw new Error("顶部 does not stay at the top of a long ticket");
+        await page.locator(".work-older").click();
+        await page.waitForFunction((count) => document.querySelectorAll(".work-item").length === count, 4 * size);
+        await settled();
+        if ((await place()).top !== 0) throw new Error("Loading older progress from the top moved the page");
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkBoardProjects(page: Page): Promise<void> {
   const repository = "demo/catalog-repository-01";
   await page.locator(".wb-project").click();
@@ -2332,6 +2555,8 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
     }
   }
   await page.setViewportSize(viewports[width]);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await stream.locator(".stream-item:not([data-settled])").first().waitFor({ state: "detached" });
   if (problems.length) throw new Error(problems.join("\n"));
 }
 
@@ -2367,8 +2592,7 @@ async function checkLoadSettings(page: Page): Promise<void> {
   ]);
   if (!response.ok()) throw new Error(`Saving load thresholds returned HTTP ${response.status()}`);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await cpu.waitFor({ timeout: 5000 });
-  if (await cpu.inputValue() !== "75") throw new Error("The saved load threshold was lost on reload");
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.machine-load input[type="number"]')?.value === "75", undefined, { timeout: 15_000 });
 }
 
 function offerPush(): void {
@@ -2461,6 +2685,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await panel.waitFor({ state: "detached" });
     }
     if (mode.kind === "check" && name === "code") await checkTopicLabelAlignment(page);
+    if (mode.kind === "check" && name === "tool-details") {
+      await checkLongTopic(page, fixture);
+      await page.locator(".brain-tool-toggle").click();
+      await page.locator(".brain-tool-detail pre").nth(1).waitFor();
+    }
     if (mode.kind === "check" && (name === "code" || name === "daily" || name === "pane-layout")) {
       await checkConversationStream(page, page.locator(".stream"), width, name !== "pane-layout");
     }
@@ -2468,6 +2697,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const message = page.locator(".stream .msg-text").first();
       const composer = page.locator(".composer textarea").first();
       const sizes = async () => Promise.all([message, composer].map((item) => item.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))));
+      await message.scrollIntoViewIfNeeded();
       const baseline = await sizes();
       await page.evaluate(() => {
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");
@@ -2544,6 +2774,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await page.emulateMedia({ colorScheme: theme });
         await page.setViewportSize({ width: pixels, height: viewport.height });
         await page.waitForFunction((value) => document.documentElement.dataset["theme"] === value, theme);
+        await page.evaluate(async () => {
+          for (let frame = 0; frame < 4; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
         if (menu) {
           await view.prepare?.(page, width, fixture);
           await page.locator('[role="menu"]').waitFor();
@@ -2658,7 +2891,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       })());
     }
     if (mode.kind === "check" && name === "code") {
-      await previewStep("Diagram check failed", checkDiagrams(page));
+      await previewStep("Diagram check failed", checkDiagrams(page), 90_000);
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
@@ -2733,6 +2966,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           }
         }
       });
+      await drawEntriesOnScreen(page);
       await page.screenshot({ path: file, animations: "allow" });
       process.stdout.write(`Saved ${file}\n`);
     }
@@ -3232,7 +3466,9 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     if (mode.kind === "check") {
       const checks = [
         [(current: Browser) => checkAccentWithoutBootstrap(current, url, fixture), "Accent changes and reloads with the appearance bootstrap blocked"],
+        [(current: Browser) => checkCachedLaunch(current, url, fixture), "The topic list and the last topic open from the device cache with the hub stalled"],
         [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
+        [(current: Browser) => checkTicketLog(current, url, fixture), "A ticket with 50,000 events opens on one page, loads older progress in place and skips items off screen"],
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],

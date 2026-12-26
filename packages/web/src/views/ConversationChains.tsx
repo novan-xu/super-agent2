@@ -7,6 +7,7 @@ import { startCards } from "../live/chains.js";
 import { canStartCard } from "../live/choice.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { failureText } from "./HoldCard.js";
+import { isUnchanged } from "../live/detail.js";
 import { AbandonButton, MissingChoices, ProviderNote } from "./StartCard.js";
 import { TicketCodeLabel } from "./TicketParts.js";
 
@@ -17,7 +18,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   useEffect(() => {
     let active = true;
     if (waiting.known && missing !== "") void Promise.all(missing.split(",").map((id) => hubApi.ticket(Number(id)))).then((answers) => {
-      if (active) setLoaded((before) => ({ ...before, ...Object.fromEntries(answers.flatMap((answer) => answer.ok ? [[answer.value.ticket.id, answer.value.ticket]] : [])) }));
+      if (active) setLoaded((before) => ({ ...before, ...Object.fromEntries(answers.flatMap((answer) => answer.ok && !isUnchanged(answer.value) ? [[answer.value.ticket.id, answer.value.ticket]] : [])) }));
     });
     return () => { active = false; };
   }, [missing, waiting.known]);

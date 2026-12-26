@@ -8,7 +8,7 @@ import { TodosView } from "./TodosView.js";
 
 const snapshot = vi.hoisted(() => ({ current: undefined as TodoSnapshot | undefined }));
 const added = vi.hoisted(() => [] as TodoCreate[]);
-vi.mock("../hub/api.js", () => ({
+vi.mock("../hub/todo-api.js", () => ({
   todoApi: {
     snapshot: async () => ({ ok: true, value: snapshot.current }),
     add: async (input: TodoCreate) => {

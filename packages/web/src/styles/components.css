@@ -152,8 +152,7 @@ label,
   line-height: var(--openbot-leading-sm);
 }
 
-.card-actions,
-.meta-row {
+.card-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -226,25 +225,6 @@ label,
   font-size: var(--openbot-text-xl);
   font-weight: var(--openbot-weight-semibold);
   line-height: var(--openbot-leading-xl);
-}
-
-.kv {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--openbot-space-2) var(--openbot-space-4);
-  font-size: var(--openbot-text-md);
-  line-height: var(--openbot-leading-md);
-}
-
-.kv dt {
-  color: var(--openbot-text-muted);
-}
-
-.kv dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--openbot-text-primary);
-  overflow-wrap: anywhere;
 }
 
 .nav-btn {
@@ -525,3 +505,5 @@ dialog.ui-dialog-content::backdrop {
     animation: none;
   }
 }
+.view-pending { flex: 1; min-width: 0; min-height: 0; height: 100%; }
+.chunk-failure { display: grid; flex: 1; place-content: center; justify-items: center; gap: var(--space-3); padding: var(--space-8); text-align: center; }

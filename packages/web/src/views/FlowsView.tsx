@@ -27,7 +27,8 @@ import {
   type MachineStatus,
 } from "@super-agent2/protocol";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { type Answer, type FlowApi, flowApi } from "../hub/api.js";
+import type { Answer } from "../hub/api.js";
+import { type FlowApi, flowApi } from "../hub/flow-api.js";
 import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
 import { Icon } from "../parts/icons.js";
 import { nodeChoices } from "../live/flow-palette.js";
@@ -42,6 +43,7 @@ import { FlowRuns, waitingApproval } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, sameRepository } from "./ProjectSelect.js";
+import "../styles/views/flows.css";
 
 export interface FlowsViewProps {
   readonly projects: readonly ProjectItem[];

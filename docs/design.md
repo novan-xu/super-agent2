@@ -1134,6 +1134,9 @@ This is the complete list.
 14. **USB phone access.**
     The owner requires work that needs the phone over USB to start only on the desktop where it is attached.
     The hub admits one USB ticket at a time and the desktop runner verifies the assigned serial before starting work.
+15. **First-load size of the web page.**
+    The owner explicitly required the conversation view to load first and every other view to load when it is opened.
+    The production build of the page fails when the entry script is larger than 615,000 bytes, or when the entry script and the scripts it imports before the first screen are together larger than 1,050,000 bytes.
 
 ## Personal app gateway
 
@@ -1948,6 +1951,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The collapsed 历史 section shows recent completed work and batches with included issues, merge commit and deployment outcome.
 - The owner can quote a message when replying, as in Teams.
   The composer shows the quoted message.
+  A sent quote carries the first 240 characters of the quoted message from the hub, so it reads the same when that message is not loaded.
+- While the brain works, one status line names the running tool call, and pressing it opens the call's full input and output, which keeps updating until the turn ends.
   Picking a destination under 移到… moves an owner message immediately.
   A possible match from routing can be used in one tap.
 - Held irreversible operations appear as confirmation cards in 工作台's 等你.
@@ -1959,9 +1964,51 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The card fits the conversation column at 390 px.
 - A ticket shows which verification rule applied and which guided round it is on.
 - A ticket shows the decisions made on the owner's behalf above its timeline, each with 可以 and a box for an opinion.
+- A ticket opens on the latest page of its work log, so the cost of opening it does not grow with the log.
+  The page shows a ticket it already holds at once, and reads the ticket's detail and the latest page side by side.
+  `GET /api/tickets/<n>/work?order=newest&before=&limit=` returns up to 200 events in log order, with `before` as the cursor of the next older page and `null` at the first event.
+  Pages run across attempts, so the attempts before the latest one are reached by scrolling up.
+  A page starts at the beginning of a text block, leaves out tool output, which the ticket page does not show, and reads at most 2,000 stored events.
+  The latest page also holds the start of a tool that is still running, for the running-tool line.
+  Scrolling up near 加载更早的进度 loads the page before and keeps the place being read, and the marker can also be pressed.
+  Attempts whose log is not loaded yet show their heading, round and engine switches above that marker.
+  The page watches for live events from the last event of the latest page, and an older page that arrives meanwhile is folded in before them.
+  A tool, a text block or an adoption decision split between pages becomes one item once both pages are there.
+  Log items off screen skip rendering at the height they were last drawn.
+  Against a hub that does not page backwards yet, such as a peer on an older version, the page reads the log forwards.
 - 继续 and 放弃 on a stuck ticket's card each take one press.
   A repair ticket carries a 补救 chip on its card, its row and its page, and its page links to the ticket it repairs; the repaired ticket links to its repair.
 - Everything that showed the issue reviewer, the repairer, LLM verification or Lark is gone.
+
+### Topic history
+
+Opening a topic loads its latest messages, so the cost does not grow with the length of the topic.
+The page sends `watch` over the WebSocket and the hub answers with one `topic.detail`, or with only the changes when the page already holds the topic ([Local cache](#local-cache)).
+`topic.detail` carries a window of the latest 50 messages, extended back to the start of the turn it would cut and never past 100 messages, with the turns they belong to.
+Its `before` is the position to continue from and is null when the window starts at the first entry.
+`GET /api/conversations/<id>` returns the same window, and its `before` parameter returns the page that ends there.
+The page uses it only to prefetch a topic.
+
+- **Older messages.**
+  The page sends `read.topic` with its `before` when the reader comes within one screen of the top, or presses 更早消息, and adds the `topic.page` above what it has.
+  The message in view keeps its place.
+  The loaded range always runs without gaps to the newest entry, so a page that no longer continues it is dropped.
+- **Links to a message.**
+  `watch` and `read.topic` accept `from`, an entry the window must reach, and a link to an older message loads everything from that message on.
+  A reconnecting page passes its oldest loaded entry, and the hub sends a changed history from the oldest entry the page has.
+- **Tool calls.**
+  A window contains a tool call only when it is running or is the last entry of its turn, with one line of input, no output and `summary` set.
+  Updates to the topic and to the aggregate streams carry the same summary.
+  `watch.tool` returns the stored call in full, and only the pages that opened it receive its live output.
+- **What still waits for the owner.**
+  `pending` lists the unanswered question cards, waiting confirmation cards and start cards of tickets that have not started from before the window, and the page shows them above it.
+- **Unread marks.**
+  Unread counts and read positions come from the topic's summary, so they do not depend on what is loaded.
+- **Rendering.**
+  An entry that has been laid out once uses `content-visibility: auto`, so the browser skips it while it is off screen and remembers its height.
+  A change of the column's width lays every loaded entry out once more.
+
+The page also works with a remote peer that still runs the previous version, which sends the whole topic for the same `watch`.
 
 ### Surfaces and dividers
 
@@ -2008,6 +2055,95 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 - Phones have no frame: the page is the panel and its cards are on the surface.
 - Text on the frame, the panel, the surface, the selected row and pressed controls meets WCAG AA in both themes, so the light theme darkens OpenBot's muted text to `#5e5e63` and its readable text to black at 64%.
 - The accent colour picker changes only the accent tokens and never the neutral levels.
+
+## The app shell on the device
+
+The service worker keeps the app shell on the device, so opening or reloading the page paints the interface without waiting for the network.
+The shell is `index.html` and every file the build lists in its `shell-files` meta tag: the theme script, the versioned icons it references and all of `/assets/`, lazy chunks included.
+The worker does not store API data, and the page paints its content from its own [local cache](#local-cache).
+
+- A navigation to a page route is answered with the stored `index.html`, and until a shell is stored it goes to the network.
+- `/assets/`, the versioned theme script and versioned icons are answered from the device and fetched once when missing.
+- Every other request goes to the network untouched, including `/api/`, the socket, attachments, ticket files, `/remote/`, runner install and release, MCP, inbox and `/cdn-cgi/` paths.
+
+### Update rule
+
+- Each launch fetches a fresh `index.html` in the background, and so does a new worker while it installs.
+- A new shell replaces the stored one only after every file it lists is on the device, and only files the device does not hold are downloaded.
+- A redirect, a refusal, an error, a page without the list or a missing file leaves the stored shell in place.
+- The files of the previous shell are kept until the next one replaces it, so a page opened before a deployment can still load its lazy chunks.
+- A deployment therefore reaches a launch one launch later at most.
+- An open page is never reloaded while it is shown.
+  It asks the worker about its build when it is hidden or shown and when its socket connects, and reloads when a hidden page becomes visible with a newer build waiting.
+  It waits while a text field holds text, a file is attached or a dialog is open.
+
+### Expired Access session
+
+A stored shell loads after the Access session has expired, so the page checks `/api/session` without following redirects when its socket closes or a request fails.
+A redirect, a 401 or a 403 makes a top-level navigation to the current address marked `sign-in`, which the worker never answers, so Access shows its sign-in page.
+The page removes the mark after returning and does not repeat the navigation until it has connected again.
+A network failure or a server error keeps the shell and lets the socket retry.
+
+Remote control pages under `/remote/` are neither cached nor reloaded by these rules.
+The local edition serves the same page and worker over loopback, where the same rules apply.
+
+## Local cache
+
+The page keeps the content it last showed in IndexedDB, so launching, reloading and switching show it at once and then update it in place.
+The hub stays the only source of truth, and every cached item is checked against it before live updates are applied to it.
+`packages/web/src/hub/page-cache.ts` holds the rules below, and the same cache is shared by every pane of the window through memory.
+
+### What is kept
+
+| Content | Kept |
+| --- | --- |
+| Topic list, settings, allowance, board, waiting cards, open tickets, memories and the count of pending schedules | The latest one of each |
+| Topics | The 50 opened last, with at most 100 entries each |
+| Aggregate streams | The 10 opened last, with at most 100 entries each |
+| Tickets | The 30 opened last, with at most 400 log events each |
+
+- Attachments, ticket files, tool output and unsent text are not in this cache.
+- The page reads the list, the opened page and a few recent items before its first paint, waits at most 300 ms for them, and reads the rest afterwards.
+- Changes are written two seconds after the first one and when the page is hidden or closed.
+- After connecting, the page fetches the three newest active topics one after another, and it fetches a topic when the pointer or the focus reaches its row.
+  A topic whose cached copy is as new as its row is not fetched.
+- 待办 and 流程 still load from the hub when they open.
+
+### Asking only for changes
+
+Cached content is marked stale, and the page ignores live updates for it until the hub has answered one of these requests.
+The requests for the list, the ticket, its log and the history run at the same time.
+
+| Content | The page sends | The hub answers |
+| --- | --- | --- |
+| Topic list | `GET /api/conversations?all=1&since=<revision>` | The changed rows and the removed ids, or the whole list when it no longer remembers that revision |
+| Topic | `watch` with `resume`: the topic's history revision, the last entry received, the start of the loaded range and the ids that were still open | `topic.resumed` with the later entries, the open ones as they are now, their turns and what still waits for the owner |
+| Aggregate stream | `watch.stream` with the revision, the last entry and `bounded` | The later entries, or the latest page when there are more than 50 |
+| Ticket and the first history page | `revision` | `unchanged`, or the whole answer |
+| Ticket log | `work?order=newest&after=<event>` | The later events, or the latest page when the gap does not fit in one page |
+
+- The list's revision is a hash of its rows, so an unchanged list is recognised after a hub restart, and the hub remembers the last 64 lists to answer with differences.
+- The page keeps the list as the hub sent it beside the rows changed live, so a difference always applies to the list it was computed from.
+- A gap is never left inside a loaded range: when the changes do not reach the cached content, the latest page replaces it.
+- A hub that does not know these parameters, such as a peer on an older version, sends everything, and the page accepts that.
+
+### When cached content is dropped
+
+- **Corrected history.**
+  A merge, its undo and a move give each topic they touch a new history revision, and a page that resumes with another revision gets a full `topic.detail`.
+  An open page also drops its cached copies of those topics when the correction is announced.
+- **Another version.**
+  Every record carries the protocol version and a hash of the cached shapes, which the build computes from their schemas.
+  A record with another version, or one that does not match its schema, is ignored and removed.
+- **Another hub.**
+  Keys start with the path prefix the page is served under, so a page under `/remote/<name>/` never shows this hub's content or the reverse.
+- **Refused session.**
+  When the hub or Access refuses the owner's session, the page clears the cache before it leaves to sign in and writes nothing until it has connected again.
+- **The owner's choice.**
+  设置 → 外观 → 本机缓存 clears the cache of this device.
+
+Without IndexedDB, as in some private windows, the cache lives in memory only.
+Stale content has no banner of its own, and the connection status shows whether the page is up to date.
 
 ## Stack
 
