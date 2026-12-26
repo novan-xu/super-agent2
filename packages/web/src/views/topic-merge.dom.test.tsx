@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import type { Conversation } from "@super-agent2/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
