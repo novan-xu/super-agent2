@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { brainModels, type BrainChoice, type BrainSettings, effortLabel, type HiddenLevels, type ProgramModel, type ProviderState, type Provider, visibleEfforts } from "@super-agent2/protocol";
+import { brainModels, type BrainChoice, type BrainSettings, effortLabel, type HiddenLevels, nextBrainProvider, type ProgramModel, type ProviderState, type Provider, visibleEfforts } from "@super-agent2/protocol";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useHiddenLevels } from "../live/features.js";
 import { Icon } from "../parts/icons.js";
@@ -15,7 +15,7 @@ export function modelName(id: string): string {
 
 export const effortName = (provider: Provider, effort: string) => effortLabel(provider, effort);
 
-function initialChoice(state: ProviderState, model: ProgramModel, hidden: HiddenLevels): BrainChoice {
+export function initialChoice(state: ProviderState, model: ProgramModel, hidden: HiddenLevels): BrainChoice {
   const efforts = visibleEfforts(hidden[state.provider], model.efforts, state.effort);
   const effort = [state.effort, "high", "medium"].find((level) => efforts.includes(level)) ?? efforts[0] ?? "";
   return { provider: state.provider, model: model.id, effort };
@@ -33,7 +33,7 @@ export function BrainPicker({ brain, choice, change, disabled }: {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState(false);
   const states = brain.order.flatMap((provider) => brain.providers.filter((item) => item.provider === provider));
-  const current = choice ?? states.find((item) => item.available) ?? states[0];
+  const current = choice ?? nextBrainProvider(brain.order, brain.providers, Date.now());
   const state = states.find((item) => item.provider === current?.provider);
   const model = state && brainModels(state).find((item) => item.id === current?.model);
   const hidden = useHiddenLevels();

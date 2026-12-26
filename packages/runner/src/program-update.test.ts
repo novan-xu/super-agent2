@@ -73,7 +73,8 @@ describe("program updates", () => {
     const prober: Prober = { find: () => "npm", capture: async (_path, args) => {
       if (args[0] === "root") return modules;
       if (args[0] === "view") return "2.0.0";
-      await rm(folder, { recursive: true });
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, "cli.js"), "partial");
       await Promise.all(shims.map((shim) => rm(shim)));
       throw new Error("install failed");
     } };

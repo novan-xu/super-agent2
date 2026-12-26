@@ -10,7 +10,7 @@ export type LogItem =
       readonly input: string;
       readonly state: ToolState;
     }
-  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[] }
+  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[]; readonly waiting: boolean }
   | { readonly kind: "finished"; readonly key: string; readonly at: number; readonly pullRequest: number; readonly url: string; readonly report: GeneratedText }
   | {
       readonly kind: "delivered";
@@ -137,7 +137,10 @@ function apply(draft: Draft, stored: StoredWorkEvent): void {
         put(draft, { ...plan, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
         return;
       }
-      put(draft, { kind: "message", key: `${attempt}:message:${event.id}`, at, from: event.from, text: event.text, attachments: event.attachments ?? [] });
+      const key = `${attempt}:message:${event.id}`;
+      const before = found(draft, key, "message");
+      const waiting = event.waiting === true;
+      put(draft, before === undefined ? { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting } : { ...before, waiting });
       return;
     }
     case "finished":
@@ -211,6 +214,16 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   for (const attempt of new Set(fresh.map((event) => event.attempt))) {
     const own = (rebuild ? events : fresh).filter((event) => event.attempt === attempt);
     attempts.set(attempt, foldAttempt(attempts.get(attempt), attempt, own, rebuild));
+  }
+  if (attempts.size > 1 && (rebuild || fresh.some(({ event }) => event.kind === "message"))) {
+    const latest = new Map<string, number>();
+    for (const { event, attempt } of rebuild ? events : fresh) {
+      if (event.kind === "message") latest.set(event.id, Math.max(attempt, latest.get(event.id) ?? 0));
+    }
+    for (const [attempt, entry] of attempts) {
+      const items = entry.items.filter((item) => item.kind !== "message" || !item.waiting || (latest.get(item.key.slice(`${attempt}:message:`.length)) ?? 0) <= attempt);
+      if (items.length !== entry.items.length) attempts.set(attempt, { ...entry, items });
+    }
   }
   return { ticket: log.ticket, events, attempts: [...attempts.values()].sort((a, b) => a.attempt - b.attempt) };
 }

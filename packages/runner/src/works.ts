@@ -156,6 +156,7 @@ export interface WorksOptions {
   readonly deleteTree?: (path: string) => Promise<void>;
   readonly schedule?: Schedule;
   readonly termination?: Termination;
+  readonly backgroundTimer?: (expire: () => void) => () => void;
 }
 
 export interface Works {
@@ -165,9 +166,14 @@ export interface Works {
   jobs(): { id: string; title: string }[];
   stopOnPhone(jobId: string): boolean;
   receive(message: WorkMessage): void;
+  connected(): void;
   disconnected(): void;
   idle(): Promise<void>;
   close(): Promise<void>;
+}
+
+function movedAsideNote(movedAside: string | null): string {
+  return movedAside === null ? "" : `Moved a leftover folder aside to ${movedAside}`;
 }
 
 function checkoutMatchNote(paths: WorkPaths): string {
@@ -201,6 +207,17 @@ function useLocation(paths: WorkPaths, workspace: WorkspaceLocation | null | und
 }
 
 const emptyTurnLimit = 3;
+const backgroundLimit = 2 * 60 * 60_000;
+const overdueBackground = "A command you left running in the background has not ended after 2 hours. Wait for it in the foreground or stop it, then hand back.";
+
+type Waited = "ended" | "expired";
+
+function afterWait(problem: string, waited: Waited | undefined): string {
+  return waited === "expired" ? `${problem} ${overdueBackground}` : problem;
+}
+
+export const partLimitMilliseconds = 5 * 60_000;
+export const overtakeMilliseconds = 10_000;
 
 const HandbackProgress = z.object({
   head: z.string().nullable(),
@@ -251,10 +268,10 @@ function messageOf(error: unknown): string {
 interface Prompt {
   readonly text: string;
   readonly images: readonly PromptImage[];
-  readonly id?: string;
+  readonly message: Pick<MessageWork, "id" | "from" | "text" | "attachments">;
 }
 
-function joined(prompts: readonly Prompt[], first?: string): Prompt {
+function joined(prompts: readonly Prompt[], first?: string): Pick<Prompt, "text" | "images"> {
   return { text: [...(first === undefined ? [] : [first]), ...prompts.map((prompt) => prompt.text)].join("\n\n"), images: prompts.flatMap((prompt) => prompt.images) };
 }
 
@@ -263,6 +280,9 @@ export function attachmentFile(folder: string, attachment: Attachment): string {
 }
 
 interface Asked {
+  readonly work: Work;
+  readonly request: Extract<RunnerToHub, { readonly type: "work.attachment" }>;
+  cancel: () => void;
   readonly resolve: (part: AttachmentPart) => void;
   readonly reject: (error: Error) => void;
 }
@@ -306,6 +326,8 @@ interface Work {
   handle: ProgramHandle | undefined;
   turn: boolean;
   queue: Prompt[];
+  given: Prompt[];
+  readonly fetches: Map<string, Promise<string>>;
   messages: Set<string>;
   inbox: Promise<void>;
   generation: number;
@@ -316,11 +338,17 @@ interface Work {
   interrupted: boolean;
   pid: number | undefined;
   boundary?: WriteBoundary;
+  waited?: Waited;
 }
 
 export function createWorks(options: WorksOptions): Works {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
+  const backgroundTimer = options.backgroundTimer ?? ((expire: () => void) => {
+    const timer = setTimeout(expire, backgroundLimit);
+    timer.unref();
+    return () => clearTimeout(timer);
+  });
   const acquirePen = createPenGate(options.pen ?? (() => systemPen(options.environment)), options.environment.SUPERAGENT2_PEN_AUTO_UPDATE !== "0");
   const adapters = options.adapters ?? defaultAdapters;
   const find = options.findProgram ?? ((executable: string) => findExecutable(executable, options.environment, process.platform));
@@ -346,6 +374,7 @@ export function createWorks(options: WorksOptions): Works {
   const asked = new Map<string, Asked>();
   const tasks = new Map<Promise<void>, number>();
   let closing = false;
+  let linked = true;
 
   const track = (ticket: number, task: Promise<void>) => {
     const tracked = task.catch((error: unknown) => log(`Work task failed: ${messageOf(error)}`)).finally(() => tasks.delete(tracked));
@@ -377,6 +406,22 @@ export function createWorks(options: WorksOptions): Works {
     replaceFile(`${file}.new`, file, content);
   };
 
+  const repairEvents = (paths: WorkPaths, attempt: number) => {
+    const file = eventsFile(paths, attempt);
+    if (!existsSync(file)) return;
+    const content = readFileSync(file);
+    if (content.length === 0 || content.at(-1) === 10) return;
+    const start = content.lastIndexOf(10) + 1;
+    try {
+      EventLine.parse(JSON.parse(content.subarray(start).toString("utf8")));
+    } catch {
+      truncateSync(file, start);
+      log(`Removed an incomplete last line from ${file}`);
+      return;
+    }
+    appendFileSync(file, "\n");
+  };
+
   const lastSeq = (paths: WorkPaths, attempt: number): number => {
     const file = eventsFile(paths, attempt);
     if (!existsSync(file)) {
@@ -405,7 +450,7 @@ export function createWorks(options: WorksOptions): Works {
     for (const line of readFileSync(file, "utf8").split("\n")) {
       try {
         const event: unknown = EventLine.parse(JSON.parse(line)).event;
-        if (typeof event === "object" && event !== null && Reflect.get(event, "kind") === "message") {
+        if (typeof event === "object" && event !== null && Reflect.get(event, "kind") === "message" && Reflect.get(event, "waiting") !== true) {
           ids.add(String(Reflect.get(event, "id")));
         }
       } catch {
@@ -449,35 +494,72 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
-  const blank = (record: WorkRecord, paths: WorkPaths): Work => ({
-    record,
-    paths,
-    preparing: undefined,
-    seq: lastSeq(paths, record.attempt),
-    live: false,
-    task: undefined,
-    assignment: undefined,
-    handle: undefined,
-    turn: false,
-    queue: [],
-    messages: messageIds(paths, record.attempt),
-    inbox: Promise.resolve(),
-    generation: 0,
-    ran: false,
-    freshTried: false,
-    stopping: false,
-    abort: new AbortController(),
-    interrupted: false,
-    pid: undefined,
-  });
+  const blank = (record: WorkRecord, paths: WorkPaths): Work => {
+    try {
+      repairEvents(paths, record.attempt);
+    } catch (error) {
+      log(`Could not repair the event file of ticket ${record.ticket}: ${messageOf(error)}`);
+    }
+    return {
+      record,
+      paths,
+      preparing: undefined,
+      seq: lastSeq(paths, record.attempt),
+      live: false,
+      task: undefined,
+      assignment: undefined,
+      handle: undefined,
+      turn: false,
+      queue: [],
+      given: [],
+      fetches: new Map(),
+      messages: messageIds(paths, record.attempt),
+      inbox: Promise.resolve(),
+      generation: 0,
+      ran: false,
+      freshTried: false,
+      stopping: false,
+      abort: new AbortController(),
+      interrupted: false,
+      pid: undefined,
+    };
+  };
 
   const emit = (work: Work, event: WorkEvent) => {
     if (work.record.ownerStopSeq && !work.record.ended && event.kind !== "failed") return;
-    work.seq += 1;
+    const seq = work.seq + 1;
     const at = now();
     mkdirSync(work.paths.folder, { recursive: true });
-    appendFileSync(eventsFile(work.paths, work.record.attempt), `${JSON.stringify({ seq: work.seq, at, event })}\n`);
-    options.send({ type: "work.event", ticket: work.record.ticket, attempt: work.record.attempt, seq: work.seq, at, event });
+    try {
+      appendFileSync(eventsFile(work.paths, work.record.attempt), `${JSON.stringify({ seq, at, event })}\n`);
+    } catch (error) {
+      repairEvents(work.paths, work.record.attempt);
+      work.seq = Math.max(work.seq, lastSeq(work.paths, work.record.attempt));
+      throw error;
+    }
+    work.seq = seq;
+    options.send({ type: "work.event", ticket: work.record.ticket, attempt: work.record.attempt, seq, at, event });
+  };
+
+  const emitMessage = (work: Work, { id, from, text, attachments }: Prompt["message"], delivery: "steered" | "waiting") => {
+    emit(work, {
+      kind: "message", id, from, text,
+      ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+      ...(delivery === "steered" ? { delivery } : { delivery: "queued", waiting: true }),
+    });
+  };
+
+  const takeAsked = (key: string): Asked | undefined => {
+    const entry = asked.get(key);
+    asked.delete(key);
+    entry?.cancel();
+    return entry;
+  };
+
+  const abandonParts = (work: Work, reason: string) => {
+    for (const [key, entry] of [...asked]) {
+      if (entry.work === work) takeAsked(key)?.reject(new Error(reason));
+    }
   };
 
   const changed = () => {
@@ -608,6 +690,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     work.generation += 1;
     work.stopping = true;
+    abandonParts(work, "The work ended");
     await closeHandle(work);
     work.pen?.release();
     work.live = false;
@@ -651,19 +734,30 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
-  const startTurn = (work: Work, prompt: string, images: readonly PromptImage[] = []) => {
+  const startTurn = (work: Work, prompt: string, images: readonly PromptImage[] = [], carried: readonly Prompt[] = []) => {
     const handle = work.handle;
     if (handle === undefined || work.record.ended || work.stopping) {
       return;
     }
     work.generation += 1;
     work.turn = true;
+    work.given = [...carried];
     emit(work, { kind: "phase", phase: "turn", detail: "The worker is working" });
     try {
       handle.start(work.pen ? `${prompt}\n\n${work.pen.brief}` : prompt, images);
     } catch (error) {
       track(work.record.ticket, end(work, { kind: "failed", failure: "program", reason: messageOf(error) }));
+      return;
     }
+    for (const { message } of carried) emitMessage(work, message, "steered");
+  };
+
+  const startQueued = (work: Work): boolean => {
+    const queued = work.queue.splice(0);
+    if (queued.length === 0) return false;
+    const next = joined(queued);
+    startTurn(work, next.text, next.images, queued);
+    return true;
   };
 
   const reportRan = (work: Work, model: string | undefined, effort: string | null | undefined) => {
@@ -860,7 +954,7 @@ export function createWorks(options: WorksOptions): Works {
 
   const flowNudges = new Map<number, { node: string; count: number }>();
 
-  const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan) => {
+  const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan, waited: Waited | undefined) => {
     const generation = work.generation;
     const where = flowPlace(work, assignment);
     mkdirSync(where.artifacts, { recursive: true });
@@ -889,8 +983,10 @@ export function createWorks(options: WorksOptions): Works {
     for (const change of advanced.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
     const step = advanced.step;
     if (step.kind === "agent") {
+      const missing = step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`);
+      if (missing && waitForBackground(work)) return;
       const previous = flowNudges.get(work.record.ticket);
-      const count = previous?.node === step.node && step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`) ? previous.count + 1 : 0;
+      const count = previous?.node === step.node && missing ? previous.count + (waited === undefined ? 1 : 0) : 0;
       flowNudges.set(work.record.ticket, { node: step.node, count });
       if (count >= emptyTurnLimit) {
         await end(work, { kind: "failed", failure: "no-pull-request", reason: `Step ${step.node} was not handed back after ${count} turns.` });
@@ -911,7 +1007,7 @@ export function createWorks(options: WorksOptions): Works {
         emit(work, { kind: "phase", phase: "resumed", detail: `Returned to the flow's session after step ${separate.node}` });
         openProgram(work, assignment, separate.main);
       }
-      startTurn(work, step.prompt);
+      startTurn(work, missing ? afterWait(step.prompt, waited) : step.prompt);
       return;
     }
     if (step.kind === "approval") {
@@ -961,10 +1057,11 @@ export function createWorks(options: WorksOptions): Works {
     await end(work, { kind: "failed", failure: "task-failed", reason: outcome.problem });
   };
 
-  const adoptionNudge = async (work: Work, problem: string) => {
+  const adoptionNudge = async (work: Work, given: string, waited: Waited | undefined) => {
     const state = work.record.adoption;
-    if (state === null) return;
-    const nudges = state.nudges + 1;
+    if (state === null || waitForBackground(work)) return;
+    const problem = afterWait(given, waited);
+    const nudges = state.nudges + (waited === undefined ? 1 : 0);
     if (nudges >= emptyTurnLimit) {
       await end(work, { kind: "failed", failure: "task-failed", reason: `No valid ${state.stage === "planning" ? "migration plan" : "hand-back"} after ${nudges} turns. ${problem}` });
       return;
@@ -975,7 +1072,7 @@ export function createWorks(options: WorksOptions): Works {
     startTurn(work, `[hub] ${problem}`);
   };
 
-  const adoptionCheck = async (work: Work, target: AdoptionTarget) => {
+  const adoptionCheck = async (work: Work, target: AdoptionTarget, waited: Waited | undefined) => {
     const state = work.record.adoption;
     if (state === null || state.stage === "approval" || state.stage === "done") return;
     const generation = work.generation;
@@ -1002,17 +1099,17 @@ export function createWorks(options: WorksOptions): Works {
       } catch (error) {
         await adoptionNudge(work, existsSync(path)
           ? `The plan ${path} is not valid JSON (${messageOf(error)}). Write it again and end your turn.`
-          : `Write the migration plan as JSON to ${path} as your task describes, then end your turn; nothing in the folder may change before the owner approves it.`);
+          : `Write the migration plan as JSON to ${path} as your task describes, then end your turn; nothing in the folder may change before the owner approves it.`, waited);
         return;
       }
       const parsed = AdoptionPlan.safeParse(raw);
       if (!parsed.success) {
-        await adoptionNudge(work, `The plan ${path} does not have the expected shape: ${parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "(plan)"}: ${issue.message}`).join("; ")}. Correct it and end your turn.`);
+        await adoptionNudge(work, `The plan ${path} does not have the expected shape: ${parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "(plan)"}: ${issue.message}`).join("; ")}. Correct it and end your turn.`, waited);
         return;
       }
       const problems = adoptionPlanProblems(parsed.data, inventory);
       if (problems.length > 0) {
-        await adoptionNudge(work, `The plan ${path} does not match the inventory:\n- ${problems.join("\n- ")}\nCorrect it and end your turn.`);
+        await adoptionNudge(work, `The plan ${path} does not match the inventory:\n- ${problems.join("\n- ")}\nCorrect it and end your turn.`, waited);
         return;
       }
       if (!current()) return;
@@ -1031,7 +1128,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     const outcome = checkTaskHandback({ paths: work.paths });
     if (!outcome.ok) {
-      await adoptionNudge(work, outcome.problem);
+      await adoptionNudge(work, outcome.problem, waited);
       return;
     }
     const decisions = outcome.decisions.length === 0 ? {} : { decisions: [...outcome.decisions] };
@@ -1050,7 +1147,7 @@ export function createWorks(options: WorksOptions): Works {
     if (!current()) return;
     const checks = { passed: results.every((result) => result.ok), results };
     if (!checks.passed) {
-      await adoptionNudge(work, `The project check of ${state.root} failed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`);
+      await adoptionNudge(work, `The project check of ${state.root} failed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`, waited);
       return;
     }
     work.record = { ...work.record, adoption: { ...state, stage: "done" } };
@@ -1154,7 +1251,31 @@ export function createWorks(options: WorksOptions): Works {
     return `Took the inventory of ${target.path}: ${taken.inventory.files.length} file(s), ${bytes} bytes, changing nothing; ${boundaryNote(task.engine, boundary)}`;
   };
 
+  const waitForBackground = (work: Work): boolean => {
+    const handle = work.handle;
+    const background = handle?.background?.();
+    if (!background) return false;
+    const generation = work.generation;
+    let waiting = true;
+    let cancel = (): void => undefined;
+    const resume = (waited: Waited) => {
+      if (!waiting) return;
+      waiting = false;
+      cancel();
+      if (generation !== work.generation || work.handle !== handle || work.record.ended || work.stopping) return;
+      if (waited === "expired") background.abandon();
+      work.waited = waited;
+      track(work.record.ticket, check(work));
+    };
+    emit(work, { kind: "phase", phase: "turn", detail: "Waiting for a command the worker left running in the background before asking for the hand-back" });
+    cancel = backgroundTimer(() => resume("expired"));
+    void background.ended.then(() => resume("ended"));
+    return true;
+  };
+
   const check = async (work: Work) => {
+    const waited = work.waited;
+    work.waited = undefined;
     if (work.task === undefined && work.assignment === undefined) {
       return;
     }
@@ -1175,12 +1296,12 @@ export function createWorks(options: WorksOptions): Works {
     }
     const adoption = work.assignment?.adoption;
     if (work.assignment !== undefined && adoption !== undefined) {
-      await adoptionCheck(work, adoption);
+      await adoptionCheck(work, adoption, waited);
       return;
     }
     const plan = work.assignment?.flow;
     if (work.assignment !== undefined && plan !== undefined) {
-      await flowCheck(work, work.assignment, plan);
+      await flowCheck(work, work.assignment, plan, waited);
       return;
     }
     const generation = work.generation;
@@ -1197,6 +1318,7 @@ export function createWorks(options: WorksOptions): Works {
       await end(work, outcome.event);
       return;
     }
+    if (waitForBackground(work)) return;
     const head = await handbackHead(work);
     if (generation !== work.generation || work.record.ended || work.stopping) {
       return;
@@ -1205,7 +1327,7 @@ export function createWorks(options: WorksOptions): Works {
     const filePresent = existsSync(work.paths.handback);
     const committed = head !== null && previous?.head != null && head !== previous.head;
     const newFile = filePresent && !previous?.fileSeen;
-    const emptyTurns = committed || newFile ? 0 : (previous?.emptyTurns ?? 0) + 1;
+    const emptyTurns = committed || newFile ? 0 : (previous?.emptyTurns ?? 0) + (waited === undefined ? 1 : 0);
     work.record = { ...work.record, handbackProgress: {
       head: head ?? previous?.head ?? null,
       fileSeen: filePresent || (previous?.fileSeen ?? false),
@@ -1220,8 +1342,9 @@ export function createWorks(options: WorksOptions): Works {
       return;
     }
     save(work);
-    emit(work, { kind: "message", id: randomUUID(), from: "hub", text: outcome.problem, delivery: "steered" });
-    startTurn(work, `[hub] ${outcome.problem}`);
+    const problem = afterWait(outcome.problem, waited);
+    emit(work, { kind: "message", id: randomUUID(), from: "hub", text: problem, delivery: "steered" });
+    startTurn(work, `[hub] ${problem}`);
   };
 
   const openProgram = (work: Work, task: WorkTask | TaskAssignment, session: string | null): void => {
@@ -1316,12 +1439,7 @@ export function createWorks(options: WorksOptions): Works {
         if (!work.ran) {
           reportRan(work, undefined, undefined);
         }
-        const queued = work.queue.splice(0);
-        if (queued.length > 0) {
-          const next = joined(queued);
-          startTurn(work, next.text, next.images);
-          return;
-        }
+        if (startQueued(work)) return;
         track(work.record.ticket, check(work));
         return;
       }
@@ -1330,6 +1448,12 @@ export function createWorks(options: WorksOptions): Works {
           work.freshTried = true;
           const task = work.task;
           const assignment = work.assignment;
+          const given = work.given.splice(0);
+          const startAgain = (prompt: string) => {
+            const next = joined(given, prompt);
+            startTurn(work, next.text, next.images);
+            work.given = given;
+          };
           track(work.record.ticket,
             (async () => {
               await closeHandle(work);
@@ -1337,7 +1461,7 @@ export function createWorks(options: WorksOptions): Works {
               save(work);
               if (assignment !== undefined) {
                 openProgram(work, assignment, null);
-                startTurn(work, taskBrief({ ...assignment, note: taskLostSessionNote() }, placeOf(work, assignment)));
+                startAgain(taskBrief({ ...assignment, note: taskLostSessionNote() }, placeOf(work, assignment)));
               } else if (task !== undefined) {
                 const followUp = task.followUp;
                 if (followUp !== undefined) emit(work, { kind: "follow-up", outcome: "takeover", lostSession: true });
@@ -1347,7 +1471,7 @@ export function createWorks(options: WorksOptions): Works {
                 const state = followUp === undefined || base === null ? "" : takeoverText(
                   await folderState(gitFor(task, work.paths.shared), work.paths.worktree, base, trackingRemote(work.paths)), task.branch, base,
                 );
-                if (!work.stopping) startTurn(work, [brief({ ...task, note }, place(work)), state].filter(Boolean).join("\n\n"));
+                if (!work.stopping) startAgain([brief({ ...task, note }, place(work)), state].filter(Boolean).join("\n\n"));
               }
             })().catch((error: unknown) => end(work, { kind: "failed", failure: "program", reason: messageOf(error) })),
           );
@@ -1356,7 +1480,7 @@ export function createWorks(options: WorksOptions): Works {
         track(work.record.ticket, end(work, { kind: "failed", failure: "program", reason: event.reason }));
         return;
       case "unavailable": {
-        const unsent = work.queue.splice(0).flatMap((prompt) => (prompt.id === undefined ? [] : [prompt.id]));
+        const unsent = work.queue.splice(0).map((prompt) => prompt.message.id);
         track(work.record.ticket, end(work, { kind: "unavailable", reason: event.reason, until: event.until, unsent, ...(event.category === undefined ? {} : { category: event.category }) }));
         return;
       }
@@ -1366,11 +1490,7 @@ export function createWorks(options: WorksOptions): Works {
   const resumeQuestion = (work: Work) => {
     if (work.record.question !== null) {
       emit(work, { kind: "question", ...work.record.question });
-      const queued = work.queue.splice(0);
-      if (queued.length > 0) {
-        const next = joined(queued);
-        startTurn(work, next.text, next.images);
-      }
+      startQueued(work);
       return true;
     }
     return false;
@@ -1393,6 +1513,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     work.record = { ...work.record, base: prepared.base };
     save(work);
+    if (prepared.movedAside !== null) log(movedAsideNote(prepared.movedAside));
     emit(work, {
       kind: "phase",
       phase: "prepared",
@@ -1406,7 +1527,7 @@ export function createWorks(options: WorksOptions): Works {
                   ? `, carrying over the uncommitted changes found there (a copy is on ${prepared.leftover.branch})`
                   : `; the uncommitted changes found there did not apply cleanly and are kept on ${prepared.leftover.branch}`
             }`
-          : `Reusing the worktree ${work.paths.worktree} on ${task.branch}`, checkoutMatchNote(work.paths), artifactsNote(work)].filter(Boolean).join(". "),
+          : `Reusing the worktree ${work.paths.worktree} on ${task.branch}`, movedAsideNote(prepared.movedAside), checkoutMatchNote(work.paths), artifactsNote(work)].filter(Boolean).join(". "),
     });
     const context = issueContext(work, task);
     let closedOutside: number[];
@@ -1480,7 +1601,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     const withWaiting = (prompt: string) => {
       const next = joined(waiting, [prompt, ...leftover, ...state, handbackNote].filter(Boolean).join("\n\n"));
-      startTurn(work, next.text, next.images);
+      startTurn(work, next.text, next.images, waiting);
     };
     if (session === null) {
       emit(work, { kind: "phase", phase: "started", detail: `Started ${task.engine} with ${task.model} at ${task.effort}` });
@@ -1605,8 +1726,10 @@ ${output}` },
         }
         work.record = { ...work.record, commit: checkout.commit, base: checkout.base };
         save(work);
+        if (checkout.movedAside !== null) log(movedAsideNote(checkout.movedAside));
         const matchNote = checkoutMatchNote(work.paths);
         if (matchNote !== "") details.push(matchNote);
+        if (checkout.movedAside !== null) details.push(movedAsideNote(checkout.movedAside));
         details.push(`${checkout.created ? "Checked out" : "Kept the checkout of"} ${task.checkout.repository} at ${checkout.commit} in ${work.paths.worktree}`);
         if (task.deploys) {
           const reading = readDeploymentAt(work.paths.worktree);
@@ -1651,7 +1774,7 @@ ${output}` },
     }
     const withWaiting = (prompt: string) => {
       const next = joined(waiting, [prompt, ...state].join("\n\n"));
-      startTurn(work, next.text, next.images);
+      startTurn(work, next.text, next.images, waiting);
     };
     if (session === null) {
       emit(work, { kind: "phase", phase: "started", detail: `Started ${task.engine} with ${task.model} at ${task.effort}` });
@@ -1680,10 +1803,12 @@ ${output}` },
       existing.buildAbort?.abort();
       existing.penAbort?.abort();
       existing.generation += 1;
+      abandonParts(existing, "A newer attempt replaced this one");
       await closeHandle(existing);
       await existing.preparing?.catch(() => undefined);
       existing.pen?.release();
       existing.live = false;
+      if (closing) return;
     }
     const folderOf = task.folder ?? task.ticket;
     const repository = "code" in given ? given.code.repository : (given.assignment.checkout?.repository ?? "");
@@ -1730,6 +1855,7 @@ ${output}` },
     };
     damaged.delete(task.ticket);
     const work = blank(record, paths);
+    if (sameAttempt) work.seq = Math.max(work.seq, existing.seq);
     work.live = true;
     if ("code" in given) {
       work.task = given.code;
@@ -1759,8 +1885,12 @@ ${output}` },
           if (work.stopping) return;
           const credentialed = "code" in given ? given.code : credentialedOf(given.assignment);
           if (credentialed === undefined) {
-            const scratch = taskFolderInProjects(projects, folderOf);
-            work.paths = { ...paths, worktree: scratch, scratch };
+            const { folder, movedAside } = taskFolderInProjects(projects, folderOf, (path) => [...works.values()].some((other) => other !== work && other.live && samePath(other.paths.worktree, path)));
+            work.paths = { ...paths, worktree: folder, scratch: folder };
+            if (movedAside !== null) {
+              log(movedAsideNote(movedAside));
+              emit(work, { kind: "phase", phase: "preparing", detail: movedAsideNote(movedAside) });
+            }
           } else {
             const git = gitFor(credentialed, true, work.abort.signal);
             const clone = location && await requiredCheckout(git, location);
@@ -1811,6 +1941,7 @@ ${output}` },
     if (work === undefined || work.record.attempt !== attempt) {
       return;
     }
+    work.seq = Math.max(work.seq, after);
     const file = eventsFile(work.paths, attempt);
     if (!existsSync(file)) {
       return;
@@ -1867,20 +1998,32 @@ ${output}` },
     }
   };
 
-  const requestPart = (ticket: number, attempt: number, attachment: string, offset: number, length: number): Promise<AttachmentPart> =>
+  const askPart = (key: string, entry: Asked) => {
+    if (!linked) return;
+    entry.cancel();
+    entry.cancel = schedule(partLimitMilliseconds, () =>
+      takeAsked(key)?.reject(new Error(`The hub sent nothing for ${partLimitMilliseconds / 60_000} minutes after it was asked for an attachment`)));
+    try {
+      options.send(entry.request);
+    } catch (error) {
+      takeAsked(key)?.reject(error instanceof Error ? error : new Error(messageOf(error)));
+    }
+  };
+
+  const partKey = (part: { readonly ticket: number; readonly attempt: number; readonly attachment: string; readonly offset: number }) =>
+    `${part.ticket}:${part.attempt}:${part.attachment}:${part.offset}`;
+
+  const requestPart = (work: Work, attempt: number, attachment: string, offset: number, length: number): Promise<AttachmentPart> =>
     new Promise((resolve, reject) => {
-      const key = `${ticket}:${attachment}:${offset}`;
-      asked.get(key)?.reject(new Error("asked again"));
-      asked.set(key, { resolve, reject });
-      try {
-        options.send({ type: "work.attachment", ticket, attempt, attachment, offset, length });
-      } catch (error) {
-        asked.delete(key);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
+      const request = { type: "work.attachment" as const, ticket: work.record.ticket, attempt, attachment, offset, length };
+      const key = partKey(request);
+      takeAsked(key)?.reject(new Error("asked again"));
+      const entry: Asked = { work, request, cancel: () => undefined, resolve, reject };
+      asked.set(key, entry);
+      askPart(key, entry);
     });
 
-  const fetchAttachment = async (work: Work, attempt: number, attachment: Attachment): Promise<string> => {
+  const fetchParts = async (work: Work, attempt: number, attachment: Attachment): Promise<string> => {
     const file = attachmentFile(work.paths.folder, attachment);
     mkdirSync(join(file, ".."), { recursive: true });
     if (!existsSync(file)) {
@@ -1893,7 +2036,7 @@ ${output}` },
     }
     while (have < attachment.size) {
       if (work.stopping) throw new Error("Work stopped");
-      const part = await requestPart(work.record.ticket, attempt, attachment.id, have, Math.min(attachmentPartBytes, attachment.size - have));
+      const part = await requestPart(work, attempt, attachment.id, have, Math.min(attachmentPartBytes, attachment.size - have));
       const data = part.data === null ? undefined : Buffer.from(part.data, "base64");
       if (data === undefined || data.length === 0 || have + data.length > attachment.size) {
         throw new Error(`The hub could not send the attachment ${attachment.name} from byte ${have}: ${part.problem ?? "the part was empty or too long"}`);
@@ -1904,30 +2047,33 @@ ${output}` },
     return file;
   };
 
-  const receivePart = (part: AttachmentPart) => {
-    const key = `${part.ticket}:${part.attachment}:${part.offset}`;
-    const waiting = asked.get(key);
-    if (waiting !== undefined) {
-      asked.delete(key);
-      waiting.resolve(part);
+  const fetchAttachment = (work: Work, attempt: number, attachment: Attachment): Promise<string> => {
+    const running = work.fetches.get(attachment.id);
+    if (running !== undefined) return running;
+    const fetching = fetchParts(work, attempt, attachment).finally(() => work.fetches.delete(attachment.id));
+    work.fetches.set(attachment.id, fetching);
+    return fetching;
+  };
+
+  const receivePart = (part: AttachmentPart) => takeAsked(partKey(part))?.resolve(part);
+
+  const collectFiles = async (work: Work, incoming: MessageWork): Promise<AttachedFile[] | undefined> => {
+    try {
+      const files: AttachedFile[] = [];
+      for (const attachment of incoming.attachments ?? []) {
+        files.push({ attachment, path: await fetchAttachment(work, incoming.attempt, attachment) });
+      }
+      return files;
+    } catch (error) {
+      work.messages.delete(incoming.id);
+      log(`Could not fetch the attachments of message ${incoming.id} in attempt ${incoming.attempt}: ${messageOf(error)}`);
+      return undefined;
     }
   };
 
-  const deliverMessage = async (work: Work, incoming: MessageWork) => {
-    if (!work.live || work.stopping) return;
+  const deliverMessage = async (work: Work, incoming: MessageWork, files: readonly AttachedFile[]): Promise<void> => {
     const { id, from, text } = incoming;
     const attachments = incoming.attachments ?? [];
-    let files: AttachedFile[];
-    try {
-      files = [];
-      for (const attachment of attachments) {
-        files.push({ attachment, path: await fetchAttachment(work, incoming.attempt, attachment) });
-      }
-    } catch (error) {
-      work.messages.delete(id);
-      log(`Could not fetch the attachments of message ${id} in attempt ${incoming.attempt}: ${messageOf(error)}`);
-      return;
-    }
     if (!work.live || work.stopping || work.record.ended || work.record.attempt !== incoming.attempt) {
       return;
     }
@@ -1976,23 +2122,52 @@ ${output}` },
       images: files
         .filter((file) => isNativeImage(file.attachment.mediaType))
         .map((file) => ({ path: file.path, mediaType: file.attachment.mediaType, size: file.attachment.size })),
+      message: { id, from, text, attachments },
     };
-    const shown = attachments.length === 0 ? {} : { attachments };
-    if (work.turn && work.handle !== undefined) {
-      const delivery = await work.handle.steer(prompt.text, prompt.images);
-      if (delivery === "queued") {
-        work.queue.push({ ...prompt, id });
-      }
-      emit(work, { kind: "message", id, from, text, ...shown, delivery });
-      return;
-    }
+    const hold = () => {
+      work.queue.push(prompt);
+      emitMessage(work, prompt.message, "waiting");
+    };
     if (work.handle === undefined) {
-      work.queue.push({ ...prompt, id });
-      emit(work, { kind: "message", id, from, text, ...shown, delivery: "queued" });
+      hold();
       return;
     }
-    emit(work, { kind: "message", id, from, text, ...shown, delivery: "steered" });
-    startTurn(work, prompt.text, prompt.images);
+    if (!work.turn) {
+      startTurn(work, prompt.text, prompt.images, [prompt]);
+      return;
+    }
+    if (await work.handle.steer(prompt.text, prompt.images) === "steered") {
+      work.given.push(prompt);
+      emitMessage(work, prompt.message, "steered");
+      return;
+    }
+    if (!work.turn) {
+      await deliverMessage(work, incoming, files);
+      return;
+    }
+    if (!work.stopping) hold();
+  };
+
+  const inOrder = (work: Work, action: () => Promise<void>): Promise<void> => {
+    const next = work.inbox.then(action);
+    work.inbox = next.catch(() => undefined);
+    return next;
+  };
+
+  const takeMessage = async (work: Work, incoming: MessageWork): Promise<void> => {
+    if (!work.live || work.stopping) return;
+    const collecting = collectFiles(work, incoming);
+    let cancel = () => undefined as void;
+    const overtaken = new Promise<"overtaken">((resolve) => {
+      if ((incoming.attachments ?? []).length > 0) cancel = schedule(overtakeMilliseconds, () => resolve("overtaken"));
+    });
+    const files = await Promise.race([collecting, overtaken]);
+    cancel();
+    if (files === "overtaken") {
+      track(work.record.ticket, collecting.then((late) => late === undefined ? undefined : inOrder(work, () => deliverMessage(work, incoming, late))));
+      return;
+    }
+    if (files !== undefined) await deliverMessage(work, incoming, files);
   };
 
   const message = (incoming: MessageWork) => {
@@ -2006,9 +2181,7 @@ ${output}` },
       work.record = { ...work.record, handbackProgress: { ...progress, emptyTurns: 0 } };
       save(work);
     }
-    const next = work.inbox.then(() => deliverMessage(work, incoming));
-    work.inbox = next.catch(() => undefined);
-    return next;
+    return inOrder(work, () => takeMessage(work, incoming));
   };
 
   const stop = async (ticket: number, keep: boolean, remove: boolean, reportCleanup: boolean) => {
@@ -2027,6 +2200,7 @@ ${output}` },
     work.buildAbort?.abort();
     work.penAbort?.abort();
     work.generation += 1;
+    abandonParts(work, "The work was stopped");
     await closeHandle(work);
     await work.preparing?.catch(() => undefined);
     work.pen?.release();
@@ -2167,11 +2341,7 @@ ${output}` },
     work.abort.abort();
     work.buildAbort?.abort();
     work.penAbort?.abort();
-    for (const [key, part] of asked) {
-      if (!key.startsWith(`${work.record.ticket}:`)) continue;
-      asked.delete(key);
-      part.reject(new Error(ownerReason));
-    }
+    abandonParts(work, ownerReason);
     const pending = [...tasks].filter(([, ticket]) => ticket === work.record.ticket).map(([task]) => task);
     track(work.record.ticket, (async () => {
       await closeHandle(work);
@@ -2239,12 +2409,13 @@ ${output}` },
           return;
       }
     },
+    connected: () => {
+      linked = true;
+      for (const [key, entry] of [...asked]) askPart(key, entry);
+    },
     disconnected: () => {
-      const waiting = [...asked.values()];
-      asked.clear();
-      for (const entry of waiting) {
-        entry.reject(new Error("The link to the hub closed"));
-      }
+      linked = false;
+      for (const entry of asked.values()) entry.cancel();
     },
     idle: async () => {
       while (tasks.size > 0) {
@@ -2259,6 +2430,7 @@ ${output}` },
         work.buildAbort?.abort();
         work.penAbort?.abort();
         work.generation += 1;
+        abandonParts(work, "The runner is closing");
       }
       await Promise.all([...works.values()].map((work) => closeHandle(work)));
       for (const work of works.values()) work.pen?.release();

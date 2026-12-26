@@ -4,7 +4,7 @@ import { Component, type KeyboardEvent, memo, useCallback, useEffect, useLayoutE
 import { type DetailState, hasOlderWork, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
-import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
+import { loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
 import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
@@ -29,7 +29,7 @@ const halfLayoutUnit = 1 / 128;
 export interface TicketActions {
   stop(ticket: number): Promise<boolean>;
   reassign(ticket: number, change: ChoiceChange): Promise<boolean>;
-  message(ticket: number, text: string, attachments?: readonly string[]): Promise<boolean>;
+  message(ticket: number, text: string, attachments?: readonly string[], id?: string): Promise<boolean>;
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
@@ -66,6 +66,7 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
           <span className="work-msg-who">
             <strong>{text(`timeline.from.${item.from}`)}</strong>
             <span className="num">{clockOf(item.at)}</span>
+            {item.waiting ? <span>{text("timeline.messageWaiting")}</span> : null}
           </span>
           {item.text === "" ? null : <div className="msg-text work-msg-text"><Markdown text={item.text} preserveBreaks /></div>}
           <SentAttachments attachments={item.attachments} />
@@ -690,9 +691,10 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   );
 }
 
-function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[]) => Promise<boolean> }) {
+function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[], id: string) => Promise<boolean> }) {
   const draftKey = `ticket:${ticket}`;
   const [draft, setDraft] = useState(() => loadComposerDraft(draftKey).text);
+  const [attempt, setAttempt] = useState(() => loadComposerDraft(draftKey).attempt);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const attaching = useAttachments(String(ticket));
@@ -707,8 +709,8 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
   }, [draft]);
 
   useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft });
-  }, [draft, draftKey]);
+    saveComposerDraft(draftKey, { text: draft, attempt });
+  }, [attempt, draft, draftKey]);
 
   const submit = async () => {
     const message = draft.trim();
@@ -717,10 +719,17 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
     }
     setSending(true);
     const attachments = await attaching.settle();
-    const sent = attachments === undefined ? false : await send(message, attachments);
+    let sent = false;
+    if (attachments !== undefined) {
+      const current = sendAttempt(attempt, JSON.stringify([message, attachments]));
+      setAttempt(current);
+      saveComposerDraft(draftKey, { text: draft, attempt: current });
+      sent = await send(message, attachments, current.id);
+    }
     setSending(false);
     if (sent) {
       setDraft("");
+      setAttempt(undefined);
       attaching.clear();
     }
     field.current?.focus();
@@ -755,7 +764,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
           onChange={(event) => {
             const value = event.target.value;
             setDraft(value);
-            saveComposerDraft(draftKey, { text: value });
+            saveComposerDraft(draftKey, { text: value, attempt });
           }}
           onKeyDown={keyDown}
           onPaste={attaching.paste}
@@ -882,12 +891,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   };
 
   const send = useCallback(
-    async (message: string, attachments: readonly string[]) => {
+    async (message: string, attachments: readonly string[], sendId: string) => {
       if (ticket === null) {
         return false;
       }
       following.current = true;
-      return actions.message(ticket.id, message, attachments);
+      return actions.message(ticket.id, message, attachments, sendId);
     },
     [actions, ticket],
   );

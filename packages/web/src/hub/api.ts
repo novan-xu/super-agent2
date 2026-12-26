@@ -173,6 +173,7 @@ export const hubApi = {
   undoTopicMerge: (source: string, destination: string) => call(`${conversationPath(source)}/undo-merge`, ConversationResponse, { destination }),
   moveMessage: (source: string, message: string, destination: TopicMove["destination"]) => call(`${conversationPath(source)}/move`, ConversationResponse, { message, destination }),
   interrupt: (id: string) => call(`${conversationPath(id)}/interrupt`, ConversationResponse, {}),
+    retryWaiting: (id: string, brainChoice: import("@super-agent2/protocol").BrainChoice) => call(`${conversationPath(id)}/retry`, ConversationResponse, { brainChoice }),
   release: (id: string, fingerprint: string) => call(`${commandPath(id)}/release`, CommandResponse, { fingerprint }),
   refuse: (id: string, fingerprint: string) => call(`${commandPath(id)}/refuse`, CommandResponse, { fingerprint }),
   tickets: (scope: "open" | "all" = "open") => call(`/api/tickets?scope=${scope}`, TicketList),
@@ -180,7 +181,8 @@ export const hubApi = {
   ticket: (id: number, revision?: string) => call(`/api/tickets/${id}${revision === undefined ? "" : `?revision=${encodeURIComponent(revision)}`}`, z.union([Unchanged, TicketDetail])),
   work: (id: number, after: number) => call(`/api/tickets/${id}/work?after=${after}`, WorkEventList),
   workPage: (id: number, before: number | null, after?: number) => call(`/api/tickets/${id}/work?order=newest${before === null ? "" : `&before=${before}`}${after === undefined ? "" : `&after=${after}`}`, WorkEventList),
-  messageWorker: (id: number, text: string, attachments: readonly string[] = []) => call(`/api/tickets/${id}/messages`, WorkerMessageResponse, { text, attachments }),
+  messageWorker: (ticket: number, text: string, attachments: readonly string[] = [], { id, signal }: Pick<SendAttempt, "id" | "signal"> = {}) =>
+    call(`/api/tickets/${ticket}/messages`, WorkerMessageResponse, { id, text, attachments }, "POST", signal),
   createAttachment: (name: string, size: number, mediaType: string) => call(attachmentsPath, AttachmentUpload, { name, size, mediaType }),
   uploadState: (id: string) => call(`${attachmentResource(id)}/upload`, AttachmentUpload),
   uploadPart: async (id: string, offset: number, part: Blob) => noticed(await uploadPart(id, offset, part)),

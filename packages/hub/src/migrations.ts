@@ -2133,9 +2133,8 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
     `,
   },
-  { version: 123, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
   {
-    version: 124,
+    version: 123,
     sql: `
       ALTER TABLE flow_runs ADD COLUMN failure_key TEXT;
       ALTER TABLE flow_runs ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
@@ -2143,6 +2142,43 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 124,
+    sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 125,
+    sql: `
+      WITH prompts AS (
+        SELECT f.id AS flow, json_extract(node.value, '$.prompt') AS prompt
+        FROM flows f JOIN flow_revisions r ON r.flow = f.id AND r.revision = f.confirmed_revision, json_each(r.definition, '$.graph.nodes') node
+        WHERE json_extract(node.value, '$.kind') = 'agent' AND json_extract(node.value, '$.executor') = 'brain'
+      )
+      UPDATE schedules SET fields = json_set(fields, '$.instruction', (SELECT prompt FROM prompts WHERE flow = schedules.id))
+      WHERE state <> 'deleted' AND EXISTS (SELECT 1 FROM prompts WHERE flow = schedules.id AND prompt <> json_extract(schedules.fields, '$.instruction'));
+    `,
+  },
+  {
+    version: 126,
+    sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
+  {
+    version: 128,
+    sql: `
+      ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  { version: 129, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

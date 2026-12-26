@@ -49,6 +49,5 @@ export * from "./work.js";
 export * from "./ui-screenshots.js";
 export * from "./questions.js";
 
-export * from "./live-events.js";
 export * from "./peers.js";
 export * from "./machine-chat.js";
