@@ -73,6 +73,7 @@ const Environment = z.object({
   HUB_DEVICE_TRANSFER: unlessEmpty(z.enum(["0", "1"])),
   HUB_MAIL_INTAKE: unlessEmpty(z.enum(["0", "1"])),
   HUB_PAGE_DIR: z.string().min(1, { error: "must not be empty" }).optional(),
+  HUB_BACKUP_DIR: z.string().min(1).optional(),
   HUB_ATTACHMENTS_DIR: z.string().min(1, { error: "must not be empty" }).optional(),
   SUPERAGENT2_REVISION: unlessEmpty(z.string().regex(/^[0-9a-f]{40}$/, { error: "must be a full commit id, 40 lower-case hexadecimal characters" })),
   HUB_SOURCE_REPOSITORY: unlessEmpty(RepositoryName),
@@ -117,6 +118,7 @@ export type Config = (AccessConfig | LoopbackConfig) & {
   readonly deviceTransfer?: boolean;
   readonly mailIntake?: boolean;
   readonly pageDir?: string;
+  readonly backupDir?: string;
   readonly attachmentsDir?: string;
   readonly vapid?: VapidSettings;
   readonly version?: string;
@@ -230,6 +232,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       ...(value.HUB_DEVICE_TRANSFER === undefined ? {} : { deviceTransfer: value.HUB_DEVICE_TRANSFER === "1" }),
       ...(value.HUB_MAIL_INTAKE === undefined ? {} : { mailIntake: value.HUB_MAIL_INTAKE === "1" }),
       pageDir: value.HUB_PAGE_DIR ?? defaultPageDir,
+      ...(value.HUB_BACKUP_DIR === undefined ? {} : { backupDir: value.HUB_BACKUP_DIR }),
       attachmentsDir: value.HUB_ATTACHMENTS_DIR ?? join(value.HUB_DATA_DIR, "attachments"),
       ...(vapid.settings === undefined ? {} : { vapid: vapid.settings }),
       ...(value.SUPERAGENT2_REVISION === undefined ? {} : { version: value.SUPERAGENT2_REVISION }),

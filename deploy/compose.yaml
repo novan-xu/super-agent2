@@ -29,6 +29,7 @@ services:
       HUB_APP_GATEWAY: "1"
       HUB_DEVICE_TRANSFER: "1"
       HUB_CONVERTER_URL: http://converter:3000
+      HUB_BACKUP_DIR: /var/lib/superagent2/backups
       HUB_DATA_DIR: /var/lib/superagent2/hub
       HUB_PORT: "8080"
       HUB_HOST: 0.0.0.0
@@ -48,6 +49,7 @@ services:
       - 100.72.209.101:18767:8081
     volumes:
       - ${SUPERAGENT2_LARK_INBOX:+/share/Container/lark-notify/inbox:}/var/lib/lark-notify/inbox
+      - hub-backups:/var/lib/superagent2/backups
       - hub-data:/var/lib/superagent2/hub
       - brain-link:/var/lib/superagent2/link
       - hub-home:/home/node
@@ -119,6 +121,8 @@ services:
     logging: *logging
 
 volumes:
+  hub-backups:
+    name: ${SUPERAGENT2_PROJECT}-hub-backups
   hub-data:
     name: ${SUPERAGENT2_PROJECT}-hub-data
   hub-home:

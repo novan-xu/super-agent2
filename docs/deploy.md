@@ -42,6 +42,72 @@ bash /share/Container/superagent2/deploy.sh status
 
 It lists the containers, the running and previous commits and the latest releases with how each ended.
 
+## Daily hub backups
+
+Compose mounts the instance's separate Docker volume `superagent2-hub-backups` at `HUB_BACKUP_DIR` on the existing NAS storage.
+There is no additional encryption, so restrict access like the live data.
+This protects against accidental edits and deletions but cannot survive loss of the NAS data volume or an attacker who can write both volumes.
+For independent storage, mount a writable directory on another physical disk at the same container path instead, with hard link support and ownership by the image's `node` user.
+Local runs without `HUB_BACKUP_DIR` do not schedule backups.
+
+At startup and hourly the hub checks for a completed copy for the UTC day.
+A failure triggers a System notice and an hourly retry, with another notice each day it persists.
+Check the hub logs for the error.
+Each dated folder contains an online SQLite snapshot under `hub/`, followed by the hub files including deliveries, transfers and work-log archives, and a separate `attachments/` tree.
+The preview cache and SQLite sidecars are excluded.
+Files written after the database snapshot may appear before their records do.
+Only a finished copy gets a date, so ignore `.pending`.
+Keep the latest seven daily copies and the newest remaining copy in each of four older calendar weeks starting Monday.
+Unchanged files share hard links across backups only, so never edit a snapshot in place.
+Allow up to twelve database copies including staging, plus one copy of the files and all retained changes.
+At 811 MiB per database and 1.3 GiB of stable files, budget about 11 GiB before growth.
+
+### Restore a daily copy
+
+On the NAS, list completed dates and choose one compatible with the installed hub version.
+Use the corresponding instance names for a rehearsal.
+
+```sh
+docker=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+"$docker" exec superagent2-hub ls /var/lib/superagent2/backups
+```
+
+Stop both writers and preserve the original data, including any WAL files, in a fresh recovery volume before replacing it.
+Set `day` to the chosen date and ensure space for the extra copy.
+Run the following block in a shell with Docker access.
+
+```sh
+(
+  set -eu
+  day=2026-12-25
+  saved=superagent2-recovery-$(date +%s)
+  echo "$saved"
+  "$docker" stop superagent2-brain superagent2-hub
+  "$docker" run --rm --network none --user root \
+    -v superagent2-hub-backups:/copies:ro -v superagent2-hub-data:/data \
+    -v superagent2-brain-link:/link -v "$saved:/saved" \
+    --entrypoint sh superagent2-hub:current -ec '
+      cd "/copies/$1"
+      test -s hub/hub.sqlite
+      test -d attachments
+      mkdir /saved/hub
+      cp -a /data/. /saved/hub/
+      if test -d /link/attachments; then cp -a /link/attachments /saved/; fi
+      find /data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      rm -rf /link/attachments
+      cp -a hub/. /data/
+      cp -a attachments /link/
+      chown -R node:node /data /link/attachments
+    ' restore "$day"
+  "$docker" start superagent2-hub superagent2-brain
+  bash /share/Container/superagent2/deploy.sh health
+)
+```
+
+If copying fails, keep both services stopped and recover from the saved volume before restarting.
+Verify the hub health, open an attachment and download a delivered file before discarding the recovery volume.
+The brain token remains in place.
+
 ## How Super Agent is deployed
 
 Super Agent is deployed like any repository: by a worker, through a task ticket the brain arranges after the chain that changes it, started with that chain's 开始.

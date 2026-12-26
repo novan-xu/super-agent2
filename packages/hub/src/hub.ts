@@ -88,6 +88,7 @@ import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
 import { createInbox } from "./inbox.js";
 import { createTransferTools } from "./transfer-tools.js";
+import { scheduleBackups } from "./backups.js";
 import { createHealthNotices } from "./health-notices.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import { createWorkRequestServer } from "./work-requests.js";
@@ -1093,6 +1094,20 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       void mailIntake?.poll().catch(() => options.report?.("Mail intake: storage failure"));
     });
     mailIntake?.start();
+    const stopBackups = config.backupDir === undefined ? undefined : scheduleBackups({
+      data: config.dataDir, attachments: config.attachmentsDir ?? attachmentsFolder(config.dataDir), destination: config.backupDir,
+    }, () => clock.now(), (error) => {
+      const report = options.report ?? ((line: string) => process.stderr.write(`${line}\n`));
+      report(`Daily backup failed: ${String(error)}`);
+      try {
+        const message = text("notice.backupFailed");
+        const result = conversations.writeHealthNotice(message);
+        conversations.publishHealthNotice(result);
+        if (result.topics[0] !== undefined) push?.health(message, result.topics[0], "backup", result.entries[0]);
+      } catch (noticeError) {
+        report(`Backup notice failed: ${String(noticeError)}`);
+      }
+    });
     return {
       database,
       commands,
@@ -1130,6 +1145,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       server: server.server,
       ...(workRequestAddress === undefined ? {} : { workRequestAddress }),
       close: async () => {
+        const pendingBackup = stopBackups?.();
         peerHandoffs?.close();
         taskTickets.close();
         const pendingCommands = commands.close();
@@ -1167,6 +1183,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await chains.idle();
           waiting.close();
           await pendingReminders;
+          await pendingBackup;
           await push?.close();
           conversations.close();
           database.close();

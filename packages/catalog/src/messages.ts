@@ -1258,6 +1258,7 @@ export const messages = {
   "notice.newModelsLink": "设置 › 模型",
   "notice.healthOffline": "机器 {name} 已离线",
   "notice.healthProblem": "发现问题：{description}",
+  "notice.backupFailed": "Hub 每日备份失败，将每小时重试。请检查备份卷的可用空间、权限和 Hub 日志。",
   "notice.healthRecovered": "问题已恢复：{description}",
   "notice.machineAccessExpiring": "{name} 的 Cloudflare 访问令牌 {day} 到期，到期后它连不上 hub。在 设置 › 机器 撤销它再重新添加，换上不过期的令牌",
   "notice.machineAccessExpired": "{name} 的 Cloudflare 访问令牌 {day} 已到期，它连不上 hub 了。在 设置 › 机器 撤销它再重新添加，换上不过期的令牌",

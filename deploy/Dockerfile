@@ -41,7 +41,7 @@ RUN arch="$(dpkg --print-architecture)" \
 RUN git config --system credential.https://github.com.helper "!/usr/local/bin/gh auth git-credential" \
  && printf 'node ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/node \
  && chmod 0440 /etc/sudoers.d/node \
- && mkdir -p /var/lib/superagent2/hub /var/lib/superagent2/link /share/Container/superagent2/projects /home/node/.ssh \
+ && mkdir -p /var/lib/superagent2/backups /var/lib/superagent2/hub /var/lib/superagent2/link /share/Container/superagent2/projects /home/node/.ssh \
  && chmod 0700 /home/node/.ssh \
  && chown -R node:node /var/lib/superagent2 /share/Container/superagent2 /home/node
 COPY --from=routing-model /models /opt/superagent2/models
