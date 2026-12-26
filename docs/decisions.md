@@ -5942,7 +5942,7 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
   On 65 MB of synthetic history the desktop takes about 0.2 s for an absent word and 0.55 s for a query that needs the full scan, and about 0.3 to 0.6 s and 1.2 s on a single efficiency core.
   On 216 MB the desktop takes 0.6 to 0.7 s and 1.7 s.
-  These times stay near the one-second mark that would justify an index, and the database does not grow.
+  At production size only the uncommon full scan on slow hardware passes the one-second mark that would justify an index, and the database does not grow.
   The NAS itself was not measured.
 - **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
   One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
