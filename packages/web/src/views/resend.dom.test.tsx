@@ -51,7 +51,7 @@ describe("a resent message to a worker", () => {
     let answer = false;
     const actions: TicketActions = {
       stop: async () => true, reassign: async () => true, review: async () => true, decideAdoption: async () => true,
-      reassignOptions: () => Promise.resolve(undefined),
+      reassignOptions: () => Promise.resolve(undefined), retry: () => undefined,
       message: async (_ticket, text, _attachments, id) => { sent.push({ text, id }); return answer; },
     };
     const detail = receiveDetail(openDetail(1), { ticket: ticket(1, { state: "working", work: workStatus() }), moves: [], attempts: [], rounds: [], switches: [] });
