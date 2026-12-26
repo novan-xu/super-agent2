@@ -82,6 +82,7 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
               </span></span>
               <span className={flow.triggers.length > 0 ? "agent-row-preview flows-trigger" : "agent-row-preview"} title={summary(flow)}>{summary(flow)}</span>
               {flow.sync?.lastSynced == null ? null : <small className="agent-row-preview">{text("flows.sync.last", { time: new Date(flow.sync.lastSynced).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}</small>}
+              {flow.sync?.refusal === undefined ? null : <small className="agent-row-preview flows-sync-refusal" title={text("flows.sync.notReceived", { reason: flow.sync.refusal })}>{text("flows.sync.notReceived", { reason: flow.sync.refusal })}</small>}
             </span>
           </button>
           {peer || flow.sync ? <span className="flows-sync-switch" title={text("flows.sync.switch", { peer: flow.sync?.peer ?? peer!.name, title: flow.title })}>

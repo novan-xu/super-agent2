@@ -564,6 +564,8 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-sync-row .flows-item { flex: 1; min-width: 0; }
 .flows-sync-row .flows-item:has(small) { height: auto; }
 .flows-sync-switch { display: inline-flex; margin-inline-end: 8px; }
+.flows-sync-row .flows-sync-refusal { color: var(--danger); white-space: normal; }
+.flows-sync-refused { color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 .flows-item .agent-role-badge { flex: none; }
 .flows-project-info { margin: 16px 8px; overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted); }
 .flows-project-info summary { cursor: pointer; }

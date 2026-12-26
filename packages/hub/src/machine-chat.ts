@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type Attachment, type BrainMessage, type MachineChat, MachineEngine, type MachineReply,
-  type MachineStatus, programIsConfigured, type Turn,
+  type MachineStatus, type MachineTurnReason, machineTurnReasons, programIsConfigured, type Turn,
 } from "@super-agent2/protocol";
 import type { AttachmentStore } from "./attachments.js";
 import type { HubDatabase } from "./database.js";
@@ -63,7 +63,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
     const engine = hooks.running(id) ? last : pin ?? engines[0] ?? last;
     return { name: machine.name, online, engines, engine, pinned: pin !== null };
   };
-  const stop = (id: string, turn: string, reason: string) => {
+  const stop = (id: string, turn: string, reason: MachineTurnReason) => {
     files.delete(turn);
     hooks.cancel(id, turn);
     hooks.receive({ type: "turn.finished", conversation: id, turn, outcome: "interrupted", reason });
@@ -85,13 +85,13 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
       const changed = JSON.stringify(active.get(id)) !== JSON.stringify(chat);
       active.set(id, chat);
       const turn = hooks.running(id);
-      if (turn && !chat.online) stop(id, turn.id, "Machine disconnected");
+      if (turn && !chat.online) stop(id, turn.id, machineTurnReasons.disconnected);
       if (changed) hooks.announce(id);
     }
     for (const id of remaining) {
       active.delete(id);
       const turn = hooks.running(id);
-      if (turn) stop(id, turn.id, "Machine revoked");
+      if (turn) stop(id, turn.id, machineTurnReasons.revoked);
       hooks.announce(id);
     }
   };
@@ -133,7 +133,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
   for (const row of connection.prepare("SELECT id FROM conversations WHERE machine_name IS NOT NULL AND state = 'working'").all()) {
     const id = String(row.id);
     const turn = hooks.running(id);
-    if (turn) stop(id, turn.id, "Hub restarted");
+    if (turn) stop(id, turn.id, machineTurnReasons.hubRestarted);
   }
   return {
     refresh, close: unsubscribe,
@@ -149,7 +149,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
     interrupt(id: string, turn: string) {
       const name = active.get(id)?.name;
       if (name) runners.sendChat?.(name, { type: "machine.interrupt", conversation: id, turn });
-      stop(id, turn, "Interrupted");
+      stop(id, turn, machineTurnReasons.interrupted);
     },
     deliver(id: string, input: string, text: string, attachments: Attachment[]) {
       const chat = active.get(id);
@@ -177,7 +177,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
       if (!runners.sendChat?.(machine.name, {
         type: "machine.input", conversation: id, turn, input, ...choice, text, attachments, session,
         context, summary: hooks.summary(id),
-      })) stop(id, turn, "Machine disconnected");
+      })) stop(id, turn, machineTurnReasons.disconnected);
     },
   };
 }

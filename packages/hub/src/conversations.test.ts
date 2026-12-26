@@ -1764,7 +1764,10 @@ describe("topic corrections and archive policy", () => {
     const tidy = createTopicTidy({ database: running.database, clock, conversations: service,
       ticker: (callback) => { tick = callback; return () => {}; } });
     try {
-      expect(service.entries(current.conversation)).toContainEqual(expect.objectContaining({ text: `Topics merged: ${source} → ${destination}.` }));
+      expect(service.entries(current.conversation)).toContainEqual(expect.objectContaining({
+        text: "话题「未命名话题」已合并到「未命名话题」",
+        merged: { source: { topic: source, title: "未命名话题" }, destination: { topic: destination, title: "未命名话题" } },
+      }));
       tick();
       expect(service.entries(current.conversation)).toHaveLength(1);
       expect(service.undoMerge(source, destination).ok).toBe(true);

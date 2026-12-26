@@ -13,6 +13,7 @@ export interface FakeGitHub extends Target {
   readonly repositories: Map<string, FakeIssue[]>;
   readonly jobs: Job[];
   failAfterCreate: number;
+  unreachable: number;
   created: number;
 }
 
@@ -33,6 +34,7 @@ export function fakeGitHub(name = "hub"): FakeGitHub {
     repositories: new Map(),
     jobs: [],
     failAfterCreate: 0,
+    unreachable: 0,
     created: 0,
     run: (job, sink) => {
       fake.jobs.push(job);
@@ -51,6 +53,10 @@ export function fakeGitHub(name = "hub"): FakeGitHub {
       const repository = (create ?? list ?? read)?.[1];
       if (repository === undefined) {
         return answer(1, "", `unknown command ${job.command}\n`);
+      }
+      if (read !== null && fake.unreachable > 0) {
+        fake.unreachable -= 1;
+        return answer(1, "", "error connecting to api.github.com\n");
       }
       const issues = fake.repositories.get(repository);
       if (issues === undefined) {
