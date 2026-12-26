@@ -6228,3 +6228,31 @@ This replaces “Choosing a provider” of 2026-11-17.
 - **Other options** — Ending the turn and putting the message back in the queue, which can run the same commands twice.
   Failing at once and leaving the owner to resend.
   Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
+
+## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
+
+- **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
+  The initiating command and `wait <id>` read that log and return the recorded outcome.
+  On a catchable interruption after stopping services, try to start the current images and record what happened.
+  A shared lock covers the release through pruning and excludes manual rollback.
+  Only an unrecovered switch that still matches the installed and previous revisions can be rolled back by hand.
+  A manual restore requires explicit permission to lose writes since the backup.
+  GitHub compares the two commits before building unless the operator forces a release.
+- **Why** — The worker can lose SSH after stopping the hub and brain.
+  An earlier foreground release could then leave both down, and retrying rollback after a failed build could revert a healthy deployment and its database.
+  The NAS installs archives without Git history.
+- **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
+  A local Git mirror could compare commits offline but would need its own fetch and storage.
+  Looking up the last successful release for rollback could cross a later failure that changed nothing.
+
+## 2026-12-26 — Retry incomplete Compose results and failed builds (#766)
+
+- **Chosen** — Retry a failed or incomplete running-service list twice before failing startup.
+  Retry the build once normally and once with an isolated BuildKit cache for both pnpm installs.
+  Treat all eight named volumes as external and create only missing names.
+- **Why** — One missing line can be transient, while a default service that stays down still needs recovery.
+  A new cache avoids reusing a suspect store without invalidating other builds.
+  Existing volumes have stable names but may lack Compose labels.
+- **Other options** — Ignoring persistent omissions could hide a missing converter.
+  Clearing the shared cache could disrupt another build or rehearsal.
+  Recreating volumes for labels would risk the data they hold.
