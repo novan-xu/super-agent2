@@ -165,6 +165,22 @@ describe("flows API", () => {
     expect((await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {})).status).toBe(409);
   });
 
+  it("creates a pending revision when the content of a discarded one is saved again", async () => {
+    const flow = await create();
+    await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
+    const definition = { title: "Massing v2", graph: graph() };
+    const save = async (basedOn: number) => (await (await call("POST", `/api/flows/${flow.id}/revisions`, { definition, basedOn })).json()) as { flow: FlowDetail; revision: number };
+    expect((await save(1)).revision).toBe(2);
+    await call("POST", `/api/flows/${flow.id}/revisions/2/discard`, {});
+    const again = await save(2);
+    expect(again).toMatchObject({ revision: 3, flow: { pending: 1, latestRevision: 3, completion: "pending" } });
+    expect(again.flow.revisions.map((revision) => revision.state)).toEqual(["confirmed", "discarded", "pending"]);
+    const prompt = hub.database.connection.prepare("SELECT e.prompt FROM conversation_entries e JOIN flow_revisions r ON r.completion_entry = e.id WHERE r.flow = ? AND r.revision = 3").get(flow.id);
+    expect(prompt?.["prompt"]).toContain('Changes since revision 1: {"fields":["title","description"]');
+    expect((await save(3)).revision).toBe(3);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/3/confirm`, {})).status).toBe(200);
+  });
+
   it("exports one revision as a file and imports it back as a proposed revision", async () => {
     const flow = await create();
     const exported = await call("GET", `/api/flows/${flow.id}/revisions/1/export`);

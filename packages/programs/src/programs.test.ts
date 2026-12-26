@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { systemProber } from "./discovery.js";
 import type { OpenOptions, ProgramHandle } from "./program.js";
 import { EventLog, fakeClaudeSource, fakeCodexSource, fakeDshSource, readLog, writeFake } from "./testing/programs.js";
 import { claudeAdapter, claudeEnvironment } from "./claude.js";
@@ -570,4 +571,16 @@ describe("Claude Code through stream-json", () => {
     expect(Object.keys(environment)).not.toContain("ANTHROPIC_BASE_URL");
     expect(Object.keys(environment)).not.toContain("MCP_TIMEOUT");
   });
+});
+
+it("waits until the processes it started have exited", async () => {
+  const prober = systemProber({ cwd: directory, environment: process.env });
+  const output = await prober.capture(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},1000)"], { until: () => true });
+  await prober.settled?.(process.execPath);
+  expect(() => process.kill(Number(output.trim()), 0)).toThrow();
+  let finished = false;
+  const slow = prober.capture(process.execPath, ["-e", "process.stdin.resume();process.stdin.on('end',()=>console.log('done'))"]).then(() => { finished = true; });
+  await prober.settled?.(process.execPath);
+  await slow;
+  expect(finished).toBe(true);
 });

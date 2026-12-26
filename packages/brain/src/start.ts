@@ -6,7 +6,7 @@ import { type BrainConfig, loadBrainConfig } from "./config.js";
 import { createHubLink, type HubLink } from "./link.js";
 import type { ProgramAdapter } from "@super-agent2/programs";
 import { claudeEnvironment, programAdapter, programDefinitions, systemProber, type Prober } from "@super-agent2/programs";
-import { startProgramUpdates } from "./program-update.js";
+import { prepareProgramDirectory, startProgramUpdates, systemProgramUpdateSteps } from "./program-update.js";
 import { join, delimiter } from "node:path";
 import { prepareWorkspace } from "./workspace.js";
 
@@ -39,6 +39,7 @@ export function startBrain(config: BrainConfig, environment: Readonly<Record<str
   const token = readFileSync(config.tokenFile, "utf8").trim();
   prepareWorkspace(config.workspace);
   const programDir = environment.BRAIN_PROGRAM_DIR;
+  if (programDir !== undefined) void prepareProgramDirectory(programDir, report);
   const programEnvironment = programDir === undefined ? environment : { ...environment, PATH: `${join(programDir, "bin")}${delimiter}${environment.PATH ?? ""}` };
   const adapters = new Map<BrainConfig["order"][number], ProgramAdapter>(
     available.map((provider) => [provider, programAdapter(provider, { ...config.providers[provider], environment: programEnvironment, clock })]),
@@ -71,7 +72,7 @@ export function startBrain(config: BrainConfig, environment: Readonly<Record<str
   refresh();
   const timer = setInterval(refresh, 60 * 60 * 1000);
   timer.unref();
-  const stopUpdates = programDir === undefined ? () => undefined : startProgramUpdates(brain, programDir, report, refresh);
+  const stopUpdates = programDir === undefined ? () => undefined : startProgramUpdates(systemProgramUpdateSteps(programDir), report, refresh);
   link.bind({ receive: (message) => brain.receive(message), running: () => brain.running(), status: () => brain.status() });
   link.connect();
   return {

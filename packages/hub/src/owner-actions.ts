@@ -1,5 +1,5 @@
 import {
-  BrainChoice, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
+  BrainChoice, brainModels, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, programAutoUpdatePath, ProgramAutoUpdateChange, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
@@ -30,9 +30,9 @@ const groups = {
   repository_settings: "Link, create, pin, rename, order, refresh, select the GitHub account for, or switch contributor mode of a repository. Contributor mode marks a repository owned by someone else, where the owner works under that project's rules; it cannot change while a ticket of the repository is working or verifying.",
   flow_action: "Create or edit a flow, set its layout or pin order, confirm or discard a pending revision, pause or resume triggers, delete a flow, or start, resume or decide a flow run.",
   module_library: "Configure or refresh the flow module library or promote a node into it.",
-  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, refresh allowance readings, or update worker CLIs and desktop apps. update_programs updates one machine or all, waits up to 45 s and reports each program; busy machines update after their work ends, and quit lists open desktop apps to quit, update and reopen only when the owner asks for that. read_hub_state settings shows the latest update states. auto_update changes the automatic updates of every machine: cli and apps switch them on or off, openApps is idle (quit, update and reopen an open desktop app after idleMinutes without input) or wait (until the app is closed); give only the values to change, and read programAutoUpdate in read_hub_state settings. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
+  hub_settings: "Change hub preferences, the default brain model, model order or machine settings, manage local projects, refresh allowance readings, or update worker CLIs and desktop apps. update_programs updates one machine or all, waits up to 45 s and reports each program; busy machines update after their work ends, and quit lists open desktop apps to quit, update and reopen only when the owner asks for that. read_hub_state settings shows the latest update states. auto_update changes the automatic updates of every machine: cli and apps switch them on or off, openApps is idle (quit, update and reopen an open desktop app after idleMinutes without input) or wait (until the app is closed); give only the values to change, and read programAutoUpdate in read_hub_state settings. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository. brain_default sets one provider's default brain model and effort from those under brain.providers in read_hub_state settings; it applies from the next turn, the turn making the change keeps its current model, and topics with a chosen model keep theirs. brain_order decides which provider the default brain uses.",
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
-  topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project.",
+  topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project. A message sent with brainChoice runs on that brain model, taken from brain.providers in read_hub_state settings; the choice stays on the topic for later turns until a message sends null. machine_engine changes the program of a machine chat listed by read_hub_state machine_chats, and null restores automatic choice.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
   device_action: "Manage inbox sources and browser push subscriptions, or stage and upload attachments.",
   remember_owner: "Add a memory the owner explicitly asks to store directly, with the given scope.",
@@ -68,6 +68,7 @@ const HubState = z.discriminatedUnion("section", [
   z.strictObject({ section: z.literal("run_proposals"), flow: uuid }),
   z.strictObject({ section: z.literal("inbox_sources") }),
   z.strictObject({ section: z.literal("modules") }),
+  z.strictObject({ section: z.literal("machine_chats") }),
 ]);
 type Param = keyof typeof params;
 type PathParams<Path extends string> = Path extends `${string}/:${infer Key}/${infer Rest}`
@@ -97,6 +98,9 @@ const refusal = (status: number, error: string, detail?: object): Reply => ({ st
 const bad = () => refusal(400, "bad_request");
 const missing = () => refusal(404, "not_found");
 const conflict = () => refusal(409, "conflict");
+const explained = (status: 404 | 409, reason: string) =>
+  refusal(status, status === 404 ? "not_found" : "conflict", { reason: reason.slice(0, refusalReasonLength) });
+const unknownTopic = () => explained(404, "There is no topic with this ID.");
 
 function routeTarget(path: string) {
   const names: Param[] = [];
@@ -183,6 +187,14 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   const attachmentChoice = (ids: readonly string[]) => ids.length === 0 ? { ok: true as const, attachments: [] } : attachments?.choose(ids);
   const messageSource = (context: Context) => context.source === "brain" ? { delegated: true }
     : { ownerSession: { subject: context.owner, origin: context.origin } };
+  const brainChoiceRefusal = ({ provider, model, effort }: BrainChoice) => {
+    const state = conversations?.providers()?.providers.find((item) => item.provider === provider);
+    if (state === undefined) return explained(409, `The brain reports no provider ${provider} now.`);
+    const models = brainModels(state);
+    const found = models.find(({ id }) => id === model);
+    if (found === undefined) return explained(409, `The provider ${provider} offers no model "${model}". It offers: ${models.map(({ id }) => id).join(", ")}.`);
+    return explained(409, `The model ${model} does not offer effort "${effort}". ${found.efforts.length === 0 ? "Give an empty effort." : `It offers: ${found.efforts.join(", ")}.`}`);
+  };
   const proof = (context: Context) => context.source === "page" ? context.proof : undefined;
   const turn = (context: Context) => context.source === "brain" ? context.turn : undefined;
   const ticketOutcome = (outcome: StartOutcome) => {
@@ -391,7 +403,10 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   });
   add("hub_settings", "brain_default", "PUT", "/api/brain/default", BrainChoice, (_, given, ctx) => {
     if (settings === undefined) return missing();
-    return ctx.source === "page" && settings.setBrainDefault(given) ? ok(settings.snapshot()) : conflict();
+    if (!settings.setBrainDefault(given)) return brainChoiceRefusal(given);
+    if (ctx.source === "page") return ok(settings.snapshot());
+    const applies = "From the next turn of topics without a chosen model; this turn keeps its current model.";
+    return ok({ applies, ...settings.snapshot() });
   });
   for (const system of ["brain", "worker"] as const) {
     add("hub_settings", `${system}_order`, "PUT", system === "brain" ? "/api/brain/order" : "/api/workers/order", ProviderOrderChange.strict(), (_, given) => {
@@ -568,9 +583,18 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     topicReply(topic, conversations?.undoMerge(topic, input.destination)), topicAccess);
   add("topic_action", "move_message", "POST", "/api/conversations/:topic/move", TopicMove, ({ topic }, input) =>
     topicReply(topic, conversations?.move(input.message, input.destination, topic)), topicAccess);
-  add("topic_action", "machine_engine", "POST", "/api/conversations/:topic/engine", z.strictObject({ engine: MachineEngine.nullable() }), ({ topic }, input, ctx) => {
-    const conversation = ctx.source === "page" && conversations?.switchMachine(topic, input.engine);
-    return conversation ? ok({ conversation }) : conflict();
+  add("topic_action", "machine_engine", "POST", "/api/conversations/:topic/engine", z.strictObject({ engine: MachineEngine.nullable() }), ({ topic }, { engine }) => {
+    const switched = conversations?.switchMachine(topic, engine);
+    if (switched !== undefined) return ok({ conversation: switched });
+    const found = conversations?.get(topic);
+    if (found === undefined) return unknownTopic();
+    const chat = found.machine;
+    if (!chat) return explained(409, "This topic is not a machine chat.");
+    if (!chat.online) return explained(409, `The machine ${chat.name} is offline or does not take chat now.`);
+    if (engine !== null && !chat.engines.includes(engine)) {
+      return explained(409, `The machine ${chat.name} does not offer ${engine} now. It offers: ${chat.engines.join(", ") || "no program"}.`);
+    }
+    return explained(409, "A reply is running in this machine chat; change the program after it ends.");
   }, topicAccess);
   add("topic_action", "interrupt", "POST", "/api/conversations/:topic/interrupt", empty, ({ topic }) => {
     const conversation = conversations?.interrupt(topic);
@@ -586,17 +610,22 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     return entry === undefined ? conflict() : ok({ entry }, 202);
   }, topicAccess);
   const send = async (topic: string | undefined, message: z.output<typeof StreamMessage>, context: Context) => {
-    if (conversations === undefined || (topic !== undefined && conversations.get(topic) === undefined)) return missing();
-    if (message.brainChoice !== undefined && (context.source !== "page"
-      || (message.brainChoice !== null && !brainOffers(conversations.providers()?.providers ?? [], message.brainChoice)))) return conflict();
+    if (conversations === undefined) return missing();
+    if (topic !== undefined && conversations.get(topic) === undefined) return unknownTopic();
+    if (message.brainChoice != null && !brainOffers(conversations.providers()?.providers ?? [], message.brainChoice)) {
+      return brainChoiceRefusal(message.brainChoice);
+    }
     const chosen = attachmentChoice(message.attachments);
-    if (!chosen?.ok) return conflict();
+    if (!chosen?.ok) return explained(409, chosen?.reason ?? "This hub holds no attachments.");
     const source = messageSource(context);
     const result = await conversations.sendOwner(topic === undefined
       ? { ...message, attachments: chosen.attachments, ...source }
       : { id: message.id, conversation: topic, brainChoice: message.brainChoice, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage, flowFocus: message.flowFocus, ...source });
     if (result.ok) return ok(topic === undefined ? result.item : { entry: result.item.entry }, 202);
-    return result.error === "not_found" ? missing() : conflict();
+    if (result.error === "conflict") return explained(409, "A different message was already sent with this ID.");
+    return explained(404, context.source === "brain" && topic !== undefined && conversations.get(topic)?.machine
+      ? "Only the owner can send a message in a machine chat."
+      : "The topic, the quoted message or the proposed destination cannot take this message.");
   };
   add("topic_action", "send_in_topic", "POST", "/api/conversations/:topic/messages", StreamMessage, ({ topic }, input, ctx) => send(topic, input, ctx), topicAccess);
   add("topic_action", "send_to_stream", "POST", streamPath, StreamMessage, (_, input, ctx) => send(undefined, input, ctx), topicAccess);
@@ -707,7 +736,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   });
   definitions.push({
     name: "read_hub_state",
-    description: "Look up settings, flow IDs, flow runs and approvals, run proposals, module library state, or inbox source IDs before acting on the owner's request.",
+    description: "Look up settings, flow IDs, flow runs and approvals, run proposals, module library state, inbox source IDs, or machine chats with their topic IDs and programs before acting on the owner's request.",
     inputSchema: { ...z.toJSONSchema(HubState, { io: "input" }), type: "object" },
   });
   const inspect = (raw: unknown): Reply => {
@@ -721,6 +750,8 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
       case "run_proposals": return flows?.get(query.flow) === undefined || flowProposals === undefined ? missing() : ok({ proposals: flowProposals.list(query.flow) });
       case "inbox_sources": return inbox === undefined || !inboxAvailable() ? missing() : ok({ sources: inbox.list() });
       case "modules": return modules === undefined ? missing() : ok({ library: modules.state() });
+      case "machine_chats": return conversations === undefined ? missing()
+        : ok({ chats: conversations.list().flatMap(({ id, state, machine }) => machine ? [{ topic: id, state, ...machine }] : []) });
     }
   };
   return {

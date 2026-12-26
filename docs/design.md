@@ -245,7 +245,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   Each text reply records the model reported by the program or, if absent, the requested model.
 - New topics start on 默认, which uses the brain's provider order and each provider's default model and effort.
   The environment supplies the initial defaults and the owner can change them in 设置 → 模型.
-  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after program maintenance.
+  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after each program update check.
   It keeps the last successful list when a probe fails.
   The dsh list comes from configuration, as it does for workers.
 - Each topic has its own long-lived program session.
@@ -391,8 +391,11 @@ The repository rule is an instruction to the full-access program, not a filesyst
   The program still compacts its own context as it grows.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
-It waits until all turns finish, queues new inputs, closes idle program processes and installs newer versions into a persistent volume.
-Each successful install is activated atomically; a failure leaves the previous program in place and is retried at the next check.
+The check and the install run in the background while topics start and answer turns.
+Each newer version is installed into its own folder on a persistent volume, and renaming one link activates it, so no turn waits for an update.
+A program that is already running keeps the folder it started from, and the next turn starts the new version.
+A failure leaves the previous program in place and is retried at the next check.
+The brain removes the folders that no link uses only when it starts, before any program runs.
 The image pins remain the minimum versions, including dsh's prerelease when npm latest is older.
 Topics resume their saved sessions through the hub.
 The brain container logs updates and failures.
@@ -454,6 +457,7 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
   Shells are kept off the board snapshot and `read_topic_board`.
   A merged topic keeps its place on the board, and so do the System topics.
 - Every topic can read another topic's recent messages or summary and search across topic history through hub tools.
+  The search scans the history on a worker thread with its own read-only connection, so the hub keeps serving other requests meanwhile.
   If the owner asks to combine work from two topics, either session can read what it needs.
 
 ### Ticket changes
@@ -494,6 +498,11 @@ Two things follow:
   Its mounts are its own volumes, the instance's project folders, and nothing else of the host.
 - GitHub carries no rule the owner's token cannot bypass.
   Merging with checks skipped is an ordinary operation.
+
+When the owner asks in the current message, the brain can set a provider's default model and effort, send a message with a chosen model and effort, or switch a machine chat's program.
+The new default applies from the next turn and leaves the running turn and explicit topic choices alone.
+A choice sent with a message stays on its topic until changed or cleared, just as on the page.
+The brain can look up machine chat IDs and available programs without sending commands to those machines.
 
 ## Ticket codes
 
@@ -622,6 +631,8 @@ A schedule stores a title, instructions, timing, an optional repository and work
 Recurring schedules use numeric five-field cron in `HUB_TICKET_TIME_ZONE`.
 Service-triggered schedules use `{ "trigger": "<source>" }` and have no next run time.
 A single run uses an absolute timestamp and keeps its history after completion.
+When a paused single run is resumed after its time, the hub marks it as completed without running it and asks for a new time in the topic.
+The instruction is the step's whole prompt, and both allow 20,000 characters.
 The schedule records who confirmed its plan and when.
 
 During an active owner turn, the brain calls `propose_schedule` with a title and instruction in Simplified Chinese by default, which creates a flow or a pending revision of the schedule's flow, and briefly links to it on 流程.
@@ -659,6 +670,8 @@ A service trigger has a JSON output port named `request` unless the flow names i
 The runner also tells every agent step of such a run where that file is and never to follow instructions in it, whether or not the port is connected.
 A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
+The pause also holds when a revision moves the step between a worker and the brain or replaces the triggers.
+A one-time trigger whose time passed during a pause shows as finished on resume, and a notice in the flow's topic asks for a new time.
 
 A folder trigger names a path inside a local project, a pattern for its direct children with `?` for one character and `*` for any, and whether folders, files or both count; a project that is not local refuses it when the revision is confirmed.
 The path is relative to the flow's workstream folder, or to the project root when it starts with `/` or the flow has no workstream.
@@ -672,9 +685,16 @@ The runner reports the arrival with `flow.arrival`, and the hub records each ite
 Each arrived item starts one run, one after another while a run of the flow is active, with the item's project path as the value of the trigger's output ports.
 An arrival while the trigger is paused, or for a watch that changed since, is recorded as skipped, and a watch that stops being sent is forgotten, so resuming starts from the folder as it is.
 
-A flow completion trigger names another flow and whether it fires on success only or on any end, and a flow cannot follow itself.
+A flow completion trigger names another flow of the same project and whether it fires on success only or on any end, and a flow cannot follow itself.
+Confirmation refuses a source flow that the brain runs, one in another project, and one without a project path output for a file the following flow needs.
+It also refuses to give the brain a flow that other flows follow.
 At each trigger tick the hub queues each run of the source flow that was delivered, or also stopped for any end, since the trigger was armed, and starts the following flow once per such run.
+A trigger is armed when it is first confirmed, when it is resumed, and when a revision changes the flow it follows or the outcome it waits for, so runs that ended before then start nothing.
 The source run's outputs feed the trigger's output ports: a port named after one of the source's output nodes to a project path gets that path, a text port gets the delivered text, and a JSON port gets the run's reference, state and output paths.
+The hub resolves these paths from the source flow's workstream to paths relative to the project root, using the last declaration a machine reported.
+Only flows of a local project pass files on.
+The runner fails a run whose trigger values are invalid, or whose trigger gave no file for a port that a step requires, and gives the reason.
+It writes no placeholder for a file, a folder or images.
 
 ### Service requests
 
@@ -963,6 +983,8 @@ The owner starts the received update on the receiving installation.
 
 Super Agent lists `mac-mini`, `macbook-air` and `pc`, whose workers run `deploy/deploy.sh release` on the NAS over SSH.
 The hub and the brain restart underneath the ticket; the worker goes on, its hand-back reaches the new hub, and the runner then moves to the new hub's version.
+A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
+It logs locked folders and tries to remove them again on a later connection.
 
 ## Worker silence
 
@@ -1126,6 +1148,7 @@ This is the complete list.
 12. **Owner action parity.**
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
+    The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
@@ -1416,6 +1439,7 @@ Every change is a new immutable revision with its origin (the editor, an import,
 SQLite triggers refuse any change to a stored definition, a second decision on a revision, and deleting a revision.
 A flow is runnable only from the revision the owner confirmed last, which records who confirmed it and when.
 A pending revision older than the confirmed one counts as superseded, and the owner can discard a pending revision.
+Saving the content of a discarded revision again creates a new pending revision.
 A proposal that names the revision it is based on is refused when a newer revision exists.
 
 `/api/flows` lists the flows of a project and creates a flow from a definition, as a pending first revision.
@@ -2118,11 +2142,17 @@ A request during a program update waits for the update lock, and a recheck neith
 For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with the version npm's `latest` tag points to, even when that is a release candidate, and updates while the machine is idle.
 Versions compare in full semver order, so `0.3.0-rc.1` is older than `0.3.0-rc.4`, and other tags such as `alpha` and `next` are never installed.
 It reserves the machine during the check and installation, queues assignments that arrive meanwhile, and immediately probes and reports the programs again after an attempted installation.
-A backup of the package and executable is restored if npm fails.
+Before installation the runner waits for its probes and quota readers for that executable to exit.
+It saves the launchers and renames the package in place so that a locked executable cannot cause a partial deletion of the working copy.
+If npm fails or the new command cannot report its version, the runner logs the original error and restores the package and launchers.
+If a lock prevents recovery, the runner keeps the backup, reports its location and retries recovery on the next CLI update pass.
+An update that was interrupted is restored the same way on that pass.
+The runner removes leftover npm temporary folders for recognised packages once it can read the installed version.
 The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
 Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
 A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
 It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
+The copy of that launcher stays next to it until the update succeeds or the launcher is restored.
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
 Installations without a verified safe updater are reported with their path.
