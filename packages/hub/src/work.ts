@@ -301,6 +301,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   let closed = false;
 
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? AND attempt = ?");
+  const flowRun = connection.prepare("SELECT 1 FROM flow_runs WHERE ticket = ?");
   const selectLatest = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const selectMachines = connection.prepare("SELECT DISTINCT machine FROM ticket_attempts WHERE ticket_id = ?");
   const selectQueued = connection.prepare(
@@ -1326,7 +1327,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     ((): void => {
       id = Number(insertEvent.run(attempt.ticket_id, attempt.attempt, message.seq, message.at, JSON.stringify(event), receivedAt).lastInsertRowid);
       updateSeq.run(message.seq, attempt.ticket_id, attempt.attempt);
-      if (event.kind === "message") {
+      if (event.kind === "message" && event.waiting !== true) {
         messages.delivered(attempt.ticket_id, event.id);
         if (event.from === "brain") options.workerQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
       }
@@ -1536,7 +1537,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         const ticket = tickets.get(attempt.ticket_id);
         const now = attemptOf(attempt.ticket_id, attempt.attempt);
         if (ticket !== undefined && now !== undefined && !isFinal(ticket)) {
-          failed(ticket, now, told.failure, told.reason, told.report);
+          if (event.kind === "failed" && event.flowLimitReached && event.failure === "task-failed" && flowRun.get(ticket.id)) {
+            tickets.stop(ticket.id, { en: event.reason, zh: text("notice.lightTaskFailed") });
+          } else {
+            failed(ticket, now, told.failure, told.reason, told.report);
+          }
         }
       }
       if (handedOver || event.kind === "lane" || event.kind === "finished" || event.kind === "settled" || event.kind === "delivered" || event.kind === "failed" || event.kind === "stopped" || event.kind === "unavailable" || recoveredMark) {

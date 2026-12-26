@@ -32,8 +32,13 @@ export type FailedStep = z.infer<typeof FailedStep>;
 export const VerifiedPipeline = z.object({
   number: z.number().int().positive(),
   url: z.string(),
+  status: z.string().optional(),
 });
 export type VerifiedPipeline = z.infer<typeof VerifiedPipeline>;
+
+export function pipelineNeedsDecision(status: string | undefined): status is "blocked" | "declined" {
+  return status === "blocked" || status === "declined";
+}
 
 export const TicketVerification = z.object({
   head: z.string().nullable(),

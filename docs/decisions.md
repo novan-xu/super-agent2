@@ -350,18 +350,6 @@ Each entry says what was chosen, why, and what the other options were, so it can
 - **Why:** The hub is the one place that survives every restart and sees every provider, so it can hand over exactly what a provider missed.
 - **Other options:** The brain keeping its own state on a volume; giving every provider the whole conversation each time; summarising the conversation for a handover.
 
-## 2026-11-17 — Choosing a provider
-
-- **Chosen:** Each turn starts with the first provider in the configured order that is not known to be out until a later time.
-  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
-  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn and tried again at the next.
-  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
-  When none is left, the turn fails with each provider's reason.
-  Nothing is decided from how long anything takes.
-- **Why:** The issue says the next one answers when the current one is out of allowance or failing, from what the program reports.
-  Trying a failed provider again at the next turn lets the preferred one return without a timer.
-- **Other options:** Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
-
 ## 2026-11-17 — The hub's tools for the brain
 
 - **Chosen:** The hub serves MCP itself at `/brain/mcp`: stateless Streamable HTTP with JSON responses, written by hand (`initialize`, `ping`, `tools/list`, `tools/call`; a notification gets 202 and `GET` gets 405), for protocol versions `2025-11-25` back to `2024-11-05`.
@@ -2266,7 +2254,8 @@ Each entry says what was chosen, why, and what the other options were, so it can
   there is still no limit after which anything is decided or failed, and still nothing is decided from time; the time only decides when the brain is asked to look, and the look decides, as "What a failure is, and what counts as a guided round" still says: a pipeline that never reports is not a failure, and is not counted as one.
 - **Why:** The owner's decision: far beyond the baseline the brain should look at what the problem is without interrupting anyone, and step in only when the look finds one.
   The system's first priority is unattended automation, so a pipeline that never reports (an agent that is off, a step that hangs, a stuck queue, a webhook that never arrived) must not leave a ticket verifying for days with nobody told, and no cap or fixed limit may turn a slow pipeline into a failure.
-- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap); also covering a pipeline that finished not green (`killed`, `blocked`, `declined`), which has ended rather than run long and stays out of this change; also covering a hub that cannot read Woodpecker at all, which the ticket already shows as waiting for Woodpecker.
+- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap).
+  "Telling the brain about every wait that does not end" (2026-12-26) supersedes the exception for halted pipelines and an unreachable Woodpecker service.
 
 ## 2026-11-17 — What is usual for a repository
 
@@ -6115,6 +6104,22 @@ Assuming a valid account from the installed executable could route a job to a si
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
 
+## 2026-12-26 — Telling the brain about every wait that does not end
+
+- **Chosen** — The hub tells the brain about prolonged verification waits using the pipeline overrun threshold and doubling schedule.
+  It measures other waits from their first observation on each hand-in, even if their cause changes, until normal pipeline monitoring resumes.
+  Repository checks use the first-time allowance whether or not a runner has taken the check.
+  The hub reports `blocked` and `declined` immediately and lets the brain use `guide_ticket` within the usual round limit.
+  The ticket stays verifying so that approval or a restart can let verification continue.
+  The hub counts automatic returns by kind and tells the brain from the third occurrence, including conflicts, wave returns and instruction-file returns alongside batch and screenshot problems.
+  It checks the closing pull request against the default branch before reading CI, while CI runs and again before merging.
+  This replaces the exception in "Telling the brain when a pipeline runs far beyond the usual" (2026-11-17).
+- **Why** — A system review found three days of silence during a blocked pipeline, a refused connection and a 401, and six restarts of closing work with no notice.
+  The owner wants the brain to know what is holding up verification without time alone failing a ticket or automatic returns consuming guided rounds.
+- **Other options** — Treating blocked and declined pipelines as failures could stop a ticket at the round cap.
+  Restarting the clock on each error change could hide alternating outages indefinitely.
+  Requiring identical messages could hide repeated returns as commit hashes or missing screenshots change.
+
 ## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
 
 - **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
@@ -6149,6 +6154,28 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
 - **Why** — An hour is the interval the updater already used to accept another attempt.
 - **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-26 — Bound automatic returns and command time in flows (#774)
+
+- **Chosen** — Count automatic returns against each producing agent step across runner restarts and stop the run on its third return.
+  Keep owner rejections outside the count.
+  Give each script and check 30 minutes by default and let the owner change that on the canvas.
+  When either limit is reached, the hub ends the run and posts the reason including the end of the command output.
+- **Why** — A worker can alternate between bad hand-backs, missing artifacts and failed checks indefinitely if each resets the others.
+  Starting another guided attempt would also give an exhausted run a fresh budget.
+  Emulators and long scripts need room to finish, and a hung command can leave children running until the runner kills the tree.
+- **Other options** — One budget for the entire flow would penalize independent steps.
+  A fixed short timeout would prevent legitimate long commands from finishing.
+
+## 2026-12-26 — Keep independent results when a flow step repeats (#774)
+
+- **Chosen** — Keep delivery records by output and invalidate only the producer and its downstream nodes on a return.
+  Preserve the first transfer name and prefix a clashing name with its node identifier.
+  Skip an unexpected trigger failure with a topic notice and continue the pass.
+- **Why** — Replaying independent branches could overwrite an edited file or repeat a side effect.
+  Skipping the failed item prevents it from blocking unrelated flows at every poll.
+- **Other options** — Replaying every later step would preserve the old execution order at the cost of repeating unrelated work.
+  Retrying a broken trigger indefinitely would keep a bad item at the front of its queue.
 
 ## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
 
@@ -6217,6 +6244,30 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
   Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
 - **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
 
+## 2026-12-25 — Choosing a provider, and waiting for one to recover (#783)
+
+This replaces “Choosing a provider” of 2026-11-17.
+
+- **Chosen** — Each turn starts with the first provider in the configured order that is not known to be out until a later time, and the page reports exactly those as unavailable.
+  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
+  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn, stays reported as available and is tried again at the next.
+  Mail review still passes such a provider over until it succeeds again.
+  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
+  When none is left and some provider reported a reset time, the turn stays open and continues by itself at the earliest one, and the topic shows that time.
+  While it waits, the owner can cancel it, resend it with another model or send more words, which join it.
+  A model the owner picks for it is tried even when its provider is marked as out.
+  A waiting turn holds no program slot, does not delay program updates and is ended by a topic merge.
+  When no reset time is known, the turn fails with each provider's reason.
+  Mail review is not kept waiting in this way, and keeps its own retry.
+  Nothing is decided from how long anything takes.
+- **Why** — A message sent while every allowance is used up has to be answered without the owner watching for the reset.
+  Keeping the turn open lets the next provider continue from the work already done without repeating its commands.
+  An ordinary failure says nothing about the next turn, so reporting it as an outage showed the wrong default.
+  A reset time can be for one model only, so the owner's explicit pick is worth a try.
+- **Other options** — Ending the turn and putting the message back in the queue, which can run the same commands twice.
+  Failing at once and leaving the owner to resend.
+  Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
+
 ## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
 
 - **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
@@ -6244,3 +6295,33 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
 - **Other options** — Ignoring persistent omissions could hide a missing converter.
   Clearing the shared cache could disrupt another build or rehearsal.
   Recreating volumes for labels would risk the data they hold.
+
+## 2026-12-26 — Worker messages and file requests survive a turn's end and a dropped link (#781)
+
+This extends "A file for a worker lands outside its worktree, and a message waits for an absent machine" of 2026-11-17.
+
+- **Chosen** — A message counts as delivered only when a program has it.
+  A message the runner holds for the next turn is reported with `waiting`, the hub keeps it as undelivered, and the page marks it as not yet with the worker.
+  The runner reports it again without the mark when the program gets it.
+  A message refused because the turn just ended starts a new turn at once and voids the hand-back check in progress.
+  A message still held when the work ends, or when the runner restarts, comes again from the hub.
+  A message given to a program whose session turns out to be lost is repeated to the fresh session.
+- **Why** — The hub used to mark a held message as delivered, so every ending other than an unavailable provider lost it.
+  An optional field lets a runner and a hub of different versions keep working together during an update or a rollback.
+- **Other options** — Listing the unsent messages in every ending event, as the unavailable event does, which misses a runner that crashes.
+  A new event kind, which a hub that was rolled back would refuse.
+
+- **Chosen** — A file request waits through a disconnect and is sent again from its offset when the link is back.
+  It fails after 5 minutes without an answer on a working link, and time without a link does not count.
+  A stop, a newer attempt and a runner shutdown end it at once, and none of them counts as a failed preparation.
+- **Why** — A hub deployment must not fail an attempt, however long the hub is away, and a hub that never answers must not leave a ticket hanging.
+- **Other options** — Counting the time without a link, which fails attempts during a long outage.
+
+- **Chosen** — Messages keep their order, except that a message whose files take longer than 10 seconds lets later ones pass.
+- **Why** — A stuck file must not block a text message, and a photo followed by a question about it should normally arrive in that order.
+- **Other options** — Never letting a message pass, or fetching all files outside the order, which would put every text before a photo sent just ahead of it.
+
+- **Chosen** — When a runner starts, it removes an incomplete last line from a work's event file and continues the numbering from the line before.
+  When the hub already has later numbers than the file, the runner continues after the hub's.
+- **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
+- **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.

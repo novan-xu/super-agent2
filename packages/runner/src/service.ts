@@ -311,7 +311,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         bound?.send({ type: "check.reply", id: request.id, result: { state: "unavailable", reason: "Android runners do not offer repository checks" } });
       } else checks.receive(request);
     },
-    works: () => ({ held: works.held, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
+    works: () => ({ held: works.held, connected: works.connected, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
     ...(options.connect === undefined ? {} : { connect: options.connect }),
     ...(options.retryDelay === undefined ? {} : { retryDelay: options.retryDelay }),
     onEvent: (event) => {

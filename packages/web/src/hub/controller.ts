@@ -615,14 +615,18 @@ export class PageController {
     return answer.ok;
   }
 
-  async interrupt(): Promise<void> {
-    if (this.opened === null) {
+  async interrupt(conversation = this.opened): Promise<void> {
+    if (conversation === null) {
       return;
     }
-    const answer = await this.options.api.interrupt(this.opened);
+    const answer = await this.options.api.interrupt(conversation);
     if (!answer.ok) {
       this.options.onFailure(answer.error);
     }
+  }
+
+  retryWaiting(conversation: string, choice: BrainChoice): Promise<boolean> {
+    return this.editTopic(() => this.options.api.retryWaiting(conversation, choice));
   }
 
   async answer(key: string, verdict: Verdict): Promise<boolean> {
