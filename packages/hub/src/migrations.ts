@@ -2118,6 +2118,7 @@ export const migrations: readonly Migration[] = [
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
   { version: 120, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
+  { version: 121, sql: "CREATE TABLE work_request_refusals (source TEXT PRIMARY KEY, noticed_at INTEGER NOT NULL, repeats INTEGER NOT NULL) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
