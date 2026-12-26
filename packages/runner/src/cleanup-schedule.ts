@@ -61,7 +61,7 @@ export function createCleanup(options: {
     status = { ...status, running: randomUUID() };
     options.changed();
     try {
-      const targets = await cleanCaches(options.platform, options.system, trigger, at, options.projects(), () => retired);
+      const targets = await cleanCaches(options.platform, options.system, trigger, at, options.projects(), () => retired, options.log);
       const after = await options.system.free().catch(() => null);
       const lowSince = after === null ? status.lowSince : after < threshold ? status.lowSince ?? at : undefined;
       save({ last: { at, before, after, thresholdGiB, trigger, targets }, lowSince });
