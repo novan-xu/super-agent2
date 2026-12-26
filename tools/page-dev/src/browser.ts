@@ -1312,7 +1312,9 @@ async function showToolDetails(page: Page, _width: Width, { longTopic }: LayoutF
   await page.routeWebSocket("**/ws", (route) => {
     const server = route.connectToServer();
     route.onMessage((message) => {
-      if (typeof message === "string" && JSON.parse(message).type === "watch.tool") {
+      const type = typeof message === "string" ? JSON.parse(message).type : null;
+      if (type === "topic.read") return;
+      if (type === "watch.tool") {
         const output = Array.from({ length: 60 }, (_, index) => `✓ sensor-${index + 1} keeps its calibration ${"value ".repeat(index % 30)}`).join("\n");
         route.send(JSON.stringify({ type: "tool", entry: { ...tool, input: JSON.stringify({ command: tool.input, cwd: "/Users/demo/dev/weather-station" }), output } }));
         return;
