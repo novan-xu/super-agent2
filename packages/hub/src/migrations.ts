@@ -2247,6 +2247,11 @@ export const migrations: readonly Migration[] = [
   { version: 134, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
   {
     version: 135,
+    sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
+      WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
+  },
+  {
+    version: 136,
     sql: `
       UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
       WHERE state <> 'merged' AND ticket_id IN (SELECT id FROM tickets WHERE state = 'stopped');

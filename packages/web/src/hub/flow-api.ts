@@ -16,7 +16,7 @@ import {
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import { appPath } from "../parts/app-path.js";
-import { call } from "./api.js";
+import { call, flowApprovalPath } from "./api.js";
 
 const flowPath = (id: string) => `/api/flows/${encodeURIComponent(id)}`;
 const FlowAnswer = z.object({ flow: FlowDetail });
@@ -43,7 +43,7 @@ export const flowApi = {
   exportHref: (id: string, revision: number) => appPath(`${flowPath(id)}/revisions/${revision}/export`),
   runs: (id: string) => call(`${flowPath(id)}/runs`, FlowRunList),
   startRun: (id: string, inputs: FlowRunInputs) => call(`${flowPath(id)}/runs`, z.object({ run: FlowRun.nullable() }), { inputs }),
-  decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
+  decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(flowApprovalPath(ticket, approval), z.object({ run: FlowRun }), decision),
   resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
   proposals: (id: string) => call(`${flowPath(id)}/proposals`, FlowProposalList),
   modules: () => call("/api/modules", ModuleLibraryAnswer),
