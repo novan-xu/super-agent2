@@ -224,6 +224,7 @@ database_level() {
         process.exit(0);
       }
       const database = new DatabaseSync("/data/hub.sqlite");
+      database.exec("PRAGMA busy_timeout = 30000");
       const row = database.prepare("SELECT COALESCE(MAX(version), 0) AS level FROM migrations").get();
       if (mode === "backup") {
         database.exec("VACUUM INTO \x27/backup/hub.sqlite\x27");
@@ -231,6 +232,29 @@ database_level() {
       database.close();
       process.stdout.write(String(row.level));
     ' "$mode" 2> /dev/null
+}
+
+highest_migration() {
+  local image=$1
+  own_name "$image"
+  docker_cli run --rm --name "$project-database" --network none --entrypoint node "$image" -e '
+    import("/app/packages/hub/dist/migrations.js").then(({ migrations }) => {
+      process.stdout.write(String(Math.max(...migrations.map((migration) => migration.version))));
+    });
+  ' 2> /dev/null
+}
+
+adds_no_migration() {
+  local image=$1 target=$2 dir=$3 applied highest
+  applied=$(database_level "$image" "$dir" read) || applied=
+  [ "$applied" != none ] || return 1
+  highest=$(highest_migration "$target") || highest=
+  if ! [[ "$applied" =~ ^[0-9]+$ && "$highest" =~ ^[0-9]+$ ]]; then
+    say "cannot compare the migrations of the database and of the release, so the release is treated as adding one"
+    return 1
+  fi
+  say "the database is at migration $applied and the release goes up to $highest"
+  [ "$highest" -le "$applied" ]
 }
 
 restore_database() {
@@ -305,6 +329,13 @@ healthy() {
   say "the brain is linked to the hub"
 }
 
+stop_services() {
+  services_stopped=yes
+  stopped_since=${stopped_since:-$SECONDS}
+  stopped_until=
+  compose stop brain hub
+}
+
 start_services() {
   local expected=$1 services service running attempt missing
   ensure_volumes || return 1
@@ -347,11 +378,12 @@ start_services() {
 start_installed_services() {
   local expected=$1
   if grep -qE '^[[:space:]]*start-services\)' "$root/deploy.sh"; then
-    bash "$root/deploy.sh" start-services "$expected"
+    bash "$root/deploy.sh" start-services "$expected" || return 1
   else
     say "the installed deploy.sh has no start-services entry point; using this script to start it"
-    start_services "$expected"
+    start_services "$expected" || return 1
   fi
+  stopped_until=$SECONDS
 }
 
 record_set() {
@@ -398,8 +430,21 @@ release_result() {
   esac
 }
 
+report_stopped_time() {
+  local dir=$1 seconds
+  [ -n "${stopped_since:-}" ] || return 0
+  if [ -n "${stopped_until:-}" ]; then
+    seconds=$((stopped_until - stopped_since))
+    record_set "$dir" stopped_seconds "$seconds"
+    say "the hub and brain were stopped for $seconds s"
+  else
+    say "the hub and brain were told to stop $((SECONDS - stopped_since)) s ago and have not passed their checks since"
+  fi
+}
+
 finish() {
   local dir=$1 result=$2 reason=$3
+  report_stopped_time "$dir"
   record_set "$dir" reason "$reason"
   record_set "$dir" ended "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   record_set "$dir" step done
@@ -438,7 +483,9 @@ prune() {
 }
 
 start_running() {
-  start_services "" || true
+  if start_services ""; then
+    stopped_until=$SECONDS
+  fi
 }
 
 install_deploy_files() {
@@ -468,6 +515,16 @@ restore_deploy_files() {
   fi
 }
 
+restore_needed() {
+  local before=$1 after=$2 kind=$3 mode=$4
+  [ -n "$before" ] && [ "$before" != none ] || return 1
+  if [ -z "$after" ]; then
+    [ "$kind" != live ] || [ "$mode" = confirmed ]
+    return
+  fi
+  [ "$after" = none ] || [ "$after" -gt "$before" ]
+}
+
 go_back() {
   local dir=$1 previous=$2 why=$3 mode=$4 image
   record_set "$dir" step rollback
@@ -478,29 +535,30 @@ go_back() {
       return 0
     }
   done
-  services_stopped=yes
-  if ! compose stop brain hub; then
+  if ! stop_services; then
     finish "$dir" unrecovered "$why Could not stop both services safely."
     return 0
   fi
-  local before after database
+  local before after database kind taken="just before the switch"
   before=$(record_get "$dir" backup_level)
+  kind=$(record_get "$dir" backup_kind)
+  [ "$kind" != live ] || taken="while the old hub ran"
   after=$(database_level "$project-hub:previous" "$dir" read || true)
-  if [ -n "$before" ] && [ "$before" != none ] && { [ -z "$after" ] || [ "$after" = none ] || [ "$after" -gt "$before" ]; }; then
-    if [ "$mode" = manual ] || [ ! -s "$dir/hub.sqlite" ]; then
+  if restore_needed "$before" "$after" "$kind" "$mode"; then
+    if [ "$mode" = manual ] || [ ! -s "$dir/hub.sqlite" ] || { [ "$kind" = live ] && [ "$mode" != confirmed ]; }; then
       start_running
       finish "$dir" unrecovered "$why Cannot restore without a backup and permission to discard newer data."
       return 0
     fi
     if restore_database "$project-hub:previous" "$dir"; then
-      database="The database was restored from the backup taken just before the switch (migration $before), because the new hub had left it at ${after:-an unreadable state}; the replaced files are kept in $dir/replaced."
+      database="The database was restored from the backup taken $taken (migration $before), because the new hub had left it at ${after:-an unreadable state}; the replaced files are kept in $dir/replaced."
     else
       start_running
       finish "$dir" unrecovered "$why The database could not be restored from $dir/hub.sqlite."
       return 0
     fi
   else
-    database="The database was kept as it was, since the new hub added no migration to it."
+    database="The database was kept as it was, since the release added no migration to it."
   fi
   say "$database"
   for image in "$project-hub" "$project-brain"; do
@@ -521,7 +579,7 @@ go_back() {
 }
 
 release() {
-  local dir=$1 commit=$2 previous level image
+  local dir=$1 commit=$2 previous level image kind=stopped how="with the hub stopped"
   previous=$(revision_of "$root/src")
   record_set "$dir" previous "$previous"
   record_set "$dir" step compare
@@ -548,29 +606,47 @@ release() {
     return 0
   fi
   record_set "$dir" step backup
-  say "stopping $project-hub and $project-brain to back up the hub's database"
-  services_stopped=yes
-  if ! compose stop brain hub; then
-    start_running
-    finish "$dir" unchanged "Could not stop both services for backup. Nothing was switched."
-    return 0
-  fi
-  record_set "$dir" backup_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if docker_cli image inspect "$project-hub:current" > /dev/null 2>&1; then
     image="$project-hub:current"
   else
     image="$project-hub:$commit"
   fi
+  if adds_no_migration "$image" "$project-hub:$commit" "$dir"; then
+    kind=live
+    how="while the hub ran"
+    say "the release adds no migration; backing up the hub's database while it runs"
+  else
+    say "stopping $project-hub and $project-brain to back up the hub's database"
+    if ! stop_services; then
+      start_running
+      finish "$dir" unchanged "Could not stop both services for backup. Nothing was switched."
+      return 0
+    fi
+  fi
+  record_set "$dir" backup_kind "$kind"
+  record_set "$dir" backup_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if ! level=$(database_level "$image" "$dir" backup); then
-    say "the database could not be backed up; starting the running version again"
-    start_running
     remove_tree "$root/src.next"
-    finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was started again."
+    if [ "$kind" = live ]; then
+      finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was not touched."
+    else
+      say "the database could not be backed up; starting the running version again"
+      start_running
+      finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was started again."
+    fi
     return 0
   fi
   [ ! -f "$dir/hub.sqlite" ] || chmod 0600 "$dir/hub.sqlite"
   record_set "$dir" backup_level "$level"
   say "backed up the hub's database at migration $level to $dir/hub.sqlite"
+  if [ "$kind" = live ]; then
+    say "stopping $project-hub and $project-brain to switch"
+    if ! stop_services; then
+      start_running
+      finish "$dir" unchanged "Could not stop both services for the switch. Nothing was switched."
+      return 0
+    fi
+  fi
   record_set "$dir" step switch
   for image in "$project-hub" "$project-brain"; do
     own_name "$image"
@@ -589,7 +665,7 @@ release() {
   say "starting $project-hub and $project-brain at $commit"
   record_set "$dir" step health
   if start_installed_services "$commit"; then
-    finish "$dir" succeeded "The hub at $commit answers its health check on 127.0.0.1:$hub_port and the brain is linked to it. The hub's database was backed up at migration $level before the switch."
+    finish "$dir" succeeded "The hub at $commit answers its health check on 127.0.0.1:$hub_port and the brain is linked to it. The hub's database was backed up at migration $level $how, before the switch."
     return 0
   fi
   go_back "$dir" "$previous" "The new version $commit did not come up with all its services running and its hub and brain healthy." automatic
@@ -622,6 +698,7 @@ stopped_release() {
     if [ "${services_stopped:-}" = yes ]; then
       say "attempting to restart the current images after interruption"
       if start_services ""; then
+        stopped_until=$SECONDS
         reason="$reason Restarted the current images and verified health."
       else
         reason="$reason Tried to restart the current images but could not verify health."

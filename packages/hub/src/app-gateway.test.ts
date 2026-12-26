@@ -344,7 +344,7 @@ it("saves and revises drafts only in an eligible owner turn", async () => {
   const topic = hub.conversations.create().id;
   const background = startToolTurn(brain, topic);
   const draft = { mailbox: "second@example.com", to: ["person@example.com"], subject: "Draft subject", body: "Draft text" };
-  expect(await listed(hub, background)).not.toContain("mail_draft");
+  expect(await listed(hub, background)).toContain("mail_draft");
   expect(await requestBrainTool(hub, "mail_draft", { ...draft, owner_requested: true }, background)).toMatchObject({ isError: true, text: expect.stringContaining("owner's request") });
   expect(requests("mcpServer/tool/call")).toHaveLength(0);
   brain.receive({ type: "turn.finished", ...background, outcome: "completed", reason: null });
