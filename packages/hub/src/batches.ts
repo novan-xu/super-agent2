@@ -103,7 +103,7 @@ export function createBatches(options: BatchOptions) {
     if (ended(ticket)) return [];
     const next = ticket.waits.filter((wait) => !wait.waived)
       .map((wait) => `${wait.deployment || writes.get(wait.ticket)?.localBuild ? "d" : "t"}:${wait.ticket}`);
-    if (batch?.state === "queued") next.push(`b:${(find.get(batch.repository, batch.urgent, "open") as Batch).code}`);
+    if (batch?.state === "queued") next.push(`b:${(find.get(batch.repository, batch.urgent, "open") as Batch | undefined)!.code}`);
     if (starting && batch?.state === "open" && unstarted(ticket)) next.push(...heldStart(writes, batch.code));
     return next;
   }
