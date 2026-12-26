@@ -104,6 +104,7 @@ export interface RunnersOptions {
   readonly now?: () => number;
   readonly scaffoldMilliseconds?: number;
   readonly recheckMilliseconds?: number;
+  readonly log?: (line: string) => void;
 }
 
 export const programRecheckInterval = 15 * 60 * 1000;
@@ -113,6 +114,14 @@ interface Link {
   readonly connection: RunnerConnection;
   report: MachineReport | undefined;
   readonly load: ReturnType<typeof monitorMachineLoad>;
+}
+
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const where = error.stack?.split("\n").find((line) => line.trim().startsWith("at "))?.trim();
+  const first = error.name === "SyntaxError" || error.name === "ZodError" ? "(details withheld)" : (error.message.split("\n")[0] ?? "");
+  const safe = first.replace(/\b(gh[a-z]_|github_pat_)\w+|\bBearer\s+\S+|\/\/[^/\s]*@/gi, "[withheld]");
+  return `${error.name}: ${safe.length > 300 ? `${safe.slice(0, 300)}...` : safe}${where === undefined ? "" : ` (${where})`}`;
 }
 
 const limitsOf = (settings: MachineLoadSettings): RunnerLimits => ({ type: "limits.set", lowPriority: settings.lowPriority, testWorkerPercent: settings.testWorkerPercent, heavyJobs: settings.heavyJobs });
@@ -149,14 +158,16 @@ export function createRunners(options: RunnersOptions): Runners {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
     if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
   };
-  const tellWork = (body: (link: WorkLink) => void) => {
+  const log = options.log ?? (() => undefined);
+  const tellWork = (machine: string, type: string, tickets: readonly number[], body: (link: WorkLink) => void) => {
     if (work === undefined) {
       return;
     }
     try {
       body(work);
-    } catch {
-      return;
+    } catch (error) {
+      const about = tickets.length === 0 ? "" : `, ticket ${tickets.join(", ")}`;
+      log(`Runner message dropped (machine ${machine}, type ${type}${about}): ${describeError(error)}`);
     }
   };
   const now = options.now ?? Date.now;
@@ -170,8 +181,8 @@ export function createRunners(options: RunnersOptions): Runners {
     for (const listener of listeners) {
       try {
         listener();
-      } catch {
-        continue;
+      } catch (error) {
+        log(`A machine change listener failed: ${describeError(error)}`);
       }
     }
   };
@@ -179,7 +190,7 @@ export function createRunners(options: RunnersOptions): Runners {
   const drop = (link: Link, code: number, reason: string) => {
     if (links.get(link.machine.name) === link) {
       links.delete(link.machine.name);
-      tellWork((bound) => bound.closed(link.machine.name));
+      tellWork(link.machine.name, "disconnect", [], (bound) => bound.closed(link.machine.name));
       stopAllowances(link.machine.name);
     }
     link.connection.close(code, reason);
@@ -201,8 +212,8 @@ export function createRunners(options: RunnersOptions): Runners {
         sweep();
         announce();
       }
-    } catch {
-      return;
+    } catch (error) {
+      log(`Checking for machine registration changes failed: ${describeError(error)}`);
     }
   }, options.pollMilliseconds ?? 1000);
   timer.unref();
@@ -485,7 +496,7 @@ export function createRunners(options: RunnersOptions): Runners {
             }
             if (first) connection.send({ type: "allowance.mode", read: false });
             if (message.type === "hello") {
-              tellWork((bound) => bound.hello(machine.name, message.works));
+              tellWork(machine.name, message.type, message.works.map((item) => item.ticket), (bound) => bound.hello(machine.name, message.works));
             }
             announce();
             return;
@@ -503,15 +514,15 @@ export function createRunners(options: RunnersOptions): Runners {
             return;
           }
           if (message.type === "work.deferred") {
-            tellWork((bound) => bound.deferred?.(machine.name, message));
+            tellWork(machine.name, message.type, [message.ticket], (bound) => bound.deferred?.(machine.name, message));
             return;
           }
           if (message.type === "work.event") {
-            tellWork((bound) => bound.event(machine.name, message));
+            tellWork(machine.name, message.type, [message.ticket], (bound) => bound.event(machine.name, message));
             return;
           }
           if (message.type === "work.file.part") {
-            tellWork((bound) => bound.part(machine.name, message));
+            tellWork(machine.name, message.type, [message.ticket], (bound) => bound.part(machine.name, message));
             finishDisconnect();
             return;
           }
@@ -533,13 +544,13 @@ export function createRunners(options: RunnersOptions): Runners {
             arrivals?.(machine.name, message);
             return;
           }
-          tellWork((bound) => bound.attachment?.(machine.name, message));
+          tellWork(machine.name, message.type, [message.ticket], (bound) => bound.attachment?.(machine.name, message));
         },
         closed: () => {
           if (links.get(machine.name) === link) {
             links.delete(machine.name);
             machines.seen(machine.name);
-            tellWork((bound) => bound.closed(machine.name));
+            tellWork(machine.name, "disconnect", [], (bound) => bound.closed(machine.name));
             stopAllowances(link.machine.name);
             for (const pending of [...scaffolds.values()]) if (pending.name === machine.name) pending.finish();
             for (const pending of [...changes.values()]) if (pending.name === machine.name) pending.finish();

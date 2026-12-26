@@ -2,8 +2,8 @@ import { text } from "@super-agent2/catalog";
 import { pagePath, type PushCategory, type PushPayload, type PushSubscriptionRequest } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
-import { createNotifier, fitsPush, fitted, type Notifier } from "./notifier.js";
-import { createPushSender, type VapidKeys } from "./push.js";
+import { createNotifiedCards, createNotifier, fitsPush, fitted, type Notifier } from "./notifier.js";
+import { createPushSender, type PushWait, type VapidKeys } from "./push.js";
 import { acceptableSubscription, createSubscriptionStore } from "./subscriptions.js";
 import type { Waiting } from "./waiting.js";
 
@@ -33,6 +33,7 @@ export interface PushServiceOptions {
   readonly clock: Clock;
   readonly settings: PushSettings;
   readonly fetch: typeof fetch;
+  readonly wait?: PushWait;
   readonly waiting: Waiting;
   readonly allowed?: (category: PushCategory) => boolean;
 }
@@ -46,10 +47,12 @@ export function createPushService(options: PushServiceOptions): PushService {
     fetch: options.fetch,
     clock: options.clock,
     stopped: stopping.signal,
+    wait: options.wait,
   });
   const allowed = (category: PushCategory) => options.allowed?.(category) ?? true;
   const notifier: Notifier = createNotifier({
     waiting: options.waiting,
+    notified: createNotifiedCards(options.database),
     store,
     sender,
     vapidKey: options.settings.publicKey,

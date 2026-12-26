@@ -590,6 +590,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         </div>
         {detail === null ? null : <div className="flows-status" role="status">
           {unknownProject ? <span className="z-badge z-badge-variant-warning-light">{text("flows.sync.unknown", { project: detail.project ?? "" })}</span> : null}
+          {detail.sync?.refusal === undefined ? null : <span className="flows-sync-refused">{text("flows.sync.notReceived", { reason: detail.sync.refusal })}</span>}
           {completion ? <span className="flows-completion z-badge z-badge-variant-warning-light">{text(completion === "pending" ? "flows.completing" : "flows.completionReview")}</span>
             : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: pending.conflict ? text("flows.sync.conflict", { peer: pending.peer ?? "" }) : pending.peer ?? text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>

@@ -179,7 +179,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
   const mergeTickets = connection.prepare("UPDATE tickets SET conversation_id = ? WHERE conversation_id = ? RETURNING id");
   const mergeCommands = connection.prepare("UPDATE brain_commands SET conversation_id = ? WHERE conversation_id = ?");
   const discardVersions = connection.prepare("DELETE FROM topic_ticket_versions WHERE conversation_id IN (?, ?)");
-  const mergeSource = connection.prepare("UPDATE conversations SET merged_into = ?, topic_state = 'archived', updated_at = ? WHERE id = ?");
+  const mergeSource = connection.prepare("UPDATE conversations SET merged_into = ?, topic_state = 'archived', archived_at = ?, updated_at = ? WHERE id = ?");
   const mergeDestination = connection.prepare(`
     UPDATE conversations AS c SET updated_at = ?,
       activity_at = max(activity_at, (SELECT activity_at FROM conversations WHERE id = ?)),
@@ -222,7 +222,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
     mergeCommands.run(destination, source);
     const tickets = mergeTickets.all(destination, source);
     discardVersions.run(source, destination);
-    mergeSource.run(destination, now, source);
+    mergeSource.run(destination, now, now, source);
     mergeDestination.run(now, source, destination);
     return tickets;
   };
