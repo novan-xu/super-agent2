@@ -5933,6 +5933,35 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — The seed's topic board keeps to current topics (#788)
+
+- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
+  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
+  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
+  Merging a topic that was already archived dates its archive from the merge.
+  The per-turn board changes are unfiltered.
+- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
+  A handover left an archived topic on it under the owner's whole sentence.
+  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
+- **Other options** — A count limit would drop active topics.
+  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
+  Deleting shells or adding a column for them needs a data change that a query condition avoids.
+
+## 2026-12-25 — Service requests to worker-run flows (#794)
+
+- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
+- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
+- **Other options** — Require the owner to add a port and connect it in each flow.
+
+- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
+  Changing or pausing the flow drops them, as it does for schedules.
+- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
+- **Other options** — One run per request, or a larger input that only updated runners accept.
+
+- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
+- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
+- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
 ## 2026-12-25 — Runners send update reasons as codes, and the page translates them (#803)
 
 - **Chosen** — Every sentence the runner writes about a program update is a code with values in `reasonParts`, including errors thrown during an installation and the parts of a combined reason.
