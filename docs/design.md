@@ -245,7 +245,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   Each text reply records the model reported by the program or, if absent, the requested model.
 - New topics start on 默认, which uses the brain's provider order and each provider's default model and effort.
   The environment supplies the initial defaults and the owner can change them in 设置 → 模型.
-  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after program maintenance.
+  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after each program update check.
   It keeps the last successful list when a probe fails.
   The dsh list comes from configuration, as it does for workers.
 - Each topic has its own long-lived program session.
@@ -391,8 +391,11 @@ The repository rule is an instruction to the full-access program, not a filesyst
   The program still compacts its own context as it grows.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
-It waits until all turns finish, queues new inputs, closes idle program processes and installs newer versions into a persistent volume.
-Each successful install is activated atomically; a failure leaves the previous program in place and is retried at the next check.
+The check and the install run in the background while topics start and answer turns.
+Each newer version is installed into its own folder on a persistent volume, and renaming one link activates it, so no turn waits for an update.
+A program that is already running keeps the folder it started from, and the next turn starts the new version.
+A failure leaves the previous program in place and is retried at the next check.
+The brain removes the folders that no link uses only when it starts, before any program runs.
 The image pins remain the minimum versions, including dsh's prerelease when npm latest is older.
 Topics resume their saved sessions through the hub.
 The brain container logs updates and failures.
@@ -494,6 +497,11 @@ Two things follow:
   Its mounts are its own volumes, the instance's project folders, and nothing else of the host.
 - GitHub carries no rule the owner's token cannot bypass.
   Merging with checks skipped is an ordinary operation.
+
+When the owner asks in the current message, the brain can set a provider's default model and effort, send a message with a chosen model and effort, or switch a machine chat's program.
+The new default applies from the next turn and leaves the running turn and explicit topic choices alone.
+A choice sent with a message stays on its topic until changed or cleared, just as on the page.
+The brain can look up machine chat IDs and available programs without sending commands to those machines.
 
 ## Ticket codes
 
@@ -1143,6 +1151,7 @@ This is the complete list.
 12. **Owner action parity.**
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
+    The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
