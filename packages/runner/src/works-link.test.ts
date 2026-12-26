@@ -13,7 +13,7 @@ const material = { name: "note.txt", source: "attached by the owner", text: null
 function clock() {
   const timers = new Set<{ readonly milliseconds: number; readonly run: () => void }>();
   return {
-    after: (milliseconds: number, run: () => void) => {
+    schedule: (milliseconds: number, run: () => void) => {
       const timer = { milliseconds, run };
       timers.add(timer);
       return () => void timers.delete(timer);
@@ -151,7 +151,7 @@ describe("file requests over a link that drops", () => {
 
   it("counts the time limit only while linked, and then fails with the reason", async () => {
     const time = clock();
-    const works = start({ after: time.after });
+    const works = start({ schedule: time.schedule });
     works.receive({ type: "work.task", task: writingTask(65, { materials: [material] }) });
     await asks(1);
     expect(time.count(partLimitMilliseconds)).toBe(1);
@@ -164,7 +164,7 @@ describe("file requests over a link that drops", () => {
 
   it("lets the next message pass one whose file is stuck, and gives the stuck one when its file is there", async () => {
     const time = clock();
-    const works = start({ after: time.after });
+    const works = start({ schedule: time.schedule });
     works.receive({ type: "work.start", task: task(66) });
     const handle = await programs.prompted(1);
     works.receive({ type: "work.message", ticket: 66, attempt: 1, id: "m-file", from: "owner", text: "Read this", attachments: [note] });

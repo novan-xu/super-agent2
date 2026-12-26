@@ -18,6 +18,7 @@ import {
   writeRootsVariable,
   type WriteBoundary,
   toolTargets,
+  type Termination,
 } from "@super-agent2/programs";
 import {
   LaneHandback,
@@ -76,7 +77,7 @@ import {
   takeoverText,
   taskResumeText,
 } from "./brief.js";
-import { createGit, type Git, type ProcessRunner, runProcess } from "./git.js";
+import { createGit, type Git, InterruptedError, limitProcesses, type ProcessRunner, processLimits, runProcess, type Schedule, systemSchedule } from "./git.js";
 import type { HeavyJobs } from "./heavy-jobs.js";
 import { type Identity, readIdentity, shimFolder, withoutCredentials, workerEnvironment, writeGhShims } from "./identity.js";
 import { type BranchPullReader, checkHandback, type ClosedIssueReader, type PullRequestReader, readBranchPullWith, readClosedIssuesWith, readPullRequestWith } from "./handback.js";
@@ -98,6 +99,7 @@ import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpected
 import { compareWithInventory, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
 import { type AdoptionPlace, antigravityTaskPaths, checkTaskHandback, clearOutput, inputFolder, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
+import { type DamagedWork, describeDamage, readDamagedWork, rememberLocalRun } from "./damaged-work.js";
 import { type CheckOptions, type CommandRunner, defaultCommandRunner, projectCheck } from "./local-project-check.js";
 
 export type WorkMessage = Extract<
@@ -152,7 +154,8 @@ export interface WorksOptions {
   readonly probeTimeout?: number;
   readonly probeSandbox?: SandboxProbe;
   readonly deleteTree?: (path: string) => Promise<void>;
-  readonly after?: (milliseconds: number, run: () => void) => () => void;
+  readonly schedule?: Schedule;
+  readonly termination?: Termination;
 }
 
 export interface Works {
@@ -202,12 +205,6 @@ const emptyTurnLimit = 3;
 
 export const partLimitMilliseconds = 5 * 60_000;
 export const overtakeMilliseconds = 10_000;
-
-const timerAfter = (milliseconds: number, run: () => void): (() => void) => {
-  const timer = setTimeout(run, milliseconds);
-  timer.unref();
-  return () => clearTimeout(timer);
-};
 
 const HandbackProgress = z.object({
   head: z.string().nullable(),
@@ -277,6 +274,15 @@ interface Asked {
   readonly reject: (error: Error) => void;
 }
 
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 function fileToolTargets(name: string, input: string): string[] {
   try {
     const args = JSON.parse(input);
@@ -315,6 +321,8 @@ interface Work {
   ran: boolean;
   freshTried: boolean;
   stopping: boolean;
+  abort: AbortController;
+  interrupted: boolean;
   pid: number | undefined;
   boundary?: WriteBoundary;
 }
@@ -325,7 +333,8 @@ export function createWorks(options: WorksOptions): Works {
   const acquirePen = createPenGate(options.pen ?? (() => systemPen(options.environment)), options.environment.SUPERAGENT2_PEN_AUTO_UPDATE !== "0");
   const adapters = options.adapters ?? defaultAdapters;
   const find = options.findProgram ?? ((executable: string) => findExecutable(executable, options.environment, process.platform));
-  const run = options.run ?? runProcess;
+  const schedule = options.schedule ?? systemSchedule;
+  const run = limitProcesses(options.run ?? runProcess, schedule, log);
   const probeSandbox = options.probeSandbox ?? cachedSandboxProbe(options.home, run);
   const remote = options.remote ?? gitHubRemote;
   const removals = createRemovals(options.home, options.deleteTree);
@@ -342,9 +351,9 @@ export function createWorks(options: WorksOptions): Works {
   const readClosedIssues = options.readClosedIssues ?? readClosedIssuesWith(run, gh);
   const readBranchPull = options.readBranchPull ?? readBranchPullWith(run, gh);
   const works = new Map<number, Work>();
+  const damaged = new Map<number, DamagedWork>();
   const asked = new Map<string, Asked>();
   const tasks = new Map<Promise<void>, number>();
-  const after = options.after ?? timerAfter;
   let closing = false;
   let linked = true;
 
@@ -438,21 +447,40 @@ export function createWorks(options: WorksOptions): Works {
       return;
     }
     for (const name of readdirSync(folder)) {
+      const file = join(folder, name, "work.json");
+      if (!existsSync(file)) continue;
       try {
-        const record = WorkRecord.parse(JSON.parse(readFileSync(join(folder, name, "work.json"), "utf8")));
+        const record = WorkRecord.parse(JSON.parse(readFileSync(file, "utf8")));
         const folderOf = record.folder ?? record.ticket;
         const fallback = record.kind === "task" ? taskPaths(options.home, record.ticket, record.repository === "" ? null : record.repository, folderOf) : workPaths(options.home, record.repository, record.ticket, folderOf);
         const located = useLocation(fallback, record.workspace);
         const paths = record.kind === "task" && record.engine === "antigravity" ? antigravityTaskPaths(located, record.ticket) : located;
         works.set(record.ticket, blank(record, paths));
-      } catch {
-        continue;
+      } catch (error) {
+        const ticket = /^t([1-9]\d*)$/.exec(name)?.[1];
+        log(`Could not read the work record ${file}${ticket === undefined ? "" : ` of ticket ${ticket}`}: ${describeDamage(error)}`);
+        if (ticket !== undefined) damaged.set(Number(ticket), readDamagedWork(join(folder, name), Number(ticket)));
+      }
+    }
+  };
+
+  const rememberLocalRuns = () => {
+    for (const { record, paths } of works.values()) {
+      if (record.local === null) continue;
+      try {
+        rememberLocalRun(paths.folder, { root: record.local.root, holder: record.folder ?? record.ticket });
+      } catch (error) {
+        log(`Could not record the local run of ticket ${record.ticket}: ${messageOf(error)}`);
       }
     }
   };
 
   const blank = (record: WorkRecord, paths: WorkPaths): Work => {
-    repairEvents(paths, record.attempt);
+    try {
+      repairEvents(paths, record.attempt);
+    } catch (error) {
+      log(`Could not repair the event file of ticket ${record.ticket}: ${messageOf(error)}`);
+    }
     return {
       record,
       paths,
@@ -472,6 +500,8 @@ export function createWorks(options: WorksOptions): Works {
       ran: false,
       freshTried: false,
       stopping: false,
+      abort: new AbortController(),
+      interrupted: false,
       pid: undefined,
     };
   };
@@ -536,14 +566,14 @@ export function createWorks(options: WorksOptions): Works {
   const credentialedOf = (assignment: TaskAssignment): Credentialed | undefined =>
     assignment.checkout === null ? undefined : { environment: assignment.environment, account: assignment.checkout.account };
 
-  const learnIdentity = async (task: Credentialed) => {
+  const learnIdentity = async (task: Credentialed, signal: AbortSignal) => {
     if (identities.get(task.account) !== undefined) {
       return;
     }
-    identities.set(task.account, await readIdentity(run, gh, environmentOf(task), options.home));
+    identities.set(task.account, await readIdentity((command, args, given) => run(command, args, { ...given, signal }), gh, environmentOf(task), options.home));
   };
 
-  const gitFor = (task: Credentialed, shared = false): Git => createGit(run, environmentOf(task, shared), find("git") ?? "git");
+  const gitFor = (task: Credentialed, shared = false, signal?: AbortSignal): Git => createGit(run, environmentOf(task, shared), find("git") ?? "git", signal);
 
   const adoptionPlace = (work: Work, assignment: TaskAssignment): AdoptionPlace | undefined => {
     const target = assignment.adoption;
@@ -571,10 +601,13 @@ export function createWorks(options: WorksOptions): Works {
   });
 
   const preparing = async <T>(work: Work, action: () => Promise<T>): Promise<T> => {
-    const pending = withRepository(work.record.repository, action);
+    const pending = withRepository(work.record.repository, action, work.abort.signal);
     work.preparing = pending;
     try {
       return await pending;
+    } catch (error) {
+      if (error instanceof InterruptedError) work.interrupted = true;
+      throw error;
     } finally {
       work.preparing = undefined;
     }
@@ -593,7 +626,8 @@ export function createWorks(options: WorksOptions): Works {
       await handle.close().catch(() => undefined);
     }
     if (work.pid !== undefined) {
-      options.ledger?.remove(work.pid);
+      if (processAlive(work.pid)) log(`Process ${work.pid} of ticket ${work.record.ticket} did not end; it stays recorded for the next cleanup`);
+      else options.ledger?.remove(work.pid);
       work.pid = undefined;
     }
   };
@@ -721,6 +755,7 @@ export function createWorks(options: WorksOptions): Works {
     repository: task.repository,
     environment: environmentOf(task, work.paths.shared),
     cwd: work.paths.worktree,
+    signal: work.abort.signal,
     outstanding: task.issues.filter((issue) => !task.merged?.includes(issue.number)).map((issue) => issue.number),
   });
 
@@ -853,8 +888,13 @@ export function createWorks(options: WorksOptions): Works {
       return null;
     }
     const ref = work.task === undefined || work.task.contributor !== undefined ? "HEAD" : `refs/heads/${work.task.branch}`;
-    const result = await gitFor(credentialed, work.paths.shared).run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], work.paths.worktree);
-    return result.code === 0 ? result.stdout.trim() : null;
+    try {
+      const result = await gitFor(credentialed, work.paths.shared).run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], work.paths.worktree);
+      return result.code === 0 ? result.stdout.trim() : null;
+    } catch (error) {
+      log(`Could not read the head of ticket ${work.record.ticket}: ${messageOf(error)}`);
+      return null;
+    }
   };
 
   const initializeHandbackProgress = async (work: Work) => {
@@ -1287,6 +1327,7 @@ export function createWorks(options: WorksOptions): Works {
       codexConfig: workerCodexConfig,
       processTree: true,
       log,
+      ...(options.termination === undefined ? {} : { termination: options.termination }),
     });
     const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), ...(boundary === undefined ? {} : { boundary }), workspace: work.record.kind === "task" && task.engine === "antigravity" && work.record.local === null ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
     work.handle = handle;
@@ -1406,14 +1447,14 @@ export function createWorks(options: WorksOptions): Works {
 
   const begin = async (work: Work, task: WorkTask) => {
     emit(work, { kind: "phase", phase: "preparing", detail: `Preparing ${task.repository} on branch ${task.branch}` });
-    await learnIdentity(task).catch(() => undefined);
+    await learnIdentity(task, work.abort.signal).catch(() => undefined);
     if (work.stopping) return;
-    const git = gitFor(task, work.paths.shared);
+    const git = gitFor(task, work.paths.shared, work.abort.signal);
     let prepared;
     try {
       prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, removals, task.integrationBranch));
     } catch (error) {
-      await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
+      if (!work.stopping) await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;
     }
     if (work.task !== task || work.stopping) {
@@ -1552,7 +1593,16 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await openLocalRun({ target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }), ...(task.flow === undefined ? {} : { sources: flowSources(task.flow.definition) }) });
+    const precheck = async () => {
+      const limit = new AbortController();
+      const cancel = schedule(processLimits.check, () => limit.abort());
+      try {
+        return await projectCheck(target.path, { ...checkOptions, signal: AbortSignal.any([work.abort.signal, limit.signal]) });
+      } finally {
+        cancel();
+      }
+    };
+    const opened = await openLocalRun({ target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck, ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }), ...(task.flow === undefined ? {} : { sources: flowSources(task.flow.definition) }) });
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
@@ -1562,6 +1612,7 @@ ${output}` },
     work.paths = task.engine === "antigravity" ? antigravityTaskPaths(located, task.ticket) : located;
     work.record = { ...work.record, local: opened.state, workspace: locationOf(work.paths) };
     save(work);
+    rememberLocalRun(work.paths.folder, { root: opened.state.root, holder: localHolder(work) });
     const { state } = opened;
     return `${opened.resumed ? "Continued" : "Started"} the run ${state.run} in ${state.root}`;
   };
@@ -1614,10 +1665,10 @@ ${output}` },
       details.push(`Prepared the ${target === undefined ? "scratch" : "run"} folder ${scratchFolder(work.paths)} with ${task.materials.length} material(s)`);
       const credentialed = credentialedOf(task);
       if (task.checkout !== null && credentialed !== undefined) {
-        await learnIdentity(credentialed).catch(() => undefined);
+        await learnIdentity(credentialed, work.abort.signal).catch(() => undefined);
         if (work.stopping) return;
         const wanted = task.checkout;
-        const checkout = await preparing(work, () => prepareCheckout(gitFor(credentialed, work.paths.shared), remote, wanted, work.paths, removals));
+        const checkout = await preparing(work, () => prepareCheckout(gitFor(credentialed, work.paths.shared, work.abort.signal), remote, wanted, work.paths, removals));
         if (work.assignment !== task || work.stopping) {
           return;
         }
@@ -1637,8 +1688,7 @@ ${output}` },
         }
       }
     } catch (error) {
-      if (work.assignment !== task || work.stopping) return;
-      await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
+      if (!work.stopping) await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;
     }
     if (work.assignment !== task || work.stopping) {
@@ -1695,6 +1745,7 @@ ${output}` },
     }
     if (existing?.live === true) {
       existing.stopping = true;
+      existing.abort.abort();
       existing.buildAbort?.abort();
       existing.penAbort?.abort();
       existing.generation += 1;
@@ -1748,6 +1799,7 @@ ${output}` },
       local: existing === undefined ? null : existing.record.local,
       ended: false,
     };
+    damaged.delete(task.ticket);
     const work = blank(record, paths);
     work.live = true;
     if ("code" in given) {
@@ -1781,7 +1833,7 @@ ${output}` },
             const scratch = taskFolderInProjects(projects, folderOf);
             work.paths = { ...paths, worktree: scratch, scratch };
           } else {
-            const git = gitFor(credentialed, true);
+            const git = gitFor(credentialed, true, work.abort.signal);
             const clone = location && await requiredCheckout(git, location);
             if (storage.projectsDir === undefined) mkdirSync(projects, { recursive: true });
             work.paths = await pathsInProjects(git, remote, projects, repository, folderOf, paths, clone);
@@ -1810,12 +1862,18 @@ ${output}` },
       if (!work.stopping) await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;
     }
-    if ("code" in given) {
-      await begin(work, given.code);
-    } else if (given.assignment.localBuild === true) {
-      await buildLocal(work, given.assignment);
-    } else {
-      await beginTask(work, given.assignment);
+    try {
+      if ("code" in given) {
+        await begin(work, given.code);
+      } else if (given.assignment.localBuild === true) {
+        await buildLocal(work, given.assignment);
+      } else {
+        await beginTask(work, given.assignment);
+      }
+    } catch (error) {
+      if (work.stopping) return;
+      log(`Ticket ${work.record.ticket} could not be started: ${messageOf(error)}`);
+      await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
     }
   };
 
@@ -1884,7 +1942,7 @@ ${output}` },
   const askPart = (key: string, entry: Asked) => {
     if (!linked) return;
     entry.cancel();
-    entry.cancel = after(partLimitMilliseconds, () =>
+    entry.cancel = schedule(partLimitMilliseconds, () =>
       takeAsked(key)?.reject(new Error(`The hub sent nothing for ${partLimitMilliseconds / 60_000} minutes after it was asked for an attachment`)));
     try {
       options.send(entry.request);
@@ -2042,7 +2100,7 @@ ${output}` },
     const collecting = collectFiles(work, incoming);
     let cancel = () => undefined as void;
     const overtaken = new Promise<"overtaken">((resolve) => {
-      if ((incoming.attachments ?? []).length > 0) cancel = after(overtakeMilliseconds, () => resolve("overtaken"));
+      if ((incoming.attachments ?? []).length > 0) cancel = schedule(overtakeMilliseconds, () => resolve("overtaken"));
     });
     const files = await Promise.race([collecting, overtaken]);
     cancel();
@@ -2070,6 +2128,7 @@ ${output}` },
   const stop = async (ticket: number, keep: boolean, remove: boolean, reportCleanup: boolean) => {
     const work = works.get(ticket);
     if (work === undefined) {
+      dropDamaged(ticket, remove);
       return;
     }
     if (work.record.ownerStopSeq && !work.record.ended) {
@@ -2078,6 +2137,7 @@ ${output}` },
     const task = work.task;
     const open = !work.record.ended;
     work.stopping = true;
+    work.abort.abort();
     work.buildAbort?.abort();
     work.penAbort?.abort();
     work.generation += 1;
@@ -2093,7 +2153,11 @@ ${output}` },
       emit(work, { kind: "phase", phase: "saving", detail: "Saving the work on the branch" });
       const pushTo = work.paths.shared ? remote(task.repository) : "origin";
       const branch = task.contributor === undefined ? work.record.branch : await workingBranch(work, task).catch(() => task.branch);
-      saved = task.contributor !== undefined && task.contributor.pullRequest === null && branch === task.branch
+      const unready = work.interrupted && task.contributor === undefined
+        && await currentBranch(gitFor(task, work.paths.shared), work.paths.worktree).catch(() => undefined) !== branch;
+      saved = unready
+        ? { saved: false, detail: "Stopped before the folder was on the branch, so nothing was pushed" }
+        : task.contributor !== undefined && task.contributor.pullRequest === null && branch === task.branch
         ? { saved: false, detail: "Left the work in the folder: the contributor branch has not been named under the repository's convention yet, so nothing was pushed" }
         : await saveWork(gitFor(task, work.paths.shared), branch, work.paths, pushTo).catch((error: unknown) => ({ saved: false, detail: messageOf(error) }));
     }
@@ -2161,6 +2225,37 @@ ${output}` },
     changed();
   };
 
+  const dropDamaged = (ticket: number, remove: boolean) => {
+    const broken = damaged.get(ticket);
+    if (broken === undefined) return;
+    if (!remove) {
+      log(`The work record of ticket ${ticket} is damaged, so there is nothing to stop or save in ${broken.folder}`);
+      return;
+    }
+    const local = broken.local;
+    if (local !== undefined && ![...works.values()].some((other) => other.live && other.record.local?.root === local.root && localHolder(other) === local.holder)) {
+      try {
+        if (releaseLocalRun(local.root, local.holder)) log(`Released the run lock held by ticket ${ticket} at ${local.root}`);
+      } catch (error) {
+        log(`Could not release the run lock at ${local.root}: ${messageOf(error)}`);
+        return;
+      }
+    }
+    if (broken.unfinishedAdoption) {
+      log(`Kept ${broken.folder} of ticket ${ticket}: it holds the move log of an unfinished adoption`);
+      return;
+    }
+    try {
+      rmSync(broken.folder, { recursive: true, force: true });
+    } catch (error) {
+      log(`Could not delete ${broken.folder} of ticket ${ticket}: ${messageOf(error)}`);
+      return;
+    }
+    damaged.delete(ticket);
+    log(`Deleted ${broken.folder} of ticket ${ticket}, whose work record was damaged; a worktree it may have had was left in place`);
+    changed();
+  };
+
   const jobId = (work: Work) => `${work.record.ticket}:${work.record.attempt}`;
   const ownerReason = "Stopped by the owner on the phone to use it locally";
   const finishOwnerStop = async (work: Work) => {
@@ -2184,6 +2279,7 @@ ${output}` },
     save(work);
     work.stopping = true;
     work.generation++;
+    work.abort.abort();
     work.buildAbort?.abort();
     work.penAbort?.abort();
     abandonParts(work, ownerReason);
@@ -2197,6 +2293,7 @@ ${output}` },
   };
 
   load();
+  rememberLocalRuns();
   for (const work of works.values()) {
     if (!work.record.ownerStopSeq || work.record.ended) continue;
     work.live = true;
@@ -2270,6 +2367,7 @@ ${output}` },
       closing = true;
       for (const work of works.values()) {
         work.stopping = true;
+        work.abort.abort();
         work.buildAbort?.abort();
         work.penAbort?.abort();
         work.generation += 1;

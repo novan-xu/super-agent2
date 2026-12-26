@@ -7,8 +7,10 @@ export const tokenVariable = "SUPERAGENT2_GITHUB_AUTH";
 
 export const credentialHelper = `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$${tokenVariable}"; }; f`;
 
+export const lowSpeed = { bytesPerSecond: 1, seconds: 120 } as const;
+
 export function gitConfigParameters(shared = false, allowHooks = false): string {
-  const entries = ["credential.helper=", `credential.https://github.com.helper=${credentialHelper}`];
+  const entries = ["credential.helper=", `credential.https://github.com.helper=${credentialHelper}`, `http.lowSpeedLimit=${lowSpeed.bytesPerSecond}`, `http.lowSpeedTime=${lowSpeed.seconds}`];
   if (shared) {
     if (!allowHooks) entries.push("core.hooksPath=/dev/null");
     entries.push("push.autoSetupRemote=false");

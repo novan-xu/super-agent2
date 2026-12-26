@@ -452,6 +452,8 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     env: { ...settings.environment, ...(tools === null ? {} : { [toolTokenVariable]: tools.token }), ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [extraMcpVariable(index), server.token])) },
     onMessage: (message) => rpc?.handle(message),
     tree: settings.processTree === true,
+    termination: settings.termination,
+    log: settings.log,
   });
   rpc = createRpc({ write: (message) => child.write(message), jsonrpc: false, onNotification, onRequest });
   const client = rpc;
