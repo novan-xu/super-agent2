@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused } from "./flows.js";
-import type { FlowRuns } from "./flow-runs.js";
+import { type FlowRuns, listedRuns } from "./flow-runs.js";
 import { intervalTicker, type Ticker } from "./verification.js";
 
 const TriggerRow = z.object({ flow: z.string(), node: z.string(), state: FlowTriggerState, next_at: z.number().int().nullable(), pending_at: z.number().int().nullable(), armed_at: z.number().int().nullable() });
@@ -92,7 +92,6 @@ export function createFlowTriggers({ database, clock, runs, definition, latest =
   const deleteFlow = connection.prepare("DELETE FROM flow_triggers WHERE flow = ?");
   const insert = connection.prepare("INSERT INTO flow_triggers (flow, node, state, next_at, pending_at, armed_at) VALUES (?, ?, ?, ?, NULL, ?)");
   const insertItem = connection.prepare("INSERT OR IGNORE INTO flow_trigger_items (flow, node, item, state, inputs, ticket, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)");
-  const knownItem = connection.prepare("SELECT 1 FROM flow_trigger_items WHERE flow = ? AND node = ? AND item = ?");
   const queuedItems = connection.prepare("SELECT * FROM flow_trigger_items WHERE state = 'queued' AND item NOT LIKE '/request/%' ORDER BY created_at, rowid");
   const queuedRequests = connection.prepare("SELECT node, inputs FROM flow_trigger_items WHERE flow = ? AND state = 'queued' AND item LIKE '/request/%' ORDER BY created_at, rowid");
   const dropRequests = connection.prepare("DELETE FROM flow_trigger_items WHERE flow = ? AND state = 'queued' AND item LIKE '/request/%'");
@@ -108,6 +107,11 @@ export function createFlowTriggers({ database, clock, runs, definition, latest =
   const triggeredFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers");
   const markPending = connection.prepare("UPDATE flow_triggers SET pending_at = coalesce(pending_at, ?) WHERE flow = ? AND node = ? AND state = 'active'");
   const activeFlows = connection.prepare("SELECT DISTINCT flow FROM flow_triggers WHERE state = 'active'");
+  const newRuns = connection.prepare(`SELECT r.ticket FROM (SELECT ticket, created_at FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT ${listedRuns}) r
+    JOIN tickets t ON t.id = r.ticket
+    WHERE t.ended_at >= ? AND t.state IN ('delivered', ?)
+      AND NOT EXISTS (SELECT 1 FROM flow_trigger_items i WHERE i.flow = ? AND i.node = ? AND i.item = 'run:' || r.ticket)
+    ORDER BY r.created_at, r.ticket`);
   let stop: (() => void) | undefined;
   let closed = false;
 
@@ -218,13 +222,12 @@ export function createFlowTriggers({ database, clock, runs, definition, latest =
       if (node === undefined || node.trigger.type !== "flow" || row.armed_at === null) return;
       const project = projectOf?.(row.flow);
       const keepsFiles = project !== null && project !== undefined && isLocalProjectId(project) && sameProject(row.flow, node.trigger.flow);
-      const wanted = node.trigger.on === "success" ? ["delivered"] : ["delivered", "stopped"];
-      for (const run of [...flowRuns.list(node.trigger.flow)].reverse()) {
-        if (!wanted.includes(run.state)) continue;
-        const key = `run:${run.ticket}`;
-        if (knownItem.get(row.flow, row.node, key)) continue;
+      const alsoOn = node.trigger.on === "success" ? "delivered" : "stopped";
+      for (const found of newRuns.all(node.trigger.flow, row.armed_at, alsoOn, row.flow, row.node)) {
+        const { ticket } = z.object({ ticket: z.number().int() }).parse(found);
+        const key = `run:${ticket}`;
         try {
-          const outcome = flowRuns.outcome(run.ticket);
+          const outcome = flowRuns.outcome(ticket);
           if (outcome === undefined || outcome.endedAt === null || outcome.endedAt < row.armed_at) continue;
           const inputs = portsOf(node, (port) => {
             const path = keepsFiles ? outcome.outputs[port.name] : undefined;

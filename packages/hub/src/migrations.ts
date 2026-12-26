@@ -2224,6 +2224,13 @@ export const migrations: readonly Migration[] = [
   },
   {
     version: 132,
+    sql: `
+      CREATE INDEX ticket_work_events_for_flows ON ticket_work_events (ticket_id, attempt, seq)
+        WHERE json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals');
+    `,
+  },
+  {
+    version: 133,
     sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
       WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
   },

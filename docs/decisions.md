@@ -6344,6 +6344,20 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   Letting the viewer accept image data would put megabytes into the browser history.
   A new push for adoption approvals is a separate change.
 
+## 2026-12-26 — The brain drains before a deployment stops it (#767)
+
+- **Chosen** — Before `release`, `rollback` or `stop` stops the services, the script asks the brain through `docker exec` to start no new turn, over a Unix socket inside the brain's container, and waits up to five minutes for the running turns.
+  A message sent meanwhile is not steered into a running turn; it stays queued and is delivered after the restart.
+  A turn waiting for a provider is not waited for.
+  The wait is skipped when the hub does not answer or the brain cannot be asked, and a brain that is not stopped takes turns again by itself two minutes after its answer.
+- **Why** — A deployment cut off turns that were about to end.
+  Production turns take 1.2 minutes at the ninetieth percentile and 12 minutes at most.
+  A message steered into a turn that then outlasts the wait would end with the interrupted turn instead of being delivered.
+  No stuck or failed deployment may leave the brain refusing turns.
+- **Other options** — A loopback route on the hub would need a new protocol message, and the published port does not arrive in the container from a loopback address.
+  A signal would end a brain that has no handler for it and returns no answer.
+  Waiting without a bound would let one long turn hold a release.
+
 ## 2026-12-26 — Start dependent lanes with the code they need (#769)
 
 - **Chosen** — The hub checks current batch membership and reads the closing ticket's merge state when evaluating a lane dependency.
@@ -6393,3 +6407,38 @@ This changes when the release of "The NAS owns a release through recovery" backs
   Zstandard compresses better, but its support in Node is still marked experimental.
   Keeping only the head and tail of old command output, which the owner had agreed to, would have discarded text that the archive holds cheaply.
   Compacting in the deploy script would have left the local edition out.
+
+## 2026-12-26 — Owner requests in hub-started turns and across brain restarts (#782)
+
+- **Chosen** — List the owner tools, mail drafts, transfer tools and to-do writes in every active topic turn and check authorization at each call.
+- **Why** — A program reads the tool list once per turn, so an owner message that joined a hub-started turn could not use tools that were missing when the turn began.
+- **Other options** — Holding the owner's message for the next turn would delay every message sent while the hub's work runs.
+  Announcing list changes depends on each program reading the list again within a turn.
+
+- **Chosen** — The resume of an interrupted turn follows `restartOf` one level to the owner messages that turn took itself, and uses their authorization, browser session and flow focus.
+  It also lets `answer_worker` relay the owner's reply from the interrupted turn.
+- **Why** — The owner already asked for the work, and the resume exists to finish it.
+  Relayed messages and other hub notices still grant nothing.
+- **Other options** — Asking the owner to repeat the request after every restart, or copying the authorization into the notice, where it would outlive a message the owner moved elsewhere.
+
+- **Chosen** — Count the resume cap per input.
+  A second restart resumes only the inputs that joined the first resume, hub inputs included, and tells the brain to leave the earlier work and report it if it looks unfinished.
+- **Why** — The cap from #251 stops repeated resumes of the same work, but it also dropped messages that had never been resumed.
+  A ticket result lost this way would leave work unhandled just as a lost owner message does.
+  A resume cut off while it waits for a provider to recover (#783) had no chance to finish, so it is resumed again in full and keeps the authorization.
+- **Other options** — Redelivering the owner's message as new would hide from the brain that part of it may already have taken effect.
+
+## 2026-12-25 — Batches never wait for each other, and only an owner's unfinished lanes carry a start (#771)
+
+- **Chosen** — The hub follows one graph of ticket waits, deployment waits, batch closing and batch opening across repositories after each arrangement, choice of defaults and manual move.
+  A pending lane that depends on its own open batch closing is placed in the next batch, together with the pending lanes that then depend on it.
+  An arrangement that no placement can run, including a deployment wait inside the next batch, is refused with the waits in the cycle.
+  A manual move that would create such a cycle is refused.
+  A batch also counts as waiting when a lane in another queued batch keeps its start card from being pressed.
+  A batch passes its start to a joining lane, or keeps it when it opens, only while it holds unfinished lanes of that start, and a queued batch with no unfinished lane stops when its turn comes.
+- **Why** — Two batches waiting for each other stayed that way with nobody told.
+  A queued batch kept an old start after its lanes left, so unrelated work started without 开始.
+  A queued batch can also mix authorized and unstarted lanes, so the batch's start time alone does not say what the owner authorized.
+- **Other options** — Refuse every dependency on a deferred lane, which makes the brain move lanes by hand.
+  Move further lanes during a manual move, which changes more than the owner pressed.
+  Clear only the start of an empty queued batch, which leaves unstarted lanes able to inherit it.
