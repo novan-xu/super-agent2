@@ -10,6 +10,8 @@
 .history-list .lrow-meta { gap: var(--space-1-5); }
 .history-list .lrow-meta .status { flex: none; font-size: var(--text-xs); }
 .history-list .lrow-meta .z-badge { background: transparent; }
+.history-list .lrow-meta .lrow-repository { min-width: 0; white-space: nowrap; }
+.history-list .lrow-repository > span { overflow: hidden; text-overflow: ellipsis; }
 .history-list .lrow-side { grid-template-columns: auto auto; column-gap: var(--space-1-5); align-items: center; }
 .history-list .lrow-side .num { grid-column: 2; }
 .history-list .lrow-side .chain-numbers { grid-column: 1 / -1; }

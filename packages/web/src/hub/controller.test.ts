@@ -482,6 +482,18 @@ describe("PageController", () => {
       expect(sent).toContainEqual({ type: "unwatch.ticket", ticket: 1 });
     });
 
+    it("says a ticket could not be read and reads it again when asked", async () => {
+      const source = api();
+      let down = true;
+      const { page, sent } = open(api({ ticket: (id) => down ? Promise.resolve({ ok: false, error: "network" }) : source.ticket(id) }));
+      await page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ failed: true, missing: false, ticket: null });
+      down = false;
+      await page.retryTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ failed: false, ticket: { id: 1 } });
+      expect(sent.at(-1)).toMatchObject({ type: "watch.ticket", ticket: 1 });
+    });
+
     it("sends the owner's message, 停止 and 改派 to the hub", async () => {
       const hub = api();
       const { page } = open(hub);

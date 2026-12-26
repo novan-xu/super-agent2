@@ -1,8 +1,9 @@
+import { text } from "@super-agent2/catalog";
 import type { Ticket } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ticket } from "../live/fixtures.js";
-import { type HistoryState, initialHistory, receivePage, startLoading, typeQuery } from "../live/history.js";
+import { type HistoryState, initialHistory, moreFailed, moreStarted, receivePage, startLoading, typeQuery } from "../live/history.js";
 import { HistoryView } from "./HistoryView.js";
 
 function ended(id: number, at: number, overrides: Partial<Ticket> = {}): Ticket {
@@ -131,6 +132,14 @@ describe("历史", () => {
     expect(render(shown([found], null, "明天"))).toContain("把明天这样的词变成日期");
     expect(render(shown([found], null, "日期"))).not.toContain("把明天这样的词变成日期");
     expect(render(shown([found]))).not.toContain("把明天这样的词变成日期");
+  });
+
+  it("says the next page could not be read and offers it again", () => {
+    const html = render(moreFailed(moreStarted(shown([ended(1, 1000)], "1000.1")), ""));
+    expect(html).toContain(text("read.failed"));
+    expect(html).toContain(text("read.retry"));
+    expect(html).not.toContain(text("history.more"));
+    expect(html).toContain('id="ticket-1"');
   });
 
   it("offers more only when the hub has more", () => {

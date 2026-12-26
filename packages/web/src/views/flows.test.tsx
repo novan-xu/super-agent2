@@ -30,7 +30,8 @@ it("shows the project dropdown on the canvas and a separate tab row", () => {
 it("keeps the empty canvas and conversation visible", () => {
   const html = renderToStaticMarkup(<FlowsView projects={projects} selected="org/running" localProjects={[local]} machines={[]} />);
   for (const key of ["flows.list", "flows.canvas"] as const) expect(html).toContain(`aria-label="${text(key)}"`);
-  expect(html).toContain(text("flows.listEmpty"));
+  expect(html).toContain(text("read.loading"));
+  expect(html).not.toContain(text("flows.listEmpty"));
   expect(html).toContain(`aria-label="${text("flows.conversation")}"`);
   expect(html).not.toContain(text("flows.machines"));
 });

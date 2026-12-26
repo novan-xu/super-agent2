@@ -7,11 +7,13 @@ import { Menu, MenuItem } from "../ui/Menu.js";
 import { projectLabel } from "./ProjectSelect.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
-export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, peers, sync, setSync, syncNotice, children }: {
+export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, peers, sync, setSync, syncNotice, read, retry, children }: {
   readonly peers: FlowPeers;
   readonly sync: (peer: string) => void;
   readonly setSync: (flow: FlowSummary, peer: string) => void;
   readonly syncNotice: string;
+  readonly read: "loading" | "failed" | "ready";
+  readonly retry: () => void;
   readonly id: string;
   readonly flows: readonly FlowSummary[];
   readonly projects: readonly ProjectItem[];
@@ -88,7 +90,11 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
           </span> : null}
         </li>)}</ul>
       </section>)}
-      {groups.size > 0 ? null : <p className="rail-empty">{text(needle || triggersOnly ? "flows.noMatch" : "flows.listEmpty")}</p>}
+      {read === "failed" ? <div className="flows-read" role="alert">
+        <p className="muted">{text("read.failed")}</p>
+        <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={retry}>{text("read.retry")}</button>
+      </div> : groups.size > 0 ? null : read === "loading" ? <div className="flows-read" role="status"><p className="muted">{text("read.loading")}</p></div>
+        : <p className="rail-empty">{text(needle || triggersOnly ? "flows.noMatch" : "flows.listEmpty")}</p>}
       {children}
     </div>
   </aside>;

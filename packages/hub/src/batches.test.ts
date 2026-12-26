@@ -246,6 +246,7 @@ it("retries a rejected push and defers an active lane until the next integration
   const batches = hub.chains.batches!;
   const next = batches.moveToNext(b);
   expect(batches.get(next)?.state).toBe("queued");
+  expect([read(a).lane!.number, read(b).lane!.number]).toEqual([1, 2]);
   submit(b, 3);
   race = true;
   submit(a, 1);

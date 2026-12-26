@@ -154,6 +154,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const project = typeof selected === "string" ? projects.find((row) => sameRepository(row.id, selected)) ?? { id: selected, label: selected.split("/").at(-1) ?? selected, pinned: false } : undefined;
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
   const [allFlows, setAllFlows] = useState<readonly FlowSummary[]>([]);
+  const [listRead, setListRead] = useState<"loading" | "failed" | "ready">("loading");
+  const [listAttempt, setListAttempt] = useState(0);
+  const [unread, setUnread] = useState<{ readonly flow: string; readonly state: "failed" | "missing" }>();
   const [loadedDetail, setDetail] = useState<FlowDetail | null>(null);
   const detail = loadedDetail?.id === flow ? loadedDetail : null;
   const activeFlow = useRef(flow);
@@ -199,9 +202,15 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
 
   useEffect(() => {
     let live = true;
-    void api.all().then((answer) => { if (live && answer.ok) { setAllFlows(answer.value.flows); setPeers(answer.value.peers ?? []); } });
+    void api.all().then((answer) => {
+      if (!live) return;
+      if (!answer.ok) { setListRead((read) => read === "ready" ? read : "failed"); return; }
+      setAllFlows(answer.value.flows);
+      setPeers(answer.value.peers ?? []);
+      setListRead("ready");
+    });
     return () => { live = false; };
-  }, [api, update]);
+  }, [api, update, listAttempt]);
 
   useEffect(() => {
     let live = true;
@@ -220,12 +229,20 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     const request = ++loadRequest.current;
     const answer = await api.flow(id, loadedFlow.current !== id);
     if (activeFlow.current !== id || request !== loadRequest.current) return;
-    if (!answer.ok) { setDetail(null); return; }
+    if (!answer.ok) {
+      if (answer.error === "not_found") setDetail(null);
+      setUnread({ flow: id, state: answer.error === "not_found" ? "missing" : "failed" });
+      return;
+    }
     const found = answer.value.flow;
     const revisions = await Promise.all(found.revisions.map((revision) => api.revision(id, revision.revision)));
     if (activeFlow.current !== id || request !== loadRequest.current) return;
     const map = new Map<number, FlowDefinition>();
-    for (const revision of revisions) if (revision.ok) map.set(revision.value.revision.revision, revision.value.revision.definition);
+    for (const revision of revisions) {
+      if (!revision.ok) { setUnread({ flow: id, state: "failed" }); return; }
+      map.set(revision.value.revision.revision, revision.value.revision.definition);
+    }
+    setUnread(undefined);
     setDetail(found);
     setAllFlows((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? found : item) : [...current, found]);
     setDefinitions(map);
@@ -240,6 +257,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
 
   useEffect(() => {
     if (flow === undefined) { loadRequest.current++; setDetail(null); loadedFlow.current = null; setBase(null); dispatch({ type: "load", definition: emptyDefinition }); return; }
+    setUnread(undefined);
     void load(flow, false);
   }, [flow, load]);
 
@@ -252,6 +270,17 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (followLinkedProject && detail !== null && selected !== undefined && !sameRepository(detail.project, selected)) selectProject?.(detail.project, detail.id);
   }, [detail, followLinkedProject, selected, selectProject]);
 
+  const flowRead = detail !== null || flow === undefined || (unread?.flow === flow && unread.state === "missing") ? "ready" : unread?.flow === flow ? "failed" : "loading";
+  const retryFlow = () => {
+    if (flow === undefined) return;
+    setUnread(undefined);
+    void load(flow, false);
+  };
+  const retryList = () => {
+    setListRead((read) => read === "ready" ? read : "loading");
+    setListAttempt((attempt) => attempt + 1);
+  };
+  const canvasRead = flowRead === "ready" && detail === null ? listRead : flowRead;
   const flowSummary = flow === undefined ? undefined : detail ?? allFlows.find((item) => item.id === flow);
   const conversationProject = selected !== undefined ? selected : flow === undefined ? null : flowSummary?.project;
   const [opened, setOpened] = useState<{ readonly project: string | null; readonly topic: string | null }>();
@@ -529,7 +558,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
       peers={peers} sync={(peer) => void sync(peer)} setSync={(item, target) => void setSync(item, target)} syncNotice={syncNotice}
       busy={busy} create={() => void create()} distil={project?.local === true ? () => void create(distilFlowDefinition()) : undefined}
-      importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge}>
+      importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge} read={listRead} retry={retryList}>
       {local === undefined ? null : <details className="flows-project-info"><summary>{local.path}</summary><MachineReach project={local} machines={machines} /></details>}
       <p className="flows-readonly muted">{text("flows.readOnly")}</p>
     </FlowBrowser>
@@ -605,7 +634,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           {newer ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-reload" onClick={() => { if (detail !== null) void load(detail.id, true); }}>{text("flows.newerRevision", { revision: detail.latestRevision })} · {text("flows.reload")}</button> : null}
         </div>}
       </div>
-      {detail === null ? <div className="flows-canvas-empty"><Icon name="flow" /><strong>{text(flows.length === 0 ? "flows.listEmpty" : "flows.canvasEmpty")}</strong><button type="button" className="ui-button ui-button-variant-default ui-button-size-default flows-empty-new" disabled={busy} onClick={() => void create()}>{text("flows.new")}</button>{message === null ? null : <span role="alert">{message}</span>}</div> : <>
+      {detail === null && canvasRead === "loading" ? <div className="flows-canvas-empty" role="status"><Icon name="flow" /><strong>{text("read.loading")}</strong></div>
+        : detail === null && canvasRead === "failed" ? <div className="flows-canvas-empty" role="alert"><Icon name="alert" /><strong>{text("read.failed")}</strong><button type="button" className="ui-button ui-button-variant-outline ui-button-size-default" onClick={flowRead === "failed" ? retryFlow : retryList}>{text("read.retry")}</button></div>
+        : detail === null ? <div className="flows-canvas-empty"><Icon name="flow" /><strong>{text(flows.length === 0 ? "flows.listEmpty" : "flows.canvasEmpty")}</strong><button type="button" className="ui-button ui-button-variant-default ui-button-size-default flows-empty-new" disabled={busy} onClick={() => void create()}>{text("flows.new")}</button>{message === null ? null : <span role="alert">{message}</span>}</div> : <>
         <FlowCanvas key={`${detail.id}-${readOnly}`} readOnly={readOnly} choices={choices} flows={allFlows} saveLayout={(node, position) => {
           const id = detail.id;
           layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); });

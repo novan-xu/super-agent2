@@ -8,7 +8,7 @@ import { canStartCard } from "../live/choice.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { failureText } from "./HoldCard.js";
 import { AbandonButton, MissingChoices, ProviderNote } from "./StartCard.js";
-import { TicketCodeLabel } from "./TicketParts.js";
+import { engineName, TicketCodeLabel } from "./TicketParts.js";
 
 export function ConversationChains({ entry, waiting, tickets, start, stop }: { readonly stop?: ((ticket: number) => Promise<boolean>) | undefined; readonly entry: ChainsEntry; readonly waiting: WaitingState; readonly tickets: readonly Ticket[]; readonly start: (keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void }) {
   const [loaded, setLoaded] = useState<Readonly<Record<number, Ticket>>>({});
@@ -45,11 +45,11 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   const identity = (item: Ticket, choice?: typeof cards[number]["choice"]) => <div className="conversation-chain-identity">
     <a href={cardAddress(`start:${item.id}`)}><TicketCodeLabel code={item.code} /></a>
     <span className="conversation-chain-title" title={chineseOf(item.title)}>{chineseOf(item.title)}</span>
-    {choice === undefined ? null : <><span className="conversation-chain-choice" title={choice.machine ?? "—"}>{choice.machine ?? "—"}</span><span className="conversation-chain-engine">{choice.engine ?? "—"}</span></>}
+    {choice === undefined ? null : <span className="conversation-chain-where"><span className="conversation-chain-choice" title={choice.machine ?? "—"}>{choice.machine ?? "—"}</span><span className="conversation-chain-engine">{engineName(choice.engine) || "—"}</span></span>}
   </div>;
   return <section className="wcard conversation-chains" aria-label={text("conversation.chains.title")}>
     {rows.map(({ snapshot, card, ticket, valid, failure }) => <div key={snapshot.ticket} className="chain-block">
-      {ticket?.lane ? <strong>{text("conversation.chains.batch", { batch: ticket.lane.batch })}</strong> : null}
+      {ticket?.lane?.number === undefined ? null : <strong>{text("board.batch", { n: ticket.lane.number })}</strong>}
       <div className="conversation-chain-row">
         {ticket === undefined ? <span>{text("conversation.chains.unavailable")}</span> : identity(ticket, card?.choice)}
         {card === undefined ? <span className="conversation-chain-state">{ticket?.joinedInto != null ? text("conversation.chains.joined") : ticket?.state === "stopped" ? text("conversation.chains.stopped") : ticket === undefined ? null : text("conversation.chains.started")}</span>

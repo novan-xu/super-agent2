@@ -500,6 +500,14 @@
   width: 168px;
 }
 
+.app-settings-modal-shell .settings-modal-select:is(.model-select, .brain-default) {
+  align-self: flex-start;
+  justify-self: start;
+  width: auto;
+  min-width: 168px;
+  max-width: 100%;
+}
+
 .app-settings-modal-shell .settings-modal-error {
   color: var(--openbot-danger);
 }

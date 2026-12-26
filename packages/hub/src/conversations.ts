@@ -3,6 +3,7 @@ import { attachmentPreviews } from "./model-images.js";
 import { machineChats, type ChatOptions } from "./machine-chat.js";
 import type { MachineEngine } from "@super-agent2/protocol";
 import { ticketReferences } from "./ticket-codes.js";
+import { plainPreview } from "./plain-preview.js";
 import { rearrangePrefix, rearrangePrompt } from "./rearrange.js";
 import { scheduleAccess } from "./schedule-access.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -575,9 +576,14 @@ export function createConversationService(options: ConversationServiceOptions): 
         nullif(trim(json_extract(body, '$.textZh')), ''), nullif(trim(json_extract(body, '$.text')), ''), json_extract(body, '$.attachments[0].name'),
         json_extract(body, '$.report.zh'), json_extract(body, '$.title.zh'), json_extract(body, '$.questions[0].prompt'),
         ''
-      ), 1, 240)
+      ), 1, 2000)
       FROM latest
     ), '') AS text,
+    coalesce((
+      SELECT nullif(trim(json_extract(body, '$.textZh')), '') IS NULL AND nullif(trim(json_extract(body, '$.text')), '') IS NULL
+        AND json_extract(body, '$.attachments[0].name') IS NOT NULL
+      FROM latest
+    ), 0) AS file_name,
     (SELECT created_at FROM latest) AS message_at,
     coalesce((
       SELECT stream_seq FROM conversation_entries
@@ -752,7 +758,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const name = ConversationRow.parse(row).machine_name;
     if (name !== null && chats) topic.machine = chats.get(topic.id, name);
     const sources = topic.mergedInto === undefined ? corrections.mergedSources(topic.id) : [];
-    const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; unread: number; awaiting_answer: number };
+    const preview = selectTopicPreview.get(topic.id) as { text: string; file_name: number; message_at: number | null; incoming: number; unread: number; awaiting_answer: number };
     const pendingQuestions = preview.awaiting_answer === 1 && !topic.system && topic.mergedInto === undefined
       ? selectUnanswered.all(topic.id).map((entry) => toEntry(EntryRow.parse(entry)))
       : [];
@@ -760,7 +766,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       ...topic,
       ...(pendingQuestions.length === 0 ? {} : { pendingQuestions: pendingQuestions.filter((entry) => entry.kind === "question") }),
       ...(preview.text !== "" || preview.incoming > 0 ? {
-        preview: { text: preview.text.replace(/\s+/gu, " ").trim(), at: preview.message_at ?? undefined, incoming: preview.incoming, unread: preview.unread, awaitingAnswer: preview.awaiting_answer === 1 },
+        preview: { text: preview.file_name === 1 ? preview.text.replace(/\s+/gu, " ").trim() : plainPreview(preview.text), at: preview.message_at ?? undefined, incoming: preview.incoming, unread: preview.unread, awaitingAnswer: preview.awaiting_answer === 1 },
       } : {}),
       ...(corrections.pending(topic.id) ? { mergePending: true } : {}),
       ...(sources.length > 0 ? { mergedSources: sources } : {}),
@@ -1117,7 +1123,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         const ticket = tickets.get(ticketId);
         if (ticket?.lane?.late && (ticket.state === "waiting" || ticket.state === "working")) {
           startEntries.push(writeEntry({ conversation: turn.conversation, kind: "notice", turn: id,
-            body: { text: text("conversation.chains.auto", { batch: ticket.lane.batch, ticket: ticket.code }) } }));
+            body: { text: text("conversation.chains.auto", { batch: ticket.lane.number!, ticket: ticket.code }) } }));
         }
       }
       if (continuation === undefined && needsClassification(turn.conversation)) {
