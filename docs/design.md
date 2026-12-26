@@ -1705,7 +1705,7 @@ Proper nouns and technical terms may stay as they are.
   Provider events carry a category when known; older events without one use their reason text for compatibility.
 
 What waits for the owner (a held operation, a stopped ticket, a question, a chain to start) shows in 工作台's 等你 and is sent as a push notification from the web page.
-Notices are not forwarded to Lark.
+The hub does not forward these 工作台 notifications to Lark.
 The hub writes to the Lark bot's inbox only for a flow's `lark` output, a schedule's included, and for [mail intake](#mail-intake-and-triage) summaries and notices.
 The notification for a held operation names where it runs and the command, cut visibly when it is too long for a push message, and never its environment.
 The outcome notice for a held command from a brain turn goes to the topic that issued it, and a command without a topic keeps going to the System topic.

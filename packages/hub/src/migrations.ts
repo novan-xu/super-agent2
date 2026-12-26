@@ -2123,7 +2123,6 @@ export const migrations: readonly Migration[] = [
     sql: `
       DROP TABLE light_task_proposals;
       DROP TABLE schedule_proposals;
-      DROP TABLE ticktick_receipts;
     `,
   },
 ];

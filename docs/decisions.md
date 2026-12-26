@@ -5993,7 +5993,7 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Reviewers and models judge by this text, and the narrower sentences were wrong about running behaviour.
 - **Other options** — Naming only the check command, daily tasks and schedules, as the issue suggested, would leave flow runs and flow scripts contradicting the constraints.
 
-- **Chosen** — Drop `ticktick_receipts` with its only read, so an explicit receipt from before the built-in to-dos is now reported as unknown instead of pointing to TickTick.
-  Keep `schedule_proposal_flows`: migration 87 fills it, and old 定时 links and the legacy schedule actions still resolve through it.
-- **Why** — The receipt read only chose the wording of a refusal for receipts the hub has not issued since 2026-11-27, while the proposal mapping decides where a saved link leads.
-- **Other options** — Keep the receipt table for that one explanation, or drop both tables and break old links.
+- **Chosen** — Keep `ticktick_receipts` and `schedule_proposal_flows` for compatibility.
+- **Why** — Old receipts still tell the owner to undo the task in TickTick.
+  Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
+- **Other options** — Dropping these tables would lose the specific undo instructions and break old links.

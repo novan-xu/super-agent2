@@ -114,7 +114,7 @@ describe("moving schedules into flows", () => {
 describe("dropping unused tables", () => {
   it("starts on a database that has them and keeps the old proposal links", async () => {
     seedBeforeFlows();
-    const unused = ["light_task_proposals", "schedule_proposals", "ticktick_receipts"];
+    const unused = ["light_task_proposals", "schedule_proposals"];
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 120) });
     const topic = "10000000-0000-4000-8000-000000000001";
     try {
@@ -129,6 +129,7 @@ describe("dropping unused tables", () => {
     const started = await upgraded();
 
     const tables = started.database.connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row["name"]);
+    expect(started.database.connection.prepare("SELECT id FROM ticktick_receipts").all()).toEqual([{ id: "receipt" }]);
     expect(tables.filter((name) => unused.includes(String(name)))).toEqual([]);
     expect(started.database.connection.prepare("SELECT count(*) AS count FROM schedule_proposal_flows").get()).toEqual({ count: 2 });
     expect(started.database.connection.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

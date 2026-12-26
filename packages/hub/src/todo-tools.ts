@@ -118,6 +118,7 @@ export function createInboxTodo(database: HubDatabase, clock: Clock, todos: Todo
 
 export function createTodoTools(database: HubDatabase, todos: Todos) {
   const { ticketTimeZone: timeZone } = database;
+  const legacyReceipt = database.connection.prepare("SELECT 1 FROM ticktick_receipts WHERE id = ?");
   return (name: (typeof todoTools)[number], raw: Record<string, unknown>, topic: string): unknown => {
     switch (name) {
       case "todo_lookup": {
@@ -147,7 +148,12 @@ export function createTodoTools(database: HubDatabase, todos: Todos) {
       case "undo_created": {
         const input = UndoCreated.parse(raw);
         const found = todos.brainCreation(topic, input.receipt);
-        if (found === undefined) throw new TodoToolError("There is no matching built-in to-do creation receipt to undo.");
+        if (found === undefined) {
+          if (input.receipt !== undefined && legacyReceipt.get(input.receipt) !== undefined) {
+            throw new TodoToolError("This receipt belongs to a task created in TickTick. Open TickTick to undo it.");
+          }
+          throw new TodoToolError("There is no matching built-in to-do creation receipt to undo.");
+        }
         if (!found.deleted) todos.remove(found.id);
         return { receipt: found.id, undone: true, ...(found.deleted ? { alreadyUndone: true } : {}) };
       }
