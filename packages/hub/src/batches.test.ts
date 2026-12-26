@@ -36,7 +36,7 @@ async function boot() {
     forgeFetch: async (input, init) => {
       const path = decodeURIComponent(new URL(input instanceof Request ? input.url : String(input)).pathname);
       requests.push(path);
-      if (path.includes("/compare/")) {
+      if (path.includes("/compare/") && !path.includes("merge-of-")) {
         const [base, head] = path.split("/compare/")[1]!.split("...");
         return Response.json({ status: base === sha(1) && head === sha(2) || base === sha(7) ? "diverged" : "ahead" });
       }
@@ -346,14 +346,14 @@ it("keeps both lanes in their repository batches when waiting for deployment acr
   });
 });
 
-async function handIn(id: number, head: string, state: "success" | "failure") {
+async function handIn(id: number, head: string, state: "success" | "failure", pullNumber = 50) {
   const ticket = read(id);
-  const pull = forge.repository(repository).pulls.get(50) ?? forge.pull(repository, 50, head, ["src/app.ts"], ticket.branch!);
+  const pull = forge.repository(repository).pulls.get(pullNumber) ?? forge.pull(repository, pullNumber, head, ["src/app.ts"], ticket.branch!, ticket.issues.map((issue) => issue.number));
   pull.head = head;
   forge.file(repository, head, ".woodpecker/check.yaml", "");
   const pipelines = forge.woodpecker.get(repository)!.pipelines;
   const number = pipelines.length + 1;
-  pipelines.push({ number, commit: head, ref: "refs/pull/50/merge", event: "pull_request", status: state,
+  pipelines.push({ number, commit: head, ref: `refs/pull/${pullNumber}/merge`, event: "pull_request", status: state,
     workflows: [{ name: "check", state, steps: [{ id: number, name: "test", state, exitCode: state === "failure" ? 1 : 0 }] }],
     config: ["check"],
   });
@@ -361,11 +361,41 @@ async function handIn(id: number, head: string, state: "success" | "failure") {
   const work = ticket.work!;
   links.get(work.machine)!.receive({
     type: "work.event", ticket: id, attempt: work.attempt, seq: 1, at: clock.now(),
-    event: { kind: "finished", pullRequest: 50, url: `https://github.com/${repository}/pull/50`, report: title, closes: pull.closes },
+    event: { kind: "finished", pullRequest: pullNumber, url: `https://github.com/${repository}/pull/${pullNumber}`, report: title, closes: pull.closes },
   });
   await hub.verification.idle();
   await hub.chains.idle();
 }
+
+it("keeps an urgent batch waiting for the same repository's deployment on another machine", async () => {
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  async function merged(number: number, target: string) {
+    const lane = add(number, [], number === 2);
+    forge.repository(repository).issues.set(number, "open");
+    await start(lane);
+    submit(lane, number + 2);
+    await hub.chains.idle();
+    const head = sha(number + 10);
+    forge.file(repository, head, deploymentFile, JSON.stringify({
+      target, deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
+    }));
+    const get = () => hub.chains.batches!.get(batch(lane))!;
+    await handIn(get().closing_ticket!, head, "success", number + 50);
+    expect(get().state).toBe("merged");
+    return get().deployment_ticket!;
+  }
+  const first = await merged(1, "one");
+  const second = await merged(2, "two");
+  expect(read(first).work?.state).toBe("preparing");
+  expect(read(second)).toMatchObject({ state: "waiting", work: null, startBlock: { zh: expect.stringContaining(ticketReference(read(first))) } });
+  expect(deployments.map(({ task }) => task.ticket)).toEqual([first]);
+  links.get("one")!.receive({ type: "work.event", ticket: first, attempt: 1, seq: 1, at: clock.now(),
+    event: { kind: "delivered", outcome: "done", commit: read(first).commit!, text: null, files: [], report: title } });
+  await hub.taskTickets.idle();
+  await hub.chains.idle();
+  expect(read(second)).toMatchObject({ startBlock: null, work: { machine: "two", state: "preparing" } });
+  expect(deployments.map(({ task }) => task.ticket)).toEqual([first, second]);
+});
 
 async function threeLanes() {
   const ids = [add(1), add(2), add(3)];

@@ -5932,3 +5932,15 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-26 — Order deployments by commit ancestry within each repository (#768)
+
+- **Chosen** — Admit deployments before creating a worker attempt and reserve the repository through guided retries.
+  Resolve moving references once for the comparison and checkout.
+  Use the last delivery from a working deployment as the baseline, excluding deliveries straight from the queue.
+  Keep covered requests waiting until the containing deployment succeeds.
+- **Why** — Different machines can reach the same service, and an urgent batch can overtake a regular one.
+  A skipped ancestor must never move the baseline backwards, even across a hub restart.
+  Keeping the older request lets it run if the newer one is stopped.
+- **Other options** — Ordering by ticket number or merge time can select an older revision.
+  A lock in each deployment recipe would require every repository to provide one and would still allow sequential rollbacks.

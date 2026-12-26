@@ -38,6 +38,12 @@ describe("what a ticket's row and panel say", () => {
     expect(phaseLooks.unreachable.tone).toBe("warn");
   });
 
+  it("shows the deployment queue reason even when the merged prerequisite is outside the visible list", () => {
+    const waiting = ticket(1, { state: "waiting", waits: [{ ticket: 2, deployment: false, waived: false }],
+      startBlock: { deployment: true, en: "Waiting for another deployment", zh: "等待同一仓库的部署结束" } });
+    expect(ticketProblem(waiting, none)).toEqual({ kind: "deploymentWaiting", reason: "等待同一仓库的部署结束" });
+  });
+
   it("shows the Chinese reason when a waiting ticket cannot begin", () => {
     const waiting = ticket(1, { state: "waiting", startBlock: { en: "missing engine", zh: "\u7f3a\u5c11\u5f15\u64ce" } });
     expect(ticketProblem(waiting, none)).toEqual({ kind: "beginFailed", reason: "\u7f3a\u5c11\u5f15\u64ce" });

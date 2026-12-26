@@ -906,6 +906,16 @@ When the brain files a direct chain that will need deploying, it arranges the de
 The worker deploys, checks health, rolls back when the new version does not come up, and reports.
 Done, the merged tickets it contains are marked deployed and what waits for that deployment begins; failed, it is a failed ticket like any other.
 
+The hub admits one deployment per repository across machines, including batch, manual and peer deployment tasks.
+A deployment keeps its place through retries until it succeeds or is stopped.
+When prerequisites are met and the repository is free, the hub resolves any branch or default head to a commit and pins the worker to the revision it checks.
+It compares that target on GitHub with the last successful deployment by a worker in this installation.
+An identical or older target is delivered without a worker, with a reason on the ticket, and the usual deployment marking releases dependent work.
+A diverged or unconfirmed target waits and the brain hears why.
+The hub retries failed GitHub reads automatically.
+Among ready deployments, a commit containing other queued targets takes precedence.
+The covered tasks stay open until it succeeds, so stopping it lets the hub reconsider them.
+
 On the local edition, an update to the installation's own repository is a build ticket pinned to the local runner.
 The runner stages the build away from the running files, and a successful build waits for active work before restarting.
 A dependent ticket waits for the launcher to confirm the new commit.
