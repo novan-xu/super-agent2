@@ -493,7 +493,8 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   const key = await card.getAttribute("data-card");
   if (key && !await card.isVisible()) {
     const trigger = page.locator(`.board-need[data-key="${key}"]`);
-    if (!await trigger.count()) await page.locator(".board-toggle").click();
+    const folded = page.locator('.board-toggle[aria-expanded="false"]');
+    if (await folded.count()) await folded.click();
     await trigger.click();
   }
   await card.waitFor();
