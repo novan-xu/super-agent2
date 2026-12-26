@@ -11,6 +11,7 @@ old_codex_volume=superagent-brain-codex-home
 releases_kept=5
 hub_tries=90
 brain_tries=60
+drain_default=300
 
 say() {
   printf '%s %s deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$instance" "$*" >&2
@@ -43,6 +44,10 @@ if [ -z "$hub_port" ]; then
   hub_port=18180
 fi
 [[ "$hub_port" =~ ^[0-9]+$ ]] || fail "HUB_PORT $hub_port is not a port"
+
+drain_seconds=${SUPERAGENT2_DRAIN_SECONDS:-$(setting DRAIN_SECONDS)}
+drain_seconds=${drain_seconds:-$drain_default}
+[[ "$drain_seconds" =~ ^(0|[1-9][0-9]{0,4})$ ]] || fail "the drain wait $drain_seconds is not a number of seconds from 0 to 99999"
 
 export SUPERAGENT2_LARK_INBOX=
 if [ "$instance" = superagent2 ] && [ -d /share/Container/lark-notify/inbox ]; then
@@ -305,6 +310,34 @@ healthy() {
   say "the brain is linked to the hub"
 }
 
+drain_brain() {
+  local dir=${1:-} answer outcome turns remaining
+  if [ "$drain_seconds" -eq 0 ]; then
+    outcome="the wait is set to 0, so running brain turns were not waited for"
+  elif ! hub_answers ""; then
+    outcome="the hub does not answer, so running brain turns could not report and were not waited for"
+  else
+    say "drain: the brain starts no new turn; waiting up to ${drain_seconds}s for the running ones to end"
+    if answer=$(docker_cli exec "$project-brain" node dist/drain-cli.js "$drain_seconds" 2>&1) &&
+      [[ "$answer" =~ turns=([0-9]+)\ remaining=([0-9]+) ]]; then
+      turns=${BASH_REMATCH[1]} remaining=${BASH_REMATCH[2]}
+      if [ "$remaining" -eq 0 ]; then
+        outcome="waited for $turns running brain turn(s), and none is still running"
+      else
+        outcome="waited ${drain_seconds}s for $turns running brain turn(s); the wait ran out with $remaining still running"
+      fi
+    else
+      outcome="the brain could not be asked to wait for its running turns: $(tail -n 1 <<< "$answer")"
+    fi
+  fi
+  say "drain: $outcome"
+  [ -z "$dir" ] || record_set "$dir" drain "$outcome"
+}
+
+resume_brain() {
+  docker_cli exec "$project-brain" node dist/drain-cli.js resume > /dev/null 2>&1 || true
+}
+
 start_services() {
   local expected=$1 services service running attempt missing
   ensure_volumes || return 1
@@ -439,6 +472,7 @@ prune() {
 
 start_running() {
   start_services "" || true
+  resume_brain
 }
 
 install_deploy_files() {
@@ -478,8 +512,10 @@ go_back() {
       return 0
     }
   done
+  drain_brain "$dir"
   services_stopped=yes
   if ! compose stop brain hub; then
+    resume_brain
     finish "$dir" unrecovered "$why Could not stop both services safely."
     return 0
   fi
@@ -547,6 +583,8 @@ release() {
     finish "$dir" unchanged "Could not prepare the instance volumes before stopping services."
     return 0
   fi
+  record_set "$dir" step drain
+  drain_brain "$dir"
   record_set "$dir" step backup
   say "stopping $project-hub and $project-brain to back up the hub's database"
   services_stopped=yes
@@ -616,9 +654,10 @@ stopped_release() {
     step=$(record_get "$dir" step)
     reason="The release script stopped unexpectedly at step $step."
     case "$step" in
-      start | compare | fetch | build | backup) result=unchanged ;;
+      start | compare | fetch | build | drain | backup) result=unchanged ;;
       *) result=unrecovered ;;
     esac
+    [ "$step" != drain ] || resume_brain
     if [ "${services_stopped:-}" = yes ]; then
       say "attempting to restart the current images after interruption"
       if start_services ""; then
@@ -879,7 +918,11 @@ step_deauthorize() {
 
 step_stop() {
   say "about to stop $project-hub and $project-brain, keeping their containers, volumes and images"
-  compose stop brain hub
+  drain_brain
+  if ! compose stop brain hub; then
+    resume_brain
+    fail "could not stop both services"
+  fi
 }
 
 step_status() {
@@ -920,6 +963,8 @@ a release, run on the NAS by a person or by a worker over their own sign-in:
   wait <id>                follow the release log and return its original exit code
   rollback [--discard-newer-data]  recover an unrecovered switch
   status                   the containers, the running commit and the latest releases
+release, rollback and stop first wait for running brain turns, up to 300 seconds;
+set SUPERAGENT2_DRAIN_SECONDS, or DRAIN_SECONDS in instance.env, to change that (0 does not wait)
 first deployment and upkeep:
   secrets, codex-login, up, health, stop, takeover, giveback
   deauthorize              remove the key an earlier version let the hub sign in to the NAS host with

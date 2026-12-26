@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fingerprintOf, type Hub, type Job, type Target } from "@super-agent2/hub";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, startTestHub, TestClock, testConfig, testCredentials } from "@super-agent2/hub/testing";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Brain, type BrainOptions, createBrain } from "./brain.js";
+import { createDrain, requestDrain, serveDrain } from "./drain.js";
 import { createHubLink, type HubLink, type Schedule } from "./link.js";
 import { claudeAdapter, codexAdapter, type OpenOptions } from "@super-agent2/programs";
 import { fakeClaudeSource, fakeCodexSource, writeFake } from "../../programs/src/testing/programs.js";
@@ -1540,5 +1541,92 @@ describe("topic corrections across the brain link", () => {
     expect(restored.handle.options.session).toBeNull();
     expect(restored.text).toContain("The source request was about a Monday release.");
     expect(restored.text).not.toContain("Owner: The destination request asked for the checklist.");
+  });
+});
+
+describe("draining before a deployment", () => {
+  const draining = () => createDrain({ brain: brain!, link: link!, pollMilliseconds: 5 });
+
+  it("waits for a running turn over the control socket and records it completed", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    await say(topic.id, "Finish before the deployment");
+    const { handle } = await programs.gpt.next();
+    const drain = draining();
+    const socket = process.platform === "win32" ? `\\\\.\\pipe\\${basename(dataDir)}` : join(dataDir, "drain.sock");
+    const control = serveDrain(socket, drain, () => undefined);
+    await control.listening;
+    let settled = false;
+    const report = requestDrain(socket, 60_000).finally(() => { settled = true; });
+    await vi.waitFor(() => expect(handle.running).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(settled).toBe(false);
+    handle.finish("Done before the deployment");
+    expect(await report).toEqual({ turns: 1, remaining: 0 });
+    await turnEnded(topic.id, 1);
+    await control.close();
+    drain.close();
+    await stopBrain();
+    startBrain();
+    await vi.waitFor(() => expect(running().conversations.brainStatus().linked).toBe(true));
+    expect(detail(topic.id).turns).toMatchObject([{ state: "completed" }]);
+  });
+
+  it("gives up when the wait runs out and leaves the turn to be recorded as interrupted", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    await say(topic.id, "Outlast the deployment");
+    await programs.gpt.next();
+    const drain = draining();
+    expect(await drain.drain(50)).toEqual({ turns: 1, remaining: 1 });
+    drain.close();
+    await stopBrain();
+    startBrain();
+    const turns = await turnEnded(topic.id, 1);
+    expect(turns[0]).toMatchObject({ state: "interrupted", reason: "大脑在这一轮结束前重启了，这一轮被中断" });
+  });
+
+  it("keeps a message sent during the drain out of the running turn and delivers it after the restart", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    const other = await newConversation();
+    await say(topic.id, "First message");
+    const { handle } = await programs.gpt.next();
+    const drain = draining();
+    const report = drain.drain(60_000);
+    await say(topic.id, "Sent into the running topic");
+    await say(other.id, "Sent to an idle topic");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(handle.steers).toEqual([]);
+    handle.finish("First answer");
+    expect(await report).toEqual({ turns: 1, remaining: 0 });
+    await turnEnded(topic.id, 1);
+    expect(programs.gpt.handles).toHaveLength(1);
+    expect(handle.prompts).toHaveLength(1);
+    expect(detail(other.id).turns).toEqual([]);
+    drain.close();
+    await stopBrain();
+    programs = freshPrograms();
+    startBrain();
+    const prompts = [(await programs.gpt.next()).text, (await programs.gpt.next()).text].join("\n");
+    expect(prompts).toContain("Sent into the running topic");
+    expect(prompts).toContain("Sent to an idle topic");
+  });
+
+  it("takes new turns again when the services were not stopped after all", async () => {
+    await startHub();
+    startBrain();
+    const topic = await newConversation();
+    const drain = createDrain({ brain: brain!, link: link!, reopenMilliseconds: 50 });
+    expect(await drain.drain(1000)).toEqual({ turns: 0, remaining: 0 });
+    await say(topic.id, "Wait for the brain to reopen");
+    const { handle, text } = await programs.gpt.next();
+    expect(text).toContain("Wait for the brain to reopen");
+    handle.finish();
+    await turnEnded(topic.id, 1);
+    drain.close();
   });
 });

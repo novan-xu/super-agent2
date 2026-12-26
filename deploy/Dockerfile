@@ -66,7 +66,7 @@ RUN mkdir -p /home/node/.codex /home/node/.claude /home/node/.dsh /home/node/wor
 COPY --from=build /app /app
 USER node
 WORKDIR /app/packages/brain
-ENV NODE_ENV=production HOME=/home/node CLAUDE_CONFIG_DIR=/home/node/.claude DISABLE_AUTOUPDATER=1
+ENV NODE_ENV=production HOME=/home/node CLAUDE_CONFIG_DIR=/home/node/.claude DISABLE_AUTOUPDATER=1 BRAIN_CONTROL_SOCKET=/tmp/superagent2-brain.sock
 ARG SUPERAGENT2_REVISION=
 ENV SUPERAGENT2_REVISION=${SUPERAGENT2_REVISION}
 CMD ["node", "dist/main.js"]

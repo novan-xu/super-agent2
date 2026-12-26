@@ -6325,3 +6325,17 @@ This extends "A file for a worker lands outside its worktree, and a message wait
   When the hub already has later numbers than the file, the runner continues after the hub's.
 - **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
 - **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
+
+## 2026-12-26 — The brain drains before a deployment stops it (#767)
+
+- **Chosen** — Before `release`, `rollback` or `stop` stops the services, the script asks the brain through `docker exec` to start no new turn, over a Unix socket inside the brain's container, and waits up to five minutes for the running turns.
+  A message sent meanwhile is not steered into a running turn; it stays queued and is delivered after the restart.
+  A turn waiting for a provider is not waited for.
+  The wait is skipped when the hub does not answer or the brain cannot be asked, and a brain that is not stopped takes turns again by itself two minutes after its answer.
+- **Why** — A deployment cut off turns that were about to end.
+  Production turns take 1.2 minutes at the ninetieth percentile and 12 minutes at most.
+  A message steered into a turn that then outlasts the wait would end with the interrupted turn instead of being delivered.
+  No stuck or failed deployment may leave the brain refusing turns.
+- **Other options** — A loopback route on the hub would need a new protocol message, and the published port does not arrive in the container from a loopback address.
+  A signal would end a brain that has no handler for it and returns no answer.
+  Waiting without a bound would let one long turn hold a release.

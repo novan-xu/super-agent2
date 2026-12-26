@@ -92,10 +92,10 @@ It needs neither the hub nor the brain:
 
 1. fetches the commit from GitHub with `GITHUB_TOKEN_NOVAN_XU` from `secrets/hub.env` (or unpacks `incoming/<commit>.tar`, if one was uploaded) into `src.next`;
 2. builds both images, tagged with the commit, while the old version keeps running;
-3. stops hub and brain, and backs up the hub's database into the release's folder with SQLite's `VACUUM INTO`;
+3. waits for the running brain turns (see [Running brain turns](#running-brain-turns)), stops hub and brain, and backs up the hub's database into the release's folder with SQLite's `VACUUM INTO`;
 4. switches: the old images become `previous`, the new ones `current`, `src` becomes `src.previous`, and the release's `deploy.sh` and `compose.yaml` are installed;
 5. starts the target release’s other default Compose services, then the hub and waits until `/health` answers with the new commit; starts the brain and waits until it is linked;
-6. on failure goes back: stops both, restores the database from the backup when the new hub left it at a higher migration than the previous hub knows (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
+6. on failure goes back: waits for running brain turns again, stops both, restores the database from the backup when the new hub left it at a higher migration than the previous hub knows (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
 
 | Release exit | State | Action |
 | --- | --- | --- |
@@ -121,6 +121,7 @@ The replaced files stay under `replaced/` in the release folder until pruned.
 A missing required backup stops recovery even with the flag.
 To only start or stop what is there:
 `deploy.sh up`, `deploy.sh stop`, and `deploy.sh health` to check.
+`stop` waits for [running brain turns](#running-brain-turns) first.
 
 Release and rollback invoke the installed version’s internal `start-services <commit>` entry point after switching deploy files.
 Keep that entry point compatible in future versions.
@@ -142,6 +143,28 @@ git archive --format=tar -o "superagent2-$C.tar" "$C"
 ssh novan-nas-maintenance "cat > /share/Container/superagent2/incoming/$C.tar" < "superagent2-$C.tar"
 ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C --force"
 ```
+
+## Running brain turns
+
+`release`, `rollback` (including the one a failed release makes) and `stop` do not cut off a brain turn that is about to end.
+Before they stop the services they run `node dist/drain-cli.js <seconds>` in the brain's container, which reaches the brain over the Unix socket named by `BRAIN_CONTROL_SOCKET`.
+The brain then starts no new turn and adds no message to a running one, and answers when no turn is running and their ends have been sent to the hub, or when the wait runs out.
+The services are stopped either way.
+Messages sent meanwhile stay queued in the hub and are delivered after the restart.
+A turn that outlasts the wait is recorded as interrupted, as any turn cut off by a restart.
+A turn that is waiting for a provider is not running and is not waited for.
+
+The wait is 300 seconds.
+To change it for one command set `SUPERAGENT2_DRAIN_SECONDS`, and for every command of an instance set `DRAIN_SECONDS` in its `instance.env`; 0 does not wait.
+
+```sh
+SUPERAGENT2_DRAIN_SECONDS=900 bash /share/Container/superagent2/deploy.sh release <commit>
+```
+
+The release log says on its `drain:` lines how many turns were waited for and whether the wait ran out, and the release's `state` keeps the same sentence as `drain=`.
+The script goes straight on to stop the services when the hub does not answer, or when the brain cannot be asked, as with a brain from before this step or one that is not running.
+If the services are not stopped after all, the script tells the brain to take turns again, and a brain that hears nothing does so by itself two minutes after its answer.
+A release runs the script installed before it, so the first release that carries this step does not wait.
 
 ## The routing model
 

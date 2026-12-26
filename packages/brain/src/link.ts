@@ -31,6 +31,7 @@ export interface HubLink extends BrainTransport {
   bind(handlers: LinkHandlers): void;
   connect(): void;
   connected(): boolean;
+  unreported(): number;
   close(): Promise<void>;
 }
 
@@ -154,6 +155,7 @@ export function createHubLink(options: LinkOptions): HubLink {
     },
     connect,
     connected: () => open,
+    unreported: () => outbox.filter((message) => message.type === "turn.finished").length,
     send: (message) => {
       if (outbox.length > 0 || !write(message)) {
         outbox.push(message);

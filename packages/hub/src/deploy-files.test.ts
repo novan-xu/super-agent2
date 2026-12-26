@@ -212,6 +212,10 @@ set -eu
 cd "$SUPERAGENT2_ROOT"
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case " $* " in
+  *' exec '*'drain-cli.js resume '*) ;;
+  *' exec '*'drain-cli.js '*)
+    if [ -n "\${NO_DRAIN:-}" ]; then echo 'Cannot find module drain-cli.js' >&2; exit 1; fi
+    echo "\${DRAIN_REPORT:-turns=2 remaining=0}" ;;
   *' config --services '*) printf 'hub\\nbrain\\n'; if grep -q new compose.yaml; then printf 'converter\\n'; fi ;;
   *' volume ls '*) cat volumes ;;
   *' volume create '*) echo "$3" >> volumes ;;
@@ -228,6 +232,7 @@ case " $* " in
     fi
     if [ -n "\${FAIL_BUILD:-}" ]; then exit 1; fi ;;
   *' stop brain hub '*)
+    if [ -n "\${STOP_FAILS:-}" ]; then exit 1; fi
     if [ -n "\${INTERRUPT:-}" ]; then
       kill -TERM "$(sed -n 's/^pid=//p' "releases/$(cat latest-release)/state")"
     fi
@@ -241,7 +246,7 @@ case " $* " in
       node -e 'new (require("node:sqlite").DatabaseSync)("data/hub.sqlite").exec("INSERT OR IGNORE INTO migrations VALUES (103)")'
     fi ;;
   *' inspect -f '*) echo started ;;
-  *' logs --since '*) echo 'Linked to the hub' ;;
+  *' logs --since '*) if [ -z "\${UNLINKED:-}" ]; then echo 'Linked to the hub'; fi ;;
   *' run --rm '*)
     while [ "$1" != --entrypoint ]; do
       if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
@@ -421,6 +426,87 @@ esac
     expect(calls).toContain("up -d --no-deps brain");
     expect(command(["wait", basename(latest())]).status).toBe(10);
     expect(command(["wait", "../src"]).status).not.toBe(0);
+  });
+
+  const drainCall = "exec superagent2-test-brain node dist/drain-cli.js";
+
+  function calls() {
+    return readFileSync(log, "utf8").split("\n");
+  }
+
+  it("has the brain finish its running turns before release stops the services, and records the wait", () => {
+    const result = release();
+    expect(result.status, result.stderr).toBe(0);
+    const made = calls();
+    const drained = made.indexOf(`${drainCall} 300`);
+    expect(drained).toBeGreaterThan(made.findIndex((call) => call.includes("build hub brain")));
+    expect(drained).toBeLessThan(made.findIndex((call) => call.endsWith("stop brain hub")));
+    const outcome = "waited for 2 running brain turn(s), and none is still running";
+    expect(readFileSync(join(latest(), "log"), "utf8")).toContain(`drain: ${outcome}`);
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain(`drain=${outcome}\n`);
+  });
+
+  it("stops the services anyway when the wait runs out, after the wait the release was given", () => {
+    const result = release({ SUPERAGENT2_DRAIN_SECONDS: "42", DRAIN_REPORT: "turns=3 remaining=1" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls()).toContain(`${drainCall} 42`);
+    expect(result.stderr).toContain("waited 42s for 3 running brain turn(s); the wait ran out with 1 still running");
+    expect(calls().some((call) => call.endsWith("stop brain hub"))).toBe(true);
+  });
+
+  it("takes the wait from instance.env, and refuses one that is not a number", () => {
+    writeFileSync(join(root, "instance.env"), "HUB_PORT=18999\nDRAIN_SECONDS=90\n");
+    expect(command(["stop"]).status).toBe(0);
+    expect(calls()).toContain(`${drainCall} 90`);
+    const refused = release({ SUPERAGENT2_DRAIN_SECONDS: "5m" });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("is not a number of seconds");
+  });
+
+  it("releases over a brain that cannot be asked to wait", () => {
+    const result = release({ NO_DRAIN: "yes" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("could not be asked to wait for its running turns: Cannot find module drain-cli.js");
+  });
+
+  it("drains before the manual stop and lets the brain take turns again when the stop fails", () => {
+    expect(command(["stop"]).status).toBe(0);
+    const made = calls();
+    expect(made.indexOf(`${drainCall} 300`)).toBeLessThan(made.findIndex((call) => call.endsWith("stop brain hub")));
+    expect(made).not.toContain(`${drainCall} resume`);
+    expect(command(["stop"], { STOP_FAILS: "yes" }).status).not.toBe(0);
+    expect(calls()).toContain(`${drainCall} resume`);
+  });
+
+  it("lets the brain take turns again when a release cannot stop the services", () => {
+    const result = release({ STOP_FAILS: "yes" });
+    expect(result.status, result.stderr).toBe(10);
+    expect(calls()).toContain(`${drainCall} resume`);
+  });
+
+  it("drains again before going back to the previous version", () => {
+    const result = release({ MISSING_SERVICE: "yes" });
+    expect(result.status, result.stderr).toBe(11);
+    expect(calls().filter((call) => call === `${drainCall} 300`)).toHaveLength(2);
+  });
+
+  it("drains before a manual rollback when the hub still answers", () => {
+    failedSwitch();
+    const before = calls().filter((call) => call === `${drainCall} 300`).length;
+    const restored = command(["rollback", "--discard-newer-data"], { UNLINKED: "yes" });
+    const made = calls();
+    expect(made.filter((call) => call === `${drainCall} 300`)).toHaveLength(before + 1);
+    expect(made.lastIndexOf(`${drainCall} 300`)).toBeLessThan(made.findLastIndex((call) => call.endsWith("stop brain hub")));
+    expect(restored.stderr).toContain("waited for 2 running brain turn(s)");
+  });
+
+  it("does not wait when the hub cannot take what the turns report", () => {
+    failedSwitch();
+    const before = calls().filter((call) => call === `${drainCall} 300`).length;
+    const restored = command(["rollback", "--discard-newer-data"], { UNHEALTHY: "yes" });
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(restored.stderr).toContain("the hub does not answer");
+    expect(calls().filter((call) => call === `${drainCall} 300`)).toHaveLength(before);
   });
 
   it("refuses an ancestor before building unless explicitly forced", () => {

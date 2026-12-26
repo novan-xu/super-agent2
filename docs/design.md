@@ -995,6 +995,8 @@ The owner starts the received update on the receiving installation.
 
 Super Agent lists `mac-mini`, `macbook-air` and `pc`, whose workers run `deploy/deploy.sh release` on the NAS over SSH.
 The hub and the brain restart underneath the ticket; the worker goes on, its hand-back reaches the new hub, and the runner then moves to the new hub's version.
+Before the script stops the brain, in a release, a rollback or a manual stop, the brain starts no new turn and the running ones get a bounded time to end, five minutes by default.
+Messages that arrive meanwhile stay queued in the hub and are delivered after the restart, and a turn that outlasts the wait is recorded as interrupted.
 A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
 It logs locked folders and tries to remove them again on a later connection.
 
